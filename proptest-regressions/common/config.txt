@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 702309449926429bb8ab143cc23434230fa448a73f58694ebef308e9aef6bb37 # shrinks to 地址 = "a", 端口 = 0, 最大连接数 = 0, 心跳间隔 = 0, 连接超时 = 0, 自动连接 = false, 用户名 = "", 熔断阈值 = 0, 熔断冷却 = 0

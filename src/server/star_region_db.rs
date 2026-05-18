@@ -1,0 +1,793 @@
+//! 星域数据缓存（只读静态数据）
+
+use std::collections::HashMap;
+use rusqlite::Connection;
+
+use crate::common::types::*;
+
+// ── 星域缓存 ──────────────────────────────────────────────────────
+
+/// 内存缓存：启动时从 data/星域.db 加载
+pub struct 星域缓存 {
+    pub 星域表: HashMap<u32, 星域>,
+    pub 星球表: HashMap<u32, 星球>,
+    pub 大陆表: HashMap<u32, 大陆>,
+    pub 格子表: HashMap<u32, Vec<格子>>,           // 键=大陆id，值=该大陆所有格子
+    pub 格子索引: HashMap<(u32, i32, i32), 格子>,  // 键=(大陆id, x, y)
+    pub 事件表: HashMap<u32, 事件>,
+    pub 事件链表: HashMap<u32, 事件链>,
+    pub 事件链节点表: HashMap<u32, Vec<事件链节点>>, // 键=事件链id
+    pub 剧情节点表: HashMap<u32, Vec<剧情节点>>,    // 键=大陆id（或星球id）
+    pub 地形能源消耗表: HashMap<地形类型, f32>,
+}
+
+impl 星域缓存 {
+    /// 以只读模式打开 data/星域.db，加载全部数据到内存
+    pub fn 加载(路径: &str) -> 结果<Self> {
+        let 连接 = match Connection::open_with_flags(
+            路径,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("打开星域数据库失败: {}，初始化为空缓存", e);
+                return Ok(Self::空缓存());
+            }
+        };
+
+        // 检查数据库是否为空（星域表不存在或无数据）
+        let 表存在: bool = 连接.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='星域'",
+            [],
+            |行| 行.get::<_, i64>(0),
+        ).unwrap_or(0) > 0;
+
+        if !表存在 {
+            log::warn!("星域数据库为空或星域表不存在，初始化为空缓存");
+            return Ok(Self::空缓存());
+        }
+
+        let mut 缓存 = Self::空缓存();
+
+        // 加载星域表
+        缓存.加载星域表(&连接);
+        // 加载星球表
+        缓存.加载星球表(&连接);
+        // 加载大陆表
+        缓存.加载大陆表(&连接);
+        // 加载格子表
+        缓存.加载格子表(&连接);
+        // 加载地形能源消耗表
+        缓存.加载地形能源消耗表(&连接);
+        // 加载事件表
+        缓存.加载事件表(&连接);
+        // 加载事件链表
+        缓存.加载事件链表(&连接);
+        // 加载事件链节点表
+        缓存.加载事件链节点表(&连接);
+        // 加载剧情节点表
+        缓存.加载剧情节点表(&连接);
+
+        Ok(缓存)
+    }
+
+    fn 空缓存() -> Self {
+        星域缓存 {
+            星域表: HashMap::new(),
+            星球表: HashMap::new(),
+            大陆表: HashMap::new(),
+            格子表: HashMap::new(),
+            格子索引: HashMap::new(),
+            事件表: HashMap::new(),
+            事件链表: HashMap::new(),
+            事件链节点表: HashMap::new(),
+            剧情节点表: HashMap::new(),
+            地形能源消耗表: HashMap::new(),
+        }
+    }
+
+    fn 加载星域表(&mut self, 连接: &Connection) {
+        let mut 语句 = match 连接.prepare("SELECT 星域id, 名称, 描述 FROM 星域") {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备星域查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 星域id: u32 = 行.get(0)?;
+            let 名称: String = 行.get(1)?;
+            let 描述: Option<String> = 行.get(2)?;
+            Ok((星域id, 名称, 描述))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询星域表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((星域id, 名称, 描述)) => {
+                    self.星域表.insert(星域id, 星域 { 星域id, 名称, 描述 });
+                }
+                Err(e) => { log::warn!("跳过星域记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载星球表(&mut self, 连接: &Connection) {
+        let mut 语句 = match 连接.prepare("SELECT 星球id, 所属星域id, 名称, 描述, 解锁条件 FROM 星球") {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备星球查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 星球id: u32 = 行.get(0)?;
+            let 所属星域id: u32 = 行.get(1)?;
+            let 名称: String = 行.get(2)?;
+            let 描述: Option<String> = 行.get(3)?;
+            let 解锁条件字符串: String = 行.get(4)?;
+            Ok((星球id, 所属星域id, 名称, 描述, 解锁条件字符串))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询星球表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((星球id, 所属星域id, 名称, 描述, 解锁条件字符串)) => {
+                    let 解锁条件 = 解析星球解锁条件(&解锁条件字符串);
+                    match 解锁条件 {
+                        Some(条件) => {
+                            self.星球表.insert(星球id, 星球 { 星球id, 所属星域id, 名称, 描述, 解锁条件: 条件 });
+                        }
+                        None => {
+                            log::warn!("星球 {} 解锁条件解析失败，跳过", 星球id);
+                        }
+                    }
+                }
+                Err(e) => { log::warn!("跳过星球记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载大陆表(&mut self, 连接: &Connection) {
+        let mut 语句 = match 连接.prepare("SELECT 大陆id, 所属星球id, 名称, 描述, 宽度, 高度, 生态系统预留 FROM 大陆") {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备大陆查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 大陆id: u32 = 行.get(0)?;
+            let 所属星球id: u32 = 行.get(1)?;
+            let 名称: String = 行.get(2)?;
+            let 描述: Option<String> = 行.get(3)?;
+            let 宽度: u32 = 行.get(4)?;
+            let 高度: u32 = 行.get(5)?;
+            let 生态系统预留: String = 行.get(6)?;
+            Ok((大陆id, 所属星球id, 名称, 描述, 宽度, 高度, 生态系统预留))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询大陆表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((大陆id, 所属星球id, 名称, 描述, 宽度, 高度, 生态系统预留)) => {
+                    self.大陆表.insert(大陆id, 大陆 { 大陆id, 所属星球id, 名称, 描述, 宽度, 高度, 生态系统预留 });
+                }
+                Err(e) => { log::warn!("跳过大陆记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载格子表(&mut self, 连接: &Connection) {
+        let mut 语句 = match 连接.prepare("SELECT 格子id, 所属大陆id, x坐标, y坐标, 地形类型, 高度, 初始迷雾, 事件id FROM 格子") {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备格子查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 格子id: u32 = 行.get(0)?;
+            let 所属大陆id: u32 = 行.get(1)?;
+            let x坐标: i32 = 行.get(2)?;
+            let y坐标: i32 = 行.get(3)?;
+            let 地形类型字符串: String = 行.get(4)?;
+            let 高度: f64 = 行.get(5)?;
+            let 初始迷雾整数: i32 = 行.get(6)?;
+            let 事件id: Option<u32> = 行.get(7)?;
+            Ok((格子id, 所属大陆id, x坐标, y坐标, 地形类型字符串, 高度, 初始迷雾整数, 事件id))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询格子表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((格子id, 所属大陆id, x坐标, y坐标, 地形类型字符串, 高度, 初始迷雾整数, 事件id)) => {
+                    let 地形 = match 地形类型::from_str(&地形类型字符串) {
+                        Ok(t) => t,
+                        Err(_) => {
+                            log::warn!("格子 {} 未知地形类型: {}，跳过", 格子id, 地形类型字符串);
+                            continue;
+                        }
+                    };
+                    let 格子数据 = 格子 {
+                        格子id, 所属大陆id, x坐标, y坐标,
+                        地形类型: 地形,
+                        高度: 高度 as f32,
+                        初始迷雾: 初始迷雾整数 != 0,
+                        事件id,
+                    };
+                    self.格子表.entry(所属大陆id).or_default().push(格子数据.clone());
+                    self.格子索引.insert((所属大陆id, x坐标, y坐标), 格子数据);
+                }
+                Err(e) => { log::warn!("跳过格子记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载地形能源消耗表(&mut self, 连接: &Connection) {
+        let 表存在: bool = 连接.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='地形能源消耗'",
+            [],
+            |行| 行.get::<_, i64>(0),
+        ).unwrap_or(0) > 0;
+        if !表存在 { return; }
+
+        let mut 语句 = match 连接.prepare("SELECT 地形类型, 能源消耗 FROM 地形能源消耗") {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备地形能源消耗查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 地形类型字符串: String = 行.get(0)?;
+            let 能源消耗: f64 = 行.get(1)?;
+            Ok((地形类型字符串, 能源消耗))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询地形能源消耗表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((地形类型字符串, 能源消耗)) => {
+                    match 地形类型::from_str(&地形类型字符串) {
+                        Ok(地形) => { self.地形能源消耗表.insert(地形, 能源消耗 as f32); }
+                        Err(_) => { log::warn!("地形能源消耗表中未知地形类型: {}", 地形类型字符串); }
+                    }
+                }
+                Err(e) => { log::warn!("跳过地形能源消耗记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载事件表(&mut self, 连接: &Connection) {
+        let 表存在: bool = 连接.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='事件'",
+            [],
+            |行| 行.get::<_, i64>(0),
+        ).unwrap_or(0) > 0;
+        if !表存在 { return; }
+
+        let mut 语句 = match 连接.prepare("SELECT 事件id, 所属大陆id, 事件类型, 事件数据, 所属事件链id FROM 事件") {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备事件查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 事件id: u32 = 行.get(0)?;
+            let 所属大陆id: u32 = 行.get(1)?;
+            let 事件类型字符串: String = 行.get(2)?;
+            let 事件数据字符串: String = 行.get(3)?;
+            let 所属事件链id: Option<u32> = 行.get(4)?;
+            Ok((事件id, 所属大陆id, 事件类型字符串, 事件数据字符串, 所属事件链id))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询事件表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((事件id, 所属大陆id, 事件类型字符串, 事件数据字符串, 所属事件链id)) => {
+                    let 类型 = match 事件类型::from_str(&事件类型字符串) {
+                        Ok(t) => t,
+                        Err(_) => {
+                            log::warn!("事件 {} 未知事件类型: {}，跳过", 事件id, 事件类型字符串);
+                            continue;
+                        }
+                    };
+                    let 数据 = match toml::from_str::<toml::Value>(&事件数据字符串) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            log::warn!("事件 {} 事件数据TOML解析失败: {}，跳过", 事件id, e);
+                            continue;
+                        }
+                    };
+                    self.事件表.insert(事件id, 事件 {
+                        事件id, 所属大陆id, 事件类型: 类型, 事件数据: 数据, 所属事件链id,
+                    });
+                }
+                Err(e) => { log::warn!("跳过事件记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载事件链表(&mut self, 连接: &Connection) {
+        let 表存在: bool = 连接.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='事件链'",
+            [],
+            |行| 行.get::<_, i64>(0),
+        ).unwrap_or(0) > 0;
+        if !表存在 { return; }
+
+        let mut 语句 = match 连接.prepare("SELECT 事件链id, 所属大陆id, 名称, 描述 FROM 事件链") {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备事件链查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 事件链id: u32 = 行.get(0)?;
+            let 所属大陆id: u32 = 行.get(1)?;
+            let 名称: String = 行.get(2)?;
+            let 描述: Option<String> = 行.get(3)?;
+            Ok((事件链id, 所属大陆id, 名称, 描述))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询事件链表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((事件链id, 所属大陆id, 名称, 描述)) => {
+                    self.事件链表.insert(事件链id, 事件链 { 事件链id, 所属大陆id, 名称, 描述 });
+                }
+                Err(e) => { log::warn!("跳过事件链记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载事件链节点表(&mut self, 连接: &Connection) {
+        let 表存在: bool = 连接.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='事件链节点'",
+            [],
+            |行| 行.get::<_, i64>(0),
+        ).unwrap_or(0) > 0;
+        if !表存在 { return; }
+
+        let mut 语句 = match 连接.prepare(
+            "SELECT 节点id, 所属事件链id, 关联事件id, 前置节点id列表, 前置选择条件 FROM 事件链节点"
+        ) {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备事件链节点查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 节点id: u32 = 行.get(0)?;
+            let 所属事件链id: u32 = 行.get(1)?;
+            let 关联事件id: u32 = 行.get(2)?;
+            let 前置节点id列表字符串: String = 行.get(3)?;
+            let 前置选择条件字符串: String = 行.get(4)?;
+            Ok((节点id, 所属事件链id, 关联事件id, 前置节点id列表字符串, 前置选择条件字符串))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询事件链节点表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((节点id, 所属事件链id, 关联事件id, 前置节点id列表字符串, 前置选择条件字符串)) => {
+                    let 前置节点id列表 = 解析id列表(&前置节点id列表字符串);
+                    let 前置选择条件 = 解析toml值(&前置选择条件字符串);
+                    self.事件链节点表.entry(所属事件链id).or_default().push(事件链节点 {
+                        节点id, 所属事件链id, 关联事件id, 前置节点id列表, 前置选择条件,
+                    });
+                }
+                Err(e) => { log::warn!("跳过事件链节点记录: {}", e); }
+            }
+        }
+    }
+
+    fn 加载剧情节点表(&mut self, 连接: &Connection) {
+        let 表存在: bool = 连接.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='剧情节点'",
+            [],
+            |行| 行.get::<_, i64>(0),
+        ).unwrap_or(0) > 0;
+        if !表存在 { return; }
+
+        let mut 语句 = match 连接.prepare(
+            "SELECT 节点id, 所属星球id, 所属大陆id, 节点名称, 触发条件, 对话序列, 后续效果, 前置节点id列表, 是否主线 FROM 剧情节点"
+        ) {
+            Ok(s) => s,
+            Err(e) => { log::warn!("准备剧情节点查询失败: {}", e); return; }
+        };
+        let 行迭代器 = match 语句.query_map([], |行| {
+            let 节点id: u32 = 行.get(0)?;
+            let 所属星球id: u32 = 行.get(1)?;
+            let 所属大陆id: Option<u32> = 行.get(2)?;
+            let 节点名称: String = 行.get(3)?;
+            let 触发条件字符串: String = 行.get(4)?;
+            let 对话序列字符串: String = 行.get(5)?;
+            let 后续效果字符串: String = 行.get(6)?;
+            let 前置节点id列表字符串: String = 行.get(7)?;
+            let 是否主线整数: i32 = 行.get(8)?;
+            Ok((节点id, 所属星球id, 所属大陆id, 节点名称, 触发条件字符串,
+                对话序列字符串, 后续效果字符串, 前置节点id列表字符串, 是否主线整数))
+        }) {
+            Ok(iter) => iter,
+            Err(e) => { log::warn!("查询剧情节点表失败: {}", e); return; }
+        };
+        for 行结果 in 行迭代器 {
+            match 行结果 {
+                Ok((节点id, 所属星球id, 所属大陆id, 节点名称, 触发条件字符串,
+                    对话序列字符串, 后续效果字符串, 前置节点id列表字符串, 是否主线整数)) => {
+                    let 触发条件 = match toml::from_str::<触发条件>(&触发条件字符串) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            log::warn!("剧情节点 {} 触发条件解析失败: {}，跳过", 节点id, e);
+                            continue;
+                        }
+                    };
+                    let 对话序列 = 解析对话序列(&对话序列字符串, 节点id);
+                    let 后续效果 = 解析后续效果(&后续效果字符串, 节点id);
+                    let 前置节点id列表 = 解析id列表(&前置节点id列表字符串);
+                    let 节点 = 剧情节点 {
+                        节点id, 所属星球id, 所属大陆id, 节点名称, 触发条件,
+                        对话序列, 后续效果, 前置节点id列表, 是否主线: 是否主线整数 != 0,
+                    };
+                    // 按大陆id分组（如果有大陆id），否则按星球id分组
+                    let 键 = 所属大陆id.unwrap_or(所属星球id);
+                    self.剧情节点表.entry(键).or_default().push(节点);
+                }
+                Err(e) => { log::warn!("跳过剧情节点记录: {}", e); }
+            }
+        }
+    }
+
+    // ── 查询接口 ──────────────────────────────────────────────────
+
+    pub fn 查询星域(&self, 星域id: u32) -> Option<&星域> {
+        self.星域表.get(&星域id)
+    }
+
+    pub fn 查询星球(&self, 星球id: u32) -> Option<&星球> {
+        self.星球表.get(&星球id)
+    }
+
+    pub fn 查询大陆(&self, 大陆id: u32) -> Option<&大陆> {
+        self.大陆表.get(&大陆id)
+    }
+
+    pub fn 查询大陆格子列表(&self, 大陆id: u32) -> Option<&Vec<格子>> {
+        self.格子表.get(&大陆id)
+    }
+
+    pub fn 查询格子(&self, 大陆id: u32, x: i32, y: i32) -> Option<&格子> {
+        self.格子索引.get(&(大陆id, x, y))
+    }
+
+    pub fn 查询事件(&self, 事件id: u32) -> Option<&事件> {
+        self.事件表.get(&事件id)
+    }
+
+    pub fn 查询大陆剧情节点(&self, 大陆id: u32) -> Option<&Vec<剧情节点>> {
+        self.剧情节点表.get(&大陆id)
+    }
+
+    pub fn 查询事件链(&self, 事件链id: u32) -> Option<&事件链> {
+        self.事件链表.get(&事件链id)
+    }
+
+    pub fn 查询事件链节点(&self, 事件链id: u32) -> Option<&Vec<事件链节点>> {
+        self.事件链节点表.get(&事件链id)
+    }
+
+    pub fn 查询地形能源消耗(&self, 地形: &地形类型) -> Option<f32> {
+        self.地形能源消耗表.get(地形).copied()
+    }
+}
+
+// ── 辅助解析函数 ──────────────────────────────────────────────────
+
+/// 解析星球解锁条件：空字符串 → 空前置列表，否则 TOML 解析
+pub fn 解析星球解锁条件(s: &str) -> Option<星球解锁条件> {
+    if s.is_empty() {
+        return Some(星球解锁条件 { 前置星球: vec![] });
+    }
+    match toml::from_str::<星球解锁条件>(s) {
+        Ok(条件) => Some(条件),
+        Err(e) => {
+            log::warn!("解析星球解锁条件失败: {}", e);
+            None
+        }
+    }
+}
+
+/// 解析 TOML 格式的 id 列表：`ids = [1, 2, 3]`，空字符串返回空列表
+pub fn 解析id列表(s: &str) -> Vec<u32> {
+    if s.is_empty() {
+        return vec![];
+    }
+    #[derive(serde::Deserialize)]
+    struct Id列表 { ids: Vec<u32> }
+    match toml::from_str::<Id列表>(s) {
+        Ok(列表) => 列表.ids,
+        Err(e) => {
+            log::warn!("解析id列表失败: {}", e);
+            vec![]
+        }
+    }
+}
+
+/// 解析 TOML 值，空字符串返回空表
+pub fn 解析toml值(s: &str) -> toml::Value {
+    if s.is_empty() {
+        return toml::Value::Table(toml::map::Map::new());
+    }
+    match toml::from_str::<toml::Value>(s) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("解析TOML值失败: {}", e);
+            toml::Value::Table(toml::map::Map::new())
+        }
+    }
+}
+
+/// 解析对话序列 TOML
+fn 解析对话序列(s: &str, 节点id: u32) -> Vec<对话条目> {
+    if s.is_empty() {
+        return vec![];
+    }
+    #[derive(serde::Deserialize)]
+    struct 对话序列容器 { 对话: Vec<对话条目原始> }
+    #[derive(serde::Deserialize)]
+    struct 对话条目原始 { 说话者: String, 文本: String }
+
+    match toml::from_str::<对话序列容器>(s) {
+        Ok(容器) => 容器.对话.into_iter().map(|d| 对话条目 { 说话者: d.说话者, 文本: d.文本 }).collect(),
+        Err(e) => {
+            log::warn!("剧情节点 {} 对话序列解析失败: {}", 节点id, e);
+            vec![]
+        }
+    }
+}
+
+/// 解析后续效果 TOML
+fn 解析后续效果(s: &str, 节点id: u32) -> Vec<后续效果> {
+    if s.is_empty() {
+        return vec![];
+    }
+    #[derive(serde::Deserialize)]
+    struct 效果列表容器 { 效果: Vec<效果原始> }
+    #[derive(serde::Deserialize)]
+    struct 效果原始 {
+        #[serde(rename = "类型")]
+        效果类型: String,
+        星球id: Option<u32>,
+        模板编号: Option<u32>,
+        大陆id: Option<u32>,
+    }
+
+    match toml::from_str::<效果列表容器>(s) {
+        Ok(容器) => 容器.效果.into_iter().filter_map(|e| {
+            match e.效果类型.as_str() {
+                "解锁新星球" => e.星球id.map(后续效果::解锁新星球),
+                "给予蛋" => e.模板编号.map(后续效果::给予蛋),
+                "推进主线标记" => Some(后续效果::推进主线标记),
+                "解锁大陆区域" => e.大陆id.map(后续效果::解锁大陆区域),
+                other => {
+                    log::warn!("剧情节点 {} 未知后续效果类型: {}", 节点id, other);
+                    None
+                }
+            }
+        }).collect(),
+        Err(e) => {
+            log::warn!("剧情节点 {} 后续效果解析失败: {}", 节点id, e);
+            vec![]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    // ── Property 6: 非法 TOML 输入不导致 panic ──────────────────
+    // Feature: star-region-story-data, Property 6: 非法 TOML 输入不导致 panic
+    // **Validates: Requirements 4.4, 12.11**
+
+    proptest! {
+        #[test]
+        fn prop_非法toml输入不panic(s in "\\PC*") {
+            // 测试星球解锁条件解析不 panic
+            let _ = 解析星球解锁条件(&s);
+            // 测试 id 列表解析不 panic
+            let _ = 解析id列表(&s);
+            // 测试 toml 值解析不 panic
+            let _ = 解析toml值(&s);
+            // 测试 toml::from_str 对触发条件不 panic
+            let _ = toml::from_str::<触发条件>(&s);
+            // 测试对话序列解析不 panic
+            let _ = 解析对话序列(&s, 0);
+            // 测试后续效果解析不 panic
+            let _ = 解析后续效果(&s, 0);
+            // 测试事件类型 from_str 不 panic
+            let _ = 事件类型::from_str(&s);
+            // 测试地形类型 from_str 不 panic
+            let _ = 地形类型::from_str(&s);
+        }
+    }
+
+    // ── Property 7: 缓存查询一致性 ──────────────────────────────
+    // Feature: star-region-story-data, Property 7: 缓存查询一致性
+    // **Validates: Requirements 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.8, 7.9**
+
+    fn arb_地形类型() -> impl Strategy<Value = 地形类型> {
+        prop_oneof![
+            Just(地形类型::平原),
+            Just(地形类型::山地),
+            Just(地形类型::水域),
+            Just(地形类型::森林),
+            Just(地形类型::沙漠),
+            Just(地形类型::岩浆),
+            Just(地形类型::海洋),
+        ]
+    }
+
+    fn arb_事件类型() -> impl Strategy<Value = 事件类型> {
+        prop_oneof![
+            Just(事件类型::遭遇战),
+            Just(事件类型::拾取),
+            Just(事件类型::剧情节点),
+            Just(事件类型::补给站),
+        ]
+    }
+
+    fn arb_触发条件() -> impl Strategy<Value = 触发条件> {
+        prop_oneof![
+            (0u32..=1000u32).prop_map(触发条件::踩到指定格子),
+            "[a-zA-Z0-9]{1,10}".prop_map(触发条件::满足事件链条件),
+            (0u32..=10000u32).prop_map(触发条件::累计探索格子数),
+            (0u32..=1000u32).prop_map(触发条件::持有特定生灵),
+        ]
+    }
+
+    fn arb_后续效果() -> impl Strategy<Value = 后续效果> {
+        prop_oneof![
+            (0u32..=1000u32).prop_map(后续效果::解锁新星球),
+            (0u32..=1000u32).prop_map(后续效果::给予蛋),
+            Just(后续效果::推进主线标记),
+            (0u32..=1000u32).prop_map(后续效果::解锁大陆区域),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_缓存查询一致性(
+            星域id in 1u32..=10u32,
+            星球id in 1u32..=10u32,
+            大陆id in 1u32..=10u32,
+            格子id in 1u32..=100u32,
+            x in -50i32..=50i32,
+            y in -50i32..=50i32,
+            地形 in arb_地形类型(),
+            事件id in 1u32..=10u32,
+            事件链id in 1u32..=10u32,
+            事件类型值 in arb_事件类型(),
+            触发条件值 in arb_触发条件(),
+            后续效果值 in arb_后续效果(),
+            能源消耗 in 1u32..=100u32,
+        ) {
+            let mut 缓存 = 星域缓存::空缓存();
+
+            // 插入星域
+            缓存.星域表.insert(星域id, 星域 { 星域id, 名称: "测试星域".into(), 描述: None });
+            // 插入星球
+            缓存.星球表.insert(星球id, 星球 {
+                星球id, 所属星域id: 星域id, 名称: "测试星球".into(), 描述: None,
+                解锁条件: 星球解锁条件 { 前置星球: vec![] },
+            });
+            // 插入大陆
+            缓存.大陆表.insert(大陆id, 大陆 {
+                大陆id, 所属星球id: 星球id, 名称: "测试大陆".into(), 描述: None,
+                宽度: 100, 高度: 100, 生态系统预留: String::new(),
+            });
+            // 插入格子
+            let 格子数据 = 格子 {
+                格子id, 所属大陆id: 大陆id, x坐标: x, y坐标: y,
+                地形类型: 地形.clone(), 高度: 0.0, 初始迷雾: true, 事件id: Some(事件id),
+            };
+            缓存.格子表.entry(大陆id).or_default().push(格子数据.clone());
+            缓存.格子索引.insert((大陆id, x, y), 格子数据);
+            // 插入事件
+            缓存.事件表.insert(事件id, 事件 {
+                事件id, 所属大陆id: 大陆id, 事件类型: 事件类型值,
+                事件数据: toml::Value::Table(toml::map::Map::new()),
+                所属事件链id: Some(事件链id),
+            });
+            // 插入事件链
+            缓存.事件链表.insert(事件链id, 事件链 {
+                事件链id, 所属大陆id: 大陆id, 名称: "测试事件链".into(), 描述: None,
+            });
+            // 插入事件链节点
+            缓存.事件链节点表.entry(事件链id).or_default().push(事件链节点 {
+                节点id: 1, 所属事件链id: 事件链id, 关联事件id: 事件id,
+                前置节点id列表: vec![], 前置选择条件: toml::Value::Table(toml::map::Map::new()),
+            });
+            // 插入剧情节点
+            缓存.剧情节点表.entry(大陆id).or_default().push(剧情节点 {
+                节点id: 1, 所属星球id: 星球id, 所属大陆id: Some(大陆id),
+                节点名称: "测试剧情".into(), 触发条件: 触发条件值,
+                对话序列: vec![], 后续效果: vec![后续效果值],
+                前置节点id列表: vec![], 是否主线: false,
+            });
+            // 插入地形能源消耗
+            缓存.地形能源消耗表.insert(地形.clone(), 能源消耗);
+
+            // 验证已插入的数据可查询到
+            prop_assert!(缓存.查询星域(星域id).is_some());
+            prop_assert_eq!(&缓存.查询星域(星域id).unwrap().名称, "测试星域");
+            prop_assert!(缓存.查询星球(星球id).is_some());
+            prop_assert!(缓存.查询大陆(大陆id).is_some());
+            prop_assert!(缓存.查询大陆格子列表(大陆id).is_some());
+            prop_assert!(!缓存.查询大陆格子列表(大陆id).unwrap().is_empty());
+            prop_assert!(缓存.查询格子(大陆id, x, y).is_some());
+            prop_assert_eq!(缓存.查询格子(大陆id, x, y).unwrap().格子id, 格子id);
+            prop_assert!(缓存.查询事件(事件id).is_some());
+            prop_assert!(缓存.查询事件链(事件链id).is_some());
+            prop_assert!(缓存.查询事件链节点(事件链id).is_some());
+            prop_assert!(缓存.查询大陆剧情节点(大陆id).is_some());
+            prop_assert_eq!(缓存.查询地形能源消耗(&地形), Some(能源消耗));
+
+            // 验证未插入的 id 查询返回 None
+            let 不存在id = 99999u32;
+            prop_assert!(缓存.查询星域(不存在id).is_none());
+            prop_assert!(缓存.查询星球(不存在id).is_none());
+            prop_assert!(缓存.查询大陆(不存在id).is_none());
+            prop_assert!(缓存.查询大陆格子列表(不存在id).is_none());
+            prop_assert!(缓存.查询格子(不存在id, 0, 0).is_none());
+            prop_assert!(缓存.查询事件(不存在id).is_none());
+            prop_assert!(缓存.查询事件链(不存在id).is_none());
+            prop_assert!(缓存.查询事件链节点(不存在id).is_none());
+            prop_assert!(缓存.查询大陆剧情节点(不存在id).is_none());
+        }
+    }
+
+    // ── 单元测试 ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_空字符串解锁条件() {
+        let 条件 = 解析星球解锁条件("").unwrap();
+        assert!(条件.前置星球.is_empty());
+    }
+
+    #[test]
+    fn test_有效解锁条件() {
+        // TOML 中文键需要引号
+        let 条件 = 解析星球解锁条件("\"前置星球\" = [1, 2, 3]").unwrap();
+        assert_eq!(条件.前置星球, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn test_无效解锁条件() {
+        let 条件 = 解析星球解锁条件("这不是有效的TOML{{{");
+        assert!(条件.is_none());
+    }
+
+    #[test]
+    fn test_空id列表() {
+        let 列表 = 解析id列表("");
+        assert!(列表.is_empty());
+    }
+
+    #[test]
+    fn test_有效id列表() {
+        let 列表 = 解析id列表("ids = [10, 20, 30]");
+        assert_eq!(列表, vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn test_空缓存查询全部返回none() {
+        let 缓存 = 星域缓存::空缓存();
+        assert!(缓存.查询星域(1).is_none());
+        assert!(缓存.查询星球(1).is_none());
+        assert!(缓存.查询大陆(1).is_none());
+        assert!(缓存.查询大陆格子列表(1).is_none());
+        assert!(缓存.查询格子(1, 0, 0).is_none());
+        assert!(缓存.查询事件(1).is_none());
+        assert!(缓存.查询事件链(1).is_none());
+        assert!(缓存.查询事件链节点(1).is_none());
+        assert!(缓存.查询大陆剧情节点(1).is_none());
+        assert!(缓存.查询地形能源消耗(&地形类型::平原).is_none());
+    }
+
+    #[test]
+    fn test_数据库不存在时返回空缓存() {
+        let 缓存 = 星域缓存::加载("/tmp/不存在的星域数据库.db").unwrap();
+        assert!(缓存.星域表.is_empty());
+        assert!(缓存.星球表.is_empty());
+    }
+}
