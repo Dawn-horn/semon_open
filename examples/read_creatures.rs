@@ -1,4 +1,4 @@
-use calamine::{Reader, open_workbook, Xlsx, DataType};
+use calamine::{Data, Reader, Xlsx, open_workbook};
 
 fn main() {
     let path = "config/生灵.xlsx";
@@ -6,17 +6,17 @@ fn main() {
 
     for sheet_name in wb.sheet_names().to_vec() {
         println!("=== Sheet: {} ===", sheet_name);
-        if let Some(Ok(range)) = wb.worksheet_range(&sheet_name) {
+        if let Ok(range) = wb.worksheet_range(&sheet_name) {
             for (i, row) in range.rows().enumerate() {
                 let cells: Vec<String> = row.iter().map(|c| match c {
-                    DataType::Empty => String::new(),
-                    DataType::String(s) => s.clone(),
-                    DataType::Float(f) => {
+                    Data::Empty => String::new(),
+                    Data::String(s) => s.clone(),
+                    Data::Float(f) => {
                         if f.fract() == 0.0 { format!("{}", *f as i64) }
                         else { format!("{}", f) }
                     }
-                    DataType::Int(n) => n.to_string(),
-                    DataType::Bool(b) => b.to_string(),
+                    Data::Int(n) => n.to_string(),
+                    Data::Bool(b) => b.to_string(),
                     other => format!("{:?}", other),
                 }).collect();
                 println!("{:3}: {}", i, cells.join(" | "));
