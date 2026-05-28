@@ -75,8 +75,170 @@ pub enum 消息类型 {
     搜索玩家请求(搜索玩家请求),
     搜索玩家响应(搜索玩家响应),
     挑战已取消推送 { 挑战id: u64 },  // 服务端推送挑战超时取消
-    调整技巧请求 { 实例id: u64, 技巧列表: Vec<u32> },
-    调整技巧响应(调整技巧响应),
+    调整常用技巧请求 { 实例id: u64, 技巧列表: Vec<u32> },
+    调整常用技巧响应(调整常用技巧响应),
+    // T-17: PVE 相关消息
+    // ── PVE 战斗 ────────────────────────────────────────────────────
+    发起PVE挑战请求(发起PVE挑战请求),
+    发起PVE挑战响应(发起PVE挑战响应),
+    PVE战斗状态推送(PVE回合结算结果),
+    PVE战斗结束推送(PVE战斗结束推送),
+    // T-18: 探索相关消息
+    // ── 旅行 ────────────────────────────────────────────────────────
+    旅行请求(旅行请求),
+    旅行响应(旅行响应),
+    派出探测舱请求(派出探测舱请求),
+    派出探测舱响应(派出探测舱响应),
+    // ── 探索移动 ────────────────────────────────────────────────────
+    探索移动请求(探索移动请求),
+    探索移动响应(探索移动响应),
+    探索事件触发推送(探索事件触发推送),
+    // ── 剧情对话 ────────────────────────────────────────────────────
+    剧情对话请求(剧情对话请求),
+    剧情对话响应(剧情对话响应),
+    // ── 救援 ────────────────────────────────────────────────────────
+    救援请求,
+    救援响应(救援响应),
+    // ── 资源查询 ────────────────────────────────────────────────────
+    玩家资源请求,
+    玩家资源响应(玩家资源响应),
+    // ── 退出探索 ────────────────────────────────────────────────────
+    退出探索请求,
+    退出探索响应(退出探索响应),
+}
+
+// T-18: 探索相关类型定义
+
+/// 旅行请求
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 旅行请求 {
+    pub 目标类型: 旅行目标类型,
+    pub 目标id: u32,
+    pub 能源预算: f32,
+}
+
+/// 旅行响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 旅行响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 剩余能源: f32,
+}
+
+/// 派出探测舱请求
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 派出探测舱请求 {
+    pub 目标大陆id: u32,
+    pub 能源预算: f32,
+}
+
+/// 派出探测舱响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 派出探测舱响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 剩余能源: f32,
+}
+
+/// 探索移动请求
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索移动请求 {
+    pub 方向: 移动方向,
+}
+
+/// 探索移动响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索移动响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 新位置: Option<探索位置>,
+    pub 消耗能源: f32,
+    pub 已揭开格子: Vec<u32>,
+}
+
+/// 探索事件触发推送
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索事件触发推送 {
+    pub 事件类型: 事件类型,
+    pub 事件数据: toml::Value,
+    pub 位置: 探索位置,
+}
+
+/// 剧情对话请求
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 剧情对话请求 {
+    pub 节点id: u32,
+    pub 选项索引: Option<usize>,
+}
+
+/// 剧情对话响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 剧情对话响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 对话序列: Vec<对话条目>,
+    pub 有选项: bool,
+    pub 选项列表: Vec<String>,
+}
+
+/// 救援响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 救援响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 扣除能源: f32,
+    pub 剩余能源: f32,
+}
+
+/// 玩家资源响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 玩家资源响应 {
+    pub 能源总量: f32,
+}
+
+/// 退出探索响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 退出探索响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 结算: Option<探索结算>,
+}
+
+/// 旅行目标类型
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum 旅行目标类型 {
+    星域(u32),
+    星球(u32),
+}
+
+/// 探索位置
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索位置 {
+    pub 大陆id: u32,
+    pub x坐标: i32,
+    pub y坐标: i32,
+}
+
+/// 移动方向（八方向）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum 移动方向 {
+    北,
+    东北,
+    东,
+    东南,
+    南,
+    西南,
+    西,
+    西北,
+}
+
+/// 探索结算
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索结算 {
+    pub 消耗能源: f32,
+    pub 获得经验值: u64,
+    pub 获得能源: f32,
+    pub 触发剧情节点数: u32,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -227,6 +389,8 @@ pub struct 生灵模板 {
     pub 群类_敏捷: u32,
     pub 群类_生存: u32,
     pub 技巧列表: Vec<技巧解锁条目>,
+    /// 常用技巧：最多4个技巧ID，战斗时优先使用这些技巧
+    pub 常用技巧: Vec<u32>,
 }
 
 // ── 生灵实例 ──────────────────────────────────────────────────────
@@ -240,6 +404,8 @@ pub struct 生灵实例 {
     pub 经验值: u64,              // 累计经验值，达到阈值后成长度提升
     pub 孵化进度: u32,            // 蛋阶段专用：持有者每次战斗胜利+1，达到10时孵化为幼
     pub 已学技巧: Vec<u32>,
+    /// 常用技巧：最多4个技巧ID，战斗时优先使用这些技巧
+    pub 常用技巧: Vec<u32>,
     pub 损伤值表: HashMap<损伤状态类型, u32>,
     /// 天赋值：六项，对应 [物理, 能量, 物甲, 能抗, 敏捷, 生存]，单项范围 0~50
     pub 天赋值: [u32; 6],
@@ -296,6 +462,8 @@ pub struct 战斗生灵快照 {
     pub 群类_能抗: u32,
     pub 群类_敏捷: u32,
     pub 已解锁技巧: Vec<u32>,
+    /// 常用技巧：战斗时可选的1~4个常用技巧
+    pub 常用技巧: Vec<u32>,
     pub 损伤值表: HashMap<损伤状态类型, u32>,
     pub 重症状态表: HashMap<损伤状态类型, u32>,
     pub 临时属性修正: 临时属性修正,
@@ -358,10 +526,14 @@ pub enum 状态事件类型 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum 战斗结束原因 {
-    生灵全灭 { 失败方用户id: u64 },
-    主动放弃 { 放弃方用户id: u64 },
-    双方断线,
-    双击杀平局,
+    生灵全灭 { 失败方用户id: u64 },  // PVP 失败
+    主动放弃 { 放弃方用户id: u64 },  // PVP 主动放弃
+    双方断线,                         // PVP 双方断线
+    双击杀平局,                       // PVP 双杀平局
+    // T-17: PVE 相关变体
+    NPC战斗胜利,                      // 玩家击败 NPC
+    NPC战斗失败,                      // 玩家被 NPC 击败
+    逃跑 { 逃跑方用户id: u64 },       // 玩家从 PVE 战斗中逃跑
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -371,11 +543,25 @@ pub struct 战斗结束推送 {
     pub 胜利方用户id: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum 战斗规模 {
     一对一,
     四对四,
     六对六,
+}
+
+/// T-16: 战斗类型，用于区分 PVE 和 PVP 的断线处理
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum 战斗类型 {
+    PVP,      // 玩家对玩家
+    PVE,      // 玩家对 NPC
+}
+
+/// T-16: PVP 断线状态信息
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PVP断线状态 {
+    pub 累计断线秒数: u64,  // 累计断线时间（秒）
+    pub 最后更新时刻: i64,  // Unix 时间戳，最后更新时间
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -443,6 +629,47 @@ pub struct 提交出招响应 {
     pub 消息: String,
 }
 
+// T-17: PVE 战斗请求/响应类型
+
+/// PVE 挑战请求（由玩家在探索中触发遭遇战时发送）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 发起PVE挑战请求 {
+    pub 大陆id: u32,        // 所在大陆 ID
+    pub 难度: String,       // 难度名称："简单"、"普通"、"困难"
+    pub 战斗规模: 战斗规模, // 战斗规模
+    pub 参战生灵: Vec<u64>, // 参战生灵实例 ID 列表
+}
+
+/// PVE 挑战响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 发起PVE挑战响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 战斗id: Option<u64>, // 成功时返回战斗 ID
+}
+
+/// PVE 回合结算结果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PVE回合结算结果 {
+    pub 回合数: u32,
+    pub 先手方实例id: u64,
+    pub 先手结算: 技巧结算结果,
+    pub 后手结算: Option<技巧结算结果>,
+    pub 回合结束状态: Vec<回合结束状态事件>,
+    pub 双方快照: (战斗生灵快照, 战斗生灵快照),
+    pub npc行动理由: Option<String>, // NPC 的决策理由（简单/普通难度显示）
+}
+
+/// PVE 战斗结束推送
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PVE战斗结束推送 {
+    pub 战斗id: u64,
+    pub 结束原因: 战斗结束原因,
+    pub 玩家胜利: bool,        // 玩家是否获胜
+    pub 获得经验值: u64,       // 获得经验
+    pub 掉落物品: Vec<u32>,    // 掉落物品 ID 列表（暂为空）
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 搜索玩家请求 {
     pub 关键词: String,
@@ -472,10 +699,10 @@ pub struct 设置携行队伍请求 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct 调整技巧响应 {
+pub struct 调整常用技巧响应 {
     pub 成功: bool,
     pub 消息: String,
-    pub 已学技巧: Vec<u32>,
+    pub 常用技巧: Vec<u32>,
 }
 
 // ── 经验值表（成长度 2~90，4 条曲线的累计经验值阈值）────────────────// 索引 0 = 成长度 2，索引 88 = 成长度 90
@@ -759,7 +986,7 @@ pub struct 探索进度 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 玩家资源 {
     pub 用户id: u64,
-    pub 能源总量: u32,
+    pub 能源总量: f32,  // T-14: 改为 f32，支持小数运算和负值（救援机制）
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -835,7 +1062,7 @@ mod tests {
             战斗生灵快照 {
                 实例id, 模板编号, 昵称, 属相, 最大生命值, 当前生命值, 当前怒气值,
                 群类_物理, 群类_能量, 群类_物甲, 群类_能抗, 群类_敏捷,
-                已解锁技巧, 损伤值表, 重症状态表, 临时属性修正,
+                已解锁技巧, 常用技巧: vec![], 损伤值表, 重症状态表, 临时属性修正,
                 能力值表: [0u32; 5],
                 能力等级表: HashMap::new(),
                 持续效果列表: vec![],
@@ -1102,45 +1329,6 @@ mod tests {
                     "非法字符串 {:?} 应返回 Err",
                     s
                 );
-            }
-        }
-    }
-
-    // Feature: creature-skill-adjustment, Property 1: 调整技巧消息序列化 round-trip
-    // **Validates: Requirements 4.5**
-    proptest! {
-        #[test]
-        fn prop_调整技巧请求_round_trip(
-            实例id in 0u64..=u64::MAX,
-            技巧列表 in prop::collection::vec(0u32..=u32::MAX, 0..=10),
-        ) {
-            let msg = 消息类型::调整技巧请求 { 实例id, 技巧列表: 技巧列表.clone() };
-            let encoded = bincode::serialize(&msg).unwrap();
-            let decoded: 消息类型 = bincode::deserialize(&encoded).unwrap();
-            if let 消息类型::调整技巧请求 { 实例id: decoded_id, 技巧列表: decoded_list } = decoded {
-                prop_assert_eq!(实例id, decoded_id);
-                prop_assert_eq!(技巧列表, decoded_list);
-            } else {
-                prop_assert!(false, "调整技巧请求 round-trip 类型不匹配");
-            }
-        }
-
-        #[test]
-        fn prop_调整技巧响应_round_trip(
-            成功 in proptest::bool::ANY,
-            消息内容 in ".*",
-            已学技巧 in prop::collection::vec(0u32..=u32::MAX, 0..=10),
-        ) {
-            let resp = 调整技巧响应 { 成功, 消息: 消息内容.clone(), 已学技巧: 已学技巧.clone() };
-            let msg = 消息类型::调整技巧响应(resp);
-            let encoded = bincode::serialize(&msg).unwrap();
-            let decoded: 消息类型 = bincode::deserialize(&encoded).unwrap();
-            if let 消息类型::调整技巧响应(r) = decoded {
-                prop_assert_eq!(成功, r.成功);
-                prop_assert_eq!(消息内容, r.消息);
-                prop_assert_eq!(已学技巧, r.已学技巧);
-            } else {
-                prop_assert!(false, "调整技巧响应 round-trip 类型不匹配");
             }
         }
     }

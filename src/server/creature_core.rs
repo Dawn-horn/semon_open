@@ -8,7 +8,8 @@ use dashmap::DashMap;
 use std::collections::HashSet;
 
 use crate::common::types::{
-    捕获生灵响应, 生灵列表响应, 生灵详情响应, 调整技巧响应,
+    捕获生灵响应, 生灵列表响应, 生灵详情响应,
+    调整常用技巧响应,
 };
 use crate::server::creature_db::生灵数据缓存;
 use crate::server::db::数据库;
@@ -398,24 +399,24 @@ impl 生灵处理器 {
         }
     }
 
-    /// 处理调整技巧请求
-    pub async fn 处理调整技巧请求(&self, 用户id: u64, 实例id: u64, 新技巧列表: Vec<u32>) -> 调整技巧响应 {
+    /// 处理调整常用技巧请求
+    pub async fn 处理调整常用技巧请求(&self, 用户id: u64, 实例id: u64, 新常用技巧: Vec<u32>) -> 调整常用技巧响应 {
         // 检查熔断器
         if !self.检查熔断器().await {
-            return 调整技巧响应 {
+            return 调整常用技巧响应 {
                 成功: false,
                 消息: "数据库暂时不可用".to_string(),
-                已学技巧: vec![],
+                常用技巧: vec![],
             };
         }
 
         // 检查用户是否在战斗中
         if let Some(ref 查询) = self.战斗状态查询 {
             if 查询(用户id) {
-                return 调整技巧响应 {
+                return 调整常用技巧响应 {
                     成功: false,
-                    消息: "战斗中无法调整技巧".to_string(),
-                    已学技巧: vec![],
+                    消息: "战斗中无法调整常用技巧".to_string(),
+                    常用技巧: vec![],
                 };
             }
         }
@@ -424,39 +425,39 @@ impl 生灵处理器 {
         let 实例 = match self.数据库.查询生灵详情(实例id, 用户id) {
             Ok(Some(实例)) => 实例,
             Ok(None) => {
-                return 调整技巧响应 {
+                return 调整常用技巧响应 {
                     成功: false,
                     消息: "生灵不存在或无权访问".to_string(),
-                    已学技巧: vec![],
+                    常用技巧: vec![],
                 };
             }
             Err(e) => {
-                return 调整技巧响应 {
+                return 调整常用技巧响应 {
                     成功: false,
                     消息: format!("查询失败: {}", e),
-                    已学技巧: vec![],
+                    常用技巧: vec![],
                 };
             }
         };
 
-        // 2. 检查技巧数量 ≤ 4
-        if 新技巧列表.len() > 4 {
-            return 调整技巧响应 {
+        // 2. 检查常用技巧数量 ≤ 4
+        if 新常用技巧.len() > 4 {
+            return 调整常用技巧响应 {
                 成功: false,
-                消息: "已学技巧数量不能超过 4 个".to_string(),
-                已学技巧: vec![],
+                消息: "常用技巧数量不能超过 4 个".to_string(),
+                常用技巧: vec![],
             };
         }
 
         // 3. 检查无重复
         {
             let mut 去重集合: HashSet<u32> = HashSet::new();
-            for &技巧id in &新技巧列表 {
+            for &技巧id in &新常用技巧 {
                 if !去重集合.insert(技巧id) {
-                    return 调整技巧响应 {
+                    return 调整常用技巧响应 {
                         成功: false,
-                        消息: "技巧列表包含重复项".to_string(),
-                        已学技巧: vec![],
+                        消息: "常用技巧列表包含重复项".to_string(),
+                        常用技巧: vec![],
                     };
                 }
             }
@@ -466,33 +467,33 @@ impl 生灵处理器 {
         let 成长阶段字符串 = crate::server::creature_db::成长阶段转字符串(&实例.成长阶段);
         let 技巧池 = self.计算已解锁技巧池(实例.模板编号, 成长阶段字符串, 实例.成长度).await;
         let 技巧池集合: HashSet<u32> = 技巧池.into_iter().collect();
-        for &技巧id in &新技巧列表 {
+        for &技巧id in &新常用技巧 {
             if !技巧池集合.contains(&技巧id) {
-                return 调整技巧响应 {
+                return 调整常用技巧响应 {
                     成功: false,
                     消息: format!("技巧 {} 不在该生灵的技巧池中", 技巧id),
-                    已学技巧: vec![],
+                    常用技巧: vec![],
                 };
             }
         }
 
         // 5. 更新数据库
-        match self.数据库.更新生灵已学技巧(实例id, &新技巧列表) {
+        match self.数据库.更新生灵常用技巧(实例id, &新常用技巧) {
             Ok(()) => {
                 self.更新熔断器(true).await;
-                调整技巧响应 {
+                调整常用技巧响应 {
                     成功: true,
-                    消息: "技巧调整成功".to_string(),
-                    已学技巧: 新技巧列表,
+                    消息: "常用技巧调整成功".to_string(),
+                    常用技巧: 新常用技巧,
                 }
             }
             Err(e) => {
                 self.更新熔断器(false).await;
-                log::error!("更新生灵已学技巧失败: {}", e);
-                调整技巧响应 {
+                log::error!("更新生灵常用技巧失败: {}", e);
+                调整常用技巧响应 {
                     成功: false,
                     消息: "服务器内部错误".to_string(),
-                    已学技巧: vec![],
+                    常用技巧: vec![],
                 }
             }
         }

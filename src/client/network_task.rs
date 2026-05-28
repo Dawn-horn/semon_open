@@ -110,7 +110,9 @@ pub enum GUI指令 {
     放弃战斗 { 战斗id: u64 },
     设置携行队伍(crate::common::types::设置携行队伍请求),
     搜索玩家(crate::common::types::搜索玩家请求),
-    调整技巧 { 实例id: u64, 技巧列表: Vec<u32> },
+    调整常用技巧 { 实例id: u64, 技巧列表: Vec<u32> },
+    // PVE 战斗相关
+    发起PVE挑战(crate::common::types::发起PVE挑战请求),
 }
 
 /// 网络任务 → GUI 线程
@@ -144,11 +146,15 @@ pub enum 网络事件 {
     发起挑战结果(crate::common::types::发起挑战响应),
     提交出招结果(crate::common::types::提交出招响应),
     // 调整技巧相关
-    调整技巧结果 { 成功: bool, 消息: String, 已学技巧: Vec<u32> },
+    调整常用技巧结果 { 成功: bool, 消息: String, 常用技巧: Vec<u32> },
     // 断线重连相关
     断线重连中,
     重连成功,
     重连失败,
+    // PVE 战斗相关
+    发起PVE挑战结果(crate::common::types::发起PVE挑战响应),
+    PVE战斗状态更新(crate::common::types::PVE回合结算结果),
+    PVE战斗结束(crate::common::types::PVE战斗结束推送),
 }
 
 /// 客户端后台网络任务入口
@@ -249,7 +255,7 @@ pub async fn 运行网络任务(
             }
             Some(GUI指令::发起挑战(_)) | Some(GUI指令::响应挑战(_)) | Some(GUI指令::提交出招(_))
             | Some(GUI指令::放弃战斗 { .. }) | Some(GUI指令::设置携行队伍(_)) | Some(GUI指令::搜索玩家(_))
-            | Some(GUI指令::调整技巧 { .. }) => {
+            | Some(GUI指令::调整常用技巧 { .. }) | Some(GUI指令::发起PVE挑战(_)) => {
                 continue; // 未登录时忽略
             }
             Some(GUI指令::退出) => {
@@ -487,6 +493,8 @@ async fn 已连接循环(
                         match &消息 {
                             crate::common::消息类型::战斗状态推送(_) => { 有活跃战斗 = true; }
                             crate::common::消息类型::战斗结束推送(_) => { 有活跃战斗 = false; }
+                            crate::common::消息类型::PVE战斗状态推送(_) => { 有活跃战斗 = true; }
+                            crate::common::消息类型::PVE战斗结束推送(_) => { 有活跃战斗 = false; }
                             _ => {}
                         }
                         if !处理服务器消息(消息, 事件发送端) {
@@ -548,8 +556,12 @@ async fn 已连接循环(
                     Some(GUI指令::搜索玩家(请求)) => {
                         let _ = 发送消息(流, 消息类型::搜索玩家请求(请求)).await;
                     }
-                    Some(GUI指令::调整技巧 { 实例id, 技巧列表 }) => {
-                        let _ = 发送消息(流, 消息类型::调整技巧请求 { 实例id, 技巧列表 }).await;
+                    Some(GUI指令::调整常用技巧 { 实例id, 技巧列表 }) => {
+                        let _ = 发送消息(流, 消息类型::调整常用技巧请求 { 实例id, 技巧列表 }).await;
+                    }
+                    Some(GUI指令::发起PVE挑战(请求)) => {
+                        有活跃战斗 = true;
+                        let _ = 发送消息(流, 消息类型::发起PVE挑战请求(请求)).await;
                     }
                     Some(GUI指令::登录 { .. }) => {
                         debug!("已连接状态下忽略重复登录指令");
@@ -649,6 +661,19 @@ fn 处理服务器消息(
             let _ = 事件发送端.send(网络事件::战斗结束(推送));
             true
         }
+        // PVE 战斗消息处理
+        消息类型::发起PVE挑战响应(resp) => {
+            let _ = 事件发送端.send(网络事件::发起PVE挑战结果(resp));
+            true
+        }
+        消息类型::PVE战斗状态推送(结算) => {
+            let _ = 事件发送端.send(网络事件::PVE战斗状态更新(结算));
+            true
+        }
+        消息类型::PVE战斗结束推送(推送) => {
+            let _ = 事件发送端.send(网络事件::PVE战斗结束(推送));
+            true
+        }
         消息类型::搜索玩家响应(resp) => {
             let _ = 事件发送端.send(网络事件::搜索玩家结果(resp));
             true
@@ -657,14 +682,6 @@ fn 处理服务器消息(
             if 成功 {
                 let _ = 事件发送端.send(网络事件::携行队伍已更新);
             }
-            true
-        }
-        消息类型::调整技巧响应(resp) => {
-            let _ = 事件发送端.send(网络事件::调整技巧结果 {
-                成功: resp.成功,
-                消息: resp.消息,
-                已学技巧: resp.已学技巧,
-            });
             true
         }
         消息类型::提交出招响应(resp) => {

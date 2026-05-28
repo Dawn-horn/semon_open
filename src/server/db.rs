@@ -49,7 +49,8 @@ const 建表语句: &str = "
         昵称        TEXT,
         成长阶段    TEXT NOT NULL DEFAULT '婴',
         成长度      INTEGER NOT NULL DEFAULT 0,
-        已学技巧    TEXT NOT NULL DEFAULT '[]'
+        已学技巧    TEXT NOT NULL DEFAULT '[]',
+        常用技巧    TEXT NOT NULL DEFAULT '[]'
     )
 ";
 
@@ -67,6 +68,11 @@ impl 数据库 {
         // 迁移：为已有数据库添加 天赋值、练习度、喜好 列
         生灵实例数据库::迁移生灵表(&连接)?;
 
+        // 迁移：为已有数据库添加 常用技巧 列
+        let _ = 连接.execute_batch(
+            "ALTER TABLE 生灵 ADD COLUMN 常用技巧 TEXT NOT NULL DEFAULT '[]';"
+        );
+
         // 新增：探索数据库四张表
         连接.execute_batch(crate::server::exploration_db::探索数据库::建表语句())
             .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
@@ -74,7 +80,7 @@ impl 数据库 {
         Ok(())
     }
 
-    fn 获取连接(&self) -> 结果<r2d2::PooledConnection<SqliteConnectionManager>> {
+    pub fn 获取连接(&self) -> 结果<r2d2::PooledConnection<SqliteConnectionManager>> {
         self.连接池.get().map_err(|e| 错误类型::数据库错误(e.to_string()))
     }
 
@@ -221,6 +227,15 @@ impl 数据库 {
         let 连接 = self.获取连接()?;
         let toml_str = format!("ids = {:?}", 技巧列表);
         连接.execute("UPDATE 生灵 SET 已学技巧 = ?1 WHERE id = ?2",
+            rusqlite::params![toml_str, 实例id as i64],
+        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn 更新生灵常用技巧(&self, 实例id: u64, 常用技巧: &[u32]) -> 结果<()> {
+        let 连接 = self.获取连接()?;
+        let toml_str = format!("{:?}", 常用技巧);
+        连接.execute("UPDATE 生灵 SET 常用技巧 = ?1 WHERE id = ?2",
             rusqlite::params![toml_str, 实例id as i64],
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         Ok(())

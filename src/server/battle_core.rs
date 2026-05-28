@@ -19,6 +19,7 @@ use crate::common::types::{
     搜索玩家请求, 搜索玩家响应, 玩家搜索结果, 玩家在线状态,
     设置携行队伍请求, 用户信息, 结果, 错误类型,
     轻症阈值, 重症阈值, 参数规范,
+    战斗类型,  // T-16: 添加战斗类型
 };
 use crate::common::creature::克制矩阵;
 use crate::server::creature_db::生灵数据缓存;
@@ -52,11 +53,16 @@ struct 战斗房间 {
     战斗id: u64,
     #[allow(dead_code)]
     规模: 战斗规模,
+    战斗类型: 战斗类型,  // T-16: 区分 PVE/PVP
     甲方: 战斗玩家状态,
     乙方: 战斗玩家状态,
     回合数: u32,
     当前回合行动: HashMap<u64, 战斗行动>,
     状态: 战斗房间状态,
+    // T-16: PVP 断线状态跟踪
+    甲累计断线秒数: u64,
+    乙累计断线秒数: u64,
+    最后更新时刻: Instant,
 }
 
 /// 待处理的挑战上下文
@@ -139,18 +145,49 @@ impl 战斗处理器 {
                     }
                 }
 
-                // 清理断线超时战斗（断线超过 180 秒）
-                let 断线超时阈值 = Duration::from_secs(180);
+                // T-16: 清理断线超时战斗（区分 PVE/PVP）
+                let PVE超时秒数 = 12 * 60 * 60; // 12 小时
+                let PVE超时 = Duration::from_secs(PVE超时秒数);
+                let PVP单方超时180秒 = 180u64;
+                let PVP双方超时300秒 = 300u64;
+
                 let 超时战斗id列表: Vec<u64> = 活跃战斗_克隆
                     .iter()
                     .filter(|entry| {
                         // 使用 try_lock 避免阻塞，若锁被占用则跳过本次检查
                         if let Ok(房间) = entry.value().try_lock() {
-                            let 甲断线超时 = 房间.甲方.已断线
-                                && 房间.甲方.断线时刻.map_or(false, |t| t.elapsed() > 断线超时阈值);
-                            let 乙断线超时 = 房间.乙方.已断线
-                                && 房间.乙方.断线时刻.map_or(false, |t| t.elapsed() > 断线超时阈值);
-                            甲断线超时 || 乙断线超时
+                            match 房间.战斗类型 {
+                                战斗类型::PVE => {
+                                    // PVE：断线超过 12 小时
+                                    let 甲断线超时 = 房间.甲方.已断线
+                                        && 房间.甲方.断线时刻.map_or(false, |t| t.elapsed() > PVE超时);
+                                    let 乙断线超时 = 房间.乙方.已断线
+                                        && 房间.乙方.断线时刻.map_or(false, |t| t.elapsed() > PVE超时);
+                                    甲断线超时 || 乙断线超时
+                                }
+                                战斗类型::PVP => {
+                                    // PVP：累计断线时间差超过阈值
+                                    // 计算从上次更新到现在的时长
+                                    let 距上次更新秒数 = 房间.最后更新时刻.elapsed().as_secs();
+
+                                    let 甲断线增量 = if 房间.甲方.已断线 { 距上次更新秒数 } else { 0 };
+                                    let 乙断线增量 = if 房间.乙方.已断线 { 距上次更新秒数 } else { 0 };
+
+                                    let 甲总断线 = 房间.甲累计断线秒数 + 甲断线增量;
+                                    let 乙总断线 = 房间.乙累计断线秒数 + 乙断线增量;
+
+                                    // 检查终止条件
+                                    // 1. 某方超过 180 秒
+                                    if 甲总断线 > PVP单方超时180秒 || 乙总断线 > PVP单方超时180秒 {
+                                        return true;
+                                    }
+                                    // 2. 双方都超过 300 秒
+                                    if 甲总断线 > PVP双方超时300秒 && 乙总断线 > PVP双方超时300秒 {
+                                        return true;
+                                    }
+                                    false
+                                }
+                            }
                         } else {
                             false
                         }
@@ -160,11 +197,26 @@ impl 战斗处理器 {
 
                 for 战斗id in 超时战斗id列表 {
                     if let Some(房间_arc) = 活跃战斗_克隆.get(&战斗id) {
-                        let (甲方用户id, 乙方用户id) = {
+                        let (甲方用户id, 乙方用户id, 战斗类型, 结束原因) = {
                             let 房间 = 房间_arc.lock().await;
-                            (房间.甲方.用户id, 房间.乙方.用户id)
+                            let 原因 = match 房间.战斗类型 {
+                                战斗类型::PVE => {
+                                    // PVE 断线超时，按失败结算
+                                    // 判断哪方断线超时
+                                    if 房间.甲方.已断线 {
+                                        战斗结束原因::NPC战斗失败
+                                    } else {
+                                        战斗结束原因::NPC战斗胜利
+                                    }
+                                }
+                                战斗类型::PVP => {
+                                    // PVP 断线超时，结算为平局
+                                    战斗结束原因::双方断线
+                                }
+                            };
+                            (房间.甲方.用户id, 房间.乙方.用户id, 房间.战斗类型.clone(), 原因)
                         };
-                        warn!("战斗 id={} 断线超时，强制结束（甲方={}, 乙方={}）", 战斗id, 甲方用户id, 乙方用户id);
+                        warn!("战斗 id={} 断线超时，强制结束（甲方={}, 乙方={}, 类型={:?}）", 战斗id, 甲方用户id, 乙方用户id, 战斗类型);
                         drop(房间_arc);
                         活跃战斗_克隆.remove(&战斗id);
                         用户战斗状态_克隆.remove(&甲方用户id);
@@ -368,6 +420,16 @@ impl 战斗处理器 {
             .filter(|id| 实例.已学技巧.contains(id))
             .collect();
 
+        // 常用技巧：优先使用实例的常用技巧，否则取已解锁技巧的前4个
+        let 常用技巧 = if !实例.常用技巧.is_empty() {
+            实例.常用技巧.iter()
+                .filter(|&&id| 已解锁技巧.contains(&id))
+                .copied()
+                .collect()
+        } else {
+            已解锁技巧.iter().copied().take(4).collect()
+        };
+
         // 冰冻/焚烬重症时临时降低属性
         let mut 物甲减少 = 0u32;
         let mut 能抗减少 = 0u32;
@@ -396,6 +458,7 @@ impl 战斗处理器 {
             群类_能抗: 模板.群类_能抗,
             群类_敏捷: 模板.群类_敏捷,
             已解锁技巧,
+            常用技巧,
             损伤值表: 实例.损伤值表.clone(),
             重症状态表: HashMap::new(),
             临时属性修正: 临时属性修正 { 物甲减少, 能抗减少, 敏捷减少: 0 },
@@ -1787,6 +1850,7 @@ impl 战斗处理器 {
         let 房间 = 战斗房间 {
             战斗id,
             规模: 上下文.战斗规模,
+            战斗类型: 战斗类型::PVP,  // T-16: 当前只有 PVP 战斗
             甲方: 战斗玩家状态 {
                 用户id: 上下文.发起方用户id,
                 昵称: 甲方昵称,
@@ -1808,6 +1872,10 @@ impl 战斗处理器 {
             回合数: 0,
             当前回合行动: HashMap::new(),
             状态: 战斗房间状态::等待行动,
+            // T-16: PVP 断线状态跟踪
+            甲累计断线秒数: 0,
+            乙累计断线秒数: 0,
+            最后更新时刻: Instant::now(),
         };
 
         let 甲方初始快照 = 房间.甲方.携行队伍[0].clone();
@@ -1846,6 +1914,149 @@ impl 战斗处理器 {
         self.推送消息给用户(用户id, crate::common::消息类型::战斗状态推送(初始结算)).await;
 
         响应挑战响应 { 成功: true, 接受: true, 消息: "战斗开始".to_string() }
+    }
+
+    // ── 4.17 处理发起 PVE 挑战 ─────────────────────────────────────
+
+    /// 处理玩家发起 PVE 挑战（遭遇战）
+    ///
+    /// 从探索事件触发，创建与野生 NPC 的 PVE 战斗
+    pub async fn 处理发起PVE挑战(
+        &self,
+        玩家用户id: u64,
+        参战生灵列表: Vec<u64>,
+        大陆id: u32,
+        难度: &str,
+        规模: 战斗规模,
+    ) -> Result<u64, String> {
+        // 验证玩家是否已经在战斗中
+        if self.用户是否在战斗中(玩家用户id) {
+            return Err("您已经在战斗中".to_string());
+        }
+
+        // 构建玩家参战快照
+        let 玩家快照列表 = self.构建参战快照列表(玩家用户id, &参战生灵列表).await;
+        if 玩家快照列表.is_empty() {
+            return Err("没有可参战的生灵".to_string());
+        }
+
+        // 检查玩家是否有可参战且有技巧的生灵
+        let 玩家可战 = 玩家快照列表.iter().any(|s| !s.已解锁技巧.is_empty());
+        if !玩家可战 {
+            return Err("您没有可参战且拥有技巧的生灵".to_string());
+        }
+
+        // 使用 NPC 战斗处理器生成野生 NPC 队伍
+        let npc处理器 = self.get_npc_processor();
+        let 规模克隆 = 规模.clone();
+        let Some(npc状态) = npc处理器.生成野生队伍(大陆id, 难度, 规模.clone()).await else {
+            return Err("生成 NPC 队伍失败".to_string());
+        };
+
+        let 玩家昵称 = self.获取玩家昵称(玩家用户id);
+        let 战斗id: u64 = rand::thread_rng().gen_range(1..=u64::MAX);
+
+        // 获取 NPC 队伍快照
+        let npc快照列表: Vec<_> = npc状态.队伍.clone();
+        if npc快照列表.is_empty() {
+            return Err("NPC 队伍为空".to_string());
+        }
+
+        // 检查 NPC 是否有可参战且有技巧的生灵
+        let npc可战 = npc快照列表.iter().any(|s| !s.已解锁技巧.is_empty());
+        if !npc可战 {
+            return Err("NPC 没有可参战且拥有技巧的生灵".to_string());
+        }
+
+        let 玩家在场索引 = 0;
+        let npc在场索引 = 0;
+        let npc用户id = npc状态.npc用户id;
+
+        let 房间 = 战斗房间 {
+            战斗id,
+            规模: 规模克隆,
+            战斗类型: 战斗类型::PVE,
+            甲方: 战斗玩家状态 {
+                用户id: 玩家用户id,
+                昵称: 玩家昵称,
+                携行队伍: 玩家快照列表,
+                在场索引: 玩家在场索引,
+                已参战索引: vec![0],
+                已断线: false,
+                断线时刻: None,
+            },
+            乙方: 战斗玩家状态 {
+                用户id: npc用户id,
+                昵称: npc状态.昵称.clone(),
+                携行队伍: npc快照列表.clone(),
+                在场索引: npc在场索引,
+                已参战索引: vec![0],
+                已断线: false,
+                断线时刻: None,
+            },
+            回合数: 0,
+            当前回合行动: HashMap::new(),
+            状态: 战斗房间状态::等待行动,
+            甲累计断线秒数: 0,
+            乙累计断线秒数: 0,
+            最后更新时刻: Instant::now(),
+        };
+
+        let 玩家初始快照 = 房间.甲方.携行队伍[0].clone();
+        let npc初始快照 = 房间.乙方.携行队伍[0].clone();
+
+        self.活跃战斗.insert(战斗id, Arc::new(Mutex::new(房间)));
+        self.用户战斗状态.insert(玩家用户id, 战斗id);
+        // 注意：NPC 用户不加入用户战斗状态映射，因为 NPC 不是真实用户
+
+        info!("PVE 战斗 id={} 开始，玩家={}，NPC={}（{}），规模={:?}",
+            战斗id, 玩家用户id, npc用户id, &npc状态.昵称, 规模.clone());
+
+        // 推送初始战斗状态
+        let 初始结算 = 回合结算结果 {
+            回合数: 0,
+            先手方实例id: 玩家初始快照.实例id,
+            先手结算: 技巧结算结果 {
+                使用方实例id: 玩家初始快照.实例id,
+                技巧id: 0,
+                命中: false,
+                伤害: 0,
+                克制倍率: 1.0,
+                stab加成: false,
+                免疫: false,
+                损伤值变化: vec![],
+                新触发轻症: vec![],
+                新触发重症: vec![],
+                效果触发信息: vec!["PVE 战斗开始".to_string()],
+                超常发挥: false,
+            },
+            后手结算: None,
+            回合结束状态: vec![],
+            双方快照: (玩家初始快照, npc初始快照),
+        };
+
+        self.推送消息给用户(玩家用户id, crate::common::消息类型::战斗状态推送(初始结算)).await;
+
+        // 返回战斗 ID
+        Ok(战斗id)
+    }
+
+    /// 获取 NPC 战斗处理器（内部使用）
+    fn get_npc_processor(&self) -> crate::server::npc_battle_core::Npc战斗处理器 {
+        // 由于战斗处理器不持有 npc_processor，需要临时创建
+        // 实际使用时应该通过依赖注入传入
+        crate::server::npc_battle_core::Npc战斗处理器::新建(
+            self.生灵缓存.clone(),
+            self.克制矩阵.clone(),
+        )
+    }
+
+    /// 获取玩家昵称
+    fn 获取玩家昵称(&self, 用户id: u64) -> String {
+        let 池 = &self.活跃连接池;
+        池.get(&用户id.to_string())
+            .map(|c| c.用户信息.昵称.clone())
+            .unwrap_or_else(|| "未知玩家".to_string())
     }
 
     /// 根据生灵id列表构建战斗快照
@@ -2058,6 +2269,12 @@ impl 战斗处理器 {
             }
             战斗结束原因::双方断线 => None,
             战斗结束原因::双击杀平局 => None,
+            // T-17: PVE 相关变体
+            战斗结束原因::NPC战斗胜利 => None,      // NPC 战斗胜利无胜利方用户
+            战斗结束原因::NPC战斗失败 => None,      // NPC 战斗失败无胜利方用户
+            战斗结束原因::逃跑 { 逃跑方用户id } => {
+                if *逃跑方用户id == 甲方用户id { Some(乙方用户id) } else { Some(甲方用户id) }
+            }
         };
 
         // 持久化损伤值表（参战生灵）
@@ -2242,6 +2459,7 @@ mod tests {
                 群类_能抗: 40,
                 群类_敏捷: 60,
                 已解锁技巧: vec![],
+                常用技巧: vec![],
                 损伤值表,
                 重症状态表: HashMap::new(),
                 临时属性修正: 临时属性修正 { 物甲减少: 0, 能抗减少: 0, 敏捷减少: 0 },
@@ -2342,6 +2560,7 @@ mod tests {
                 经验值,
                 孵化进度,
                 已学技巧,
+                常用技巧: vec![],
                 损伤值表,
                 天赋值: [25u32; 6],
                 练习度: [0u32; 6],
@@ -2376,6 +2595,7 @@ mod tests {
                         群类_敏捷: 50,
                         群类_生存: 50,
                         技巧列表: vec![],
+                        常用技巧: vec![],
                     });
             }
             let 缓存 = 生灵数据缓存 { 模板表, 技巧表: HashMap::new(), 作用模板缓存: HashMap::new() };
@@ -2495,6 +2715,7 @@ mod tests {
                 群类_能抗: 40,
                 群类_敏捷: 60,
                 已解锁技巧: vec![],
+                常用技巧: vec![],
                 损伤值表: {
                     let mut m = HashMap::new();
                     m.insert(损伤状态类型::渗蚀, 渗蚀值);

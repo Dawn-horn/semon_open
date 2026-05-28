@@ -83,6 +83,10 @@ pub struct 客户端应用 {
     携行队伍: Vec<u64>,
     携行队伍消息: Option<String>,
     战斗消息: Option<String>,
+    // PVE 挑战相关
+    pve难度: String,
+    pve规模: crate::common::types::战斗规模,
+    pve参战生灵: Vec<u64>,
 }
 
 #[derive(PartialEq, Debug, Clone)]
@@ -104,6 +108,7 @@ enum 页面类型 {
     生灵详情(u64),
     携行队伍管理,
     玩家搜索,
+    PVE挑战,
     战斗中,
 }
 
@@ -215,6 +220,9 @@ impl 客户端应用 {
             携行队伍: Vec::new(),
             携行队伍消息: None,
             战斗消息: None,
+            pve难度: "普通".to_string(),
+            pve规模: crate::common::types::战斗规模::一对一,
+            pve参战生灵: Vec::new(),
         }
     }
 
@@ -390,11 +398,42 @@ impl 客户端应用 {
                             self.战斗状态 = None;
                             self.当前页面 = 页面类型::主页;
                         }
-                        网络事件::调整技巧结果 { 成功, 消息, 已学技巧 } => {
+                        // PVE 战斗事件处理
+                        网络事件::发起PVE挑战结果(resp) => {
+                            if resp.成功 {
+                                self.战斗消息 = Some(format!("PVE 战斗开始！战斗ID: {}", resp.战斗id.unwrap_or(0)));
+                            } else {
+                                self.战斗消息 = Some(format!("发起 PVE 挑战失败：{}", resp.消息));
+                            }
+                        }
+                        网络事件::PVE战斗状态更新(结算) => {
+                            self.当前战斗id = Some(结算.回合数 as u64);
+                            self.战斗状态 = Some(crate::common::types::回合结算结果 {
+                                回合数: 结算.回合数,
+                                先手方实例id: 结算.先手方实例id,
+                                先手结算: 结算.先手结算,
+                                后手结算: 结算.后手结算,
+                                回合结束状态: 结算.回合结束状态,
+                                双方快照: 结算.双方快照,
+                            });
+                            self.战斗消息 = None;
+                            if self.当前页面 != 页面类型::战斗中 {
+                                self.当前页面 = 页面类型::战斗中;
+                            }
+                        }
+                        网络事件::PVE战斗结束(推送) => {
+                            self.战斗结束弹窗 = Some(crate::common::types::战斗结束推送 {
+                                战斗id: 推送.战斗id,
+                                结束原因: 推送.结束原因,
+                                胜利方用户id: None, // PVE 战斗的胜利方在结束原因中体现
+                            });
+                            self.战斗状态 = None;
+                        }
+                        网络事件::调整常用技巧结果 { 成功, 消息, 常用技巧 } => {
                             self.调整技巧等待中 = false;
                             if 成功 {
                                 if let Some(详情) = &mut self.当前生灵详情 {
-                                    详情.已学技巧 = 已学技巧;
+                                    详情.常用技巧 = 常用技巧;
                                 }
                                 self.显示调整技巧弹窗 = false;
                             } else {
@@ -428,8 +467,23 @@ impl 客户端应用 {
 
     fn 退出登录(&mut self) {
         let _ = self.gui指令发送端.send(GUI指令::退出);
-        self.邮箱.clear();
-        self.密码.clear();
+        // 从已保存账号中重新加载最近账号信息
+        if let Some(最近账号) = self.已保存账号.first() {
+            self.邮箱 = 最近账号.邮箱.clone();
+            if let Some(密文) = &最近账号.加密密码 {
+                self.密码 = 解密密码(密文).unwrap_or_default();
+                self.记住密码 = true;
+            } else {
+                self.密码.clear();
+                self.记住密码 = false;
+            }
+            self.记住邮箱 = true;
+        } else {
+            self.邮箱.clear();
+            self.密码.clear();
+            self.记住邮箱 = false;
+            self.记住密码 = false;
+        }
         self.登录状态 = 登录状态::未登录;
         self.会话令牌 = None;
         self.用户信息 = None;
@@ -528,6 +582,10 @@ impl eframe::App for 客户端应用 {
                     });
                 }
                 登录状态::已登录 => {
+                    // 如果有活跃战斗但不在战斗页面，强制跳转到战斗页面
+                    if self.战斗状态.is_some() && self.当前页面 != 页面类型::战斗中 {
+                        self.当前页面 = 页面类型::战斗中;
+                    }
                     match self.当前页面.clone() {
                         页面类型::主页 => self.渲染主页(ui),
                         页面类型::个人中心 => self.渲染个人中心(ui),
@@ -538,6 +596,7 @@ impl eframe::App for 客户端应用 {
                         页面类型::生灵详情(实例id) => self.渲染生灵详情页(ui, 实例id),
                         页面类型::携行队伍管理 => self.渲染携行队伍管理页(ui),
                         页面类型::玩家搜索 => self.渲染玩家搜索页(ui),
+                        页面类型::PVE挑战 => self.渲染PVE挑战页(ui),
                         页面类型::战斗中 => self.渲染战斗主界面(ui),
                     }
                 }
@@ -726,8 +785,18 @@ impl 客户端应用 {
                     ui.horizontal(|ui| {
                         ui.add_space(标签宽 + 4.0);
                         if ui.checkbox(&mut self.记住邮箱, "记住邮箱").changed() {
-                            // 取消记住邮箱时同步取消记住密码
-                            if !self.记住邮箱 {
+                            if self.记住邮箱 {
+                                // 勾选记住邮箱时：删除已保存的密码，但不删除账号（只记住邮箱）
+                                self.记住密码 = false;
+                                if let Some(账号) = self.已保存账号.iter_mut().find(|a| a.邮箱 == self.邮箱) {
+                                    账号.加密密码 = None;
+                                }
+                                // 持久化
+                                let mut 配置 = 加载配置().客户端;
+                                配置.已保存账号 = self.已保存账号.clone();
+                                let _ = 保存客户端配置(&配置);
+                            } else {
+                                // 取消记住邮箱时同步取消记住密码
                                 self.记住密码 = false;
                             }
                         }
@@ -778,6 +847,20 @@ impl 客户端应用 {
 
             if let Some(用户信息) = &self.用户信息 {
                 ui.label(format!("用户ID: {}", 用户信息.id));
+            }
+
+            ui.add_space(20.0);
+
+            // PVE 挑战按钮
+            if ui.button("PVE 挑战").clicked() {
+                self.当前页面 = 页面类型::PVE挑战;
+            }
+
+            ui.add_space(10.0);
+
+            // 战斗消息显示
+            if let Some(消息) = &self.战斗消息 {
+                ui.label(消息);
             }
         });
     }
@@ -1083,19 +1166,19 @@ impl 客户端应用 {
                     }
                 }
 
-                // ── 调整技巧按钮 ──────────────────────────────────────
+                // ── 调整常用技巧按钮 ──────────────────────────────────────
                 if 实例.成长阶段 != 成长阶段::蛋 {
                     ui.add_space(12.0);
-                    if ui.button("调整技巧").clicked() {
+                    if ui.button("调整常用技巧").clicked() {
                         self.显示调整技巧弹窗 = true;
-                        self.调整技巧选中列表 = 实例.已学技巧.clone();
+                        self.调整技巧选中列表 = 实例.常用技巧.clone();
                     }
                 }
 
-                // ── 调整技巧弹窗 ──────────────────────────────────────
+                // ── 调整常用技巧弹窗 ──────────────────────────────────────
                 if self.显示调整技巧弹窗 {
                     let mut 打开 = true;
-                    egui::Window::new("调整技巧")
+                    egui::Window::new("调整常用技巧")
                         .open(&mut 打开)
                         .collapsible(false)
                         .resizable(false)
@@ -1134,7 +1217,7 @@ impl 客户端应用 {
                                     ui.add_enabled(false, egui::Button::new("等待中..."));
                                 } else {
                                     if ui.button("确认调整").clicked() {
-                                        let _ = self.gui指令发送端.send(GUI指令::调整技巧 {
+                                        let _ = self.gui指令发送端.send(GUI指令::调整常用技巧 {
                                             实例id,
                                             技巧列表: self.调整技巧选中列表.clone(),
                                         });
@@ -1215,6 +1298,104 @@ impl 客户端应用 {
                         });
                     }
                 });
+            }
+        });
+    }
+
+    // ── PVE 挑战界面 ─────────────────────────────────────────────────────
+    fn 渲染PVE挑战页(&mut self, ui: &mut egui::Ui) {
+        use crate::common::types::{发起PVE挑战请求, 战斗规模};
+
+        ui.vertical(|ui| {
+            ui.heading("PVE 挑战");
+            ui.separator();
+
+            // 难度选择
+            ui.horizontal(|ui| {
+                ui.label("难度：");
+                egui::ComboBox::from_id_salt("pve难度")
+                    .selected_text(&self.pve难度)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.pve难度, "简单".to_string(), "简单");
+                        ui.selectable_value(&mut self.pve难度, "普通".to_string(), "普通");
+                        ui.selectable_value(&mut self.pve难度, "困难".to_string(), "困难");
+                    });
+            });
+
+            // 规模选择
+            ui.horizontal(|ui| {
+                ui.label("规模：");
+                egui::ComboBox::from_id_salt("pve规模")
+                    .selected_text(match &self.pve规模 {
+                        战斗规模::一对一 => "一对一",
+                        战斗规模::四对四 => "四对四",
+                        战斗规模::六对六 => "六对六",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.pve规模, 战斗规模::一对一, "一对一");
+                        ui.selectable_value(&mut self.pve规模, 战斗规模::四对四, "四对四");
+                        ui.selectable_value(&mut self.pve规模, 战斗规模::六对六, "六对六");
+                    });
+            });
+
+            // 参战生灵选择
+            ui.label("选择参战生灵：");
+            let 最大数量 = match self.pve规模 {
+                战斗规模::一对一 => 1,
+                战斗规模::四对四 => 4,
+                战斗规模::六对六 => 6,
+            };
+
+            ui.label(format!("已选 {}/{} 只", self.pve参战生灵.len(), 最大数量));
+
+            if self.pve参战生灵.len() > 最大数量 {
+                self.pve参战生灵.truncate(最大数量);
+            }
+
+            egui::ScrollArea::new([false, true]).max_height(300.0).show(ui, |ui| {
+                let 列表 = self.生灵列表.clone();
+                for 实例 in 列表 {
+                    let 已选中 = self.pve参战生灵.contains(&实例.实例id);
+                    let 已满 = self.pve参战生灵.len() >= 最大数量;
+                    let 显示名 = format!("{} (Lv.{})",
+                        实例.昵称.as_deref().unwrap_or(&format!("生灵#{}", 实例.实例id)),
+                        实例.成长度);
+
+                    ui.horizontal(|ui| {
+                        let 可勾选 = 已选中 || !已满;
+                        ui.add_enabled_ui(可勾选, |ui| {
+                            let mut 选中 = 已选中;
+                            if ui.checkbox(&mut 选中, "").changed() {
+                                if 选中 {
+                                    if self.pve参战生灵.len() < 最大数量 {
+                                        self.pve参战生灵.push(实例.实例id);
+                                    }
+                                } else {
+                                    self.pve参战生灵.retain(|&id| id != 实例.实例id);
+                                }
+                            }
+                        });
+                        ui.label(&显示名);
+                    });
+                }
+            });
+
+            ui.add_space(10.0);
+
+            // 发起挑战按钮
+            let 可发起 = !self.pve参战生灵.is_empty() && self.当前页面 == 页面类型::PVE挑战;
+            if ui.add_enabled(可发起, egui::Button::new("发起 PVE 挑战")).clicked() {
+                let 请求 = 发起PVE挑战请求 {
+                    大陆id: 1, // TODO: 从玩家当前位置获取
+                    难度: self.pve难度.clone(),
+                    战斗规模: self.pve规模.clone(),
+                    参战生灵: self.pve参战生灵.clone(),
+                };
+                let _ = self.gui指令发送端.send(GUI指令::发起PVE挑战(请求));
+            }
+
+            if ui.button("返回主页").clicked() {
+                self.当前页面 = 页面类型::主页;
             }
         });
     }
@@ -1626,6 +1807,9 @@ mod tests {
             携行队伍: Vec::new(),
             携行队伍消息: None,
             战斗消息: None,
+            pve难度: "普通".to_string(),
+            pve规模: crate::common::types::战斗规模::一对一,
+            pve参战生灵: Vec::new(),
         }
     }
 

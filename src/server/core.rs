@@ -18,6 +18,7 @@ use dashmap::DashMap;
 use crate::common::{
     消息类型,
     登录响应,
+    发起PVE挑战响应,
     注册响应,
     用户信息,
     错误类型,
@@ -29,6 +30,7 @@ use crate::server::creature_db::生灵数据缓存;
 use crate::server::star_region_db::星域缓存;
 use crate::server::battle_core::{战斗处理器, 活跃连接推送句柄};
 use crate::server::battle_db::战斗数据库;
+use crate::server::exploration_core::探索处理器;  // 新增：导入探索处理器
 use crate::common::creature::克制矩阵;
 
 // 服务器配置
@@ -74,6 +76,7 @@ pub struct 服务器核心 {
     星域缓存: Arc<tokio::sync::RwLock<星域缓存>>,
     生灵处理器: Arc<生灵处理器类型>,
     战斗处理器: Arc<战斗处理器>,
+    探索处理器: Arc<探索处理器>,  // 新增：探索处理器
 }
 
 impl 服务器核心 {
@@ -162,6 +165,12 @@ impl 服务器核心 {
         }
         let 生灵处理器_arc = Arc::new(生灵处理器_实例);
 
+        // 新增：初始化探索处理器
+        let 探索处理器_arc = Arc::new(探索处理器::新建(
+            星域缓存_arc.clone(),
+            数据库_arc.clone(),
+        ));
+
         Self {
             配置: 配置.clone(),
             活跃连接: 活跃连接_arc,
@@ -172,6 +181,7 @@ impl 服务器核心 {
             星域缓存: 星域缓存_arc,
             生灵处理器: 生灵处理器_arc,
             战斗处理器: 战斗处理器_arc,
+            探索处理器: 探索处理器_arc,  // 新增：探索处理器
         }
     }
 
@@ -215,9 +225,10 @@ impl 服务器核心 {
                             let 会话表_克隆 = self.会话表.clone();
                             let 生灵处理器_克隆 = self.生灵处理器.clone();
                             let 战斗处理器_克隆 = self.战斗处理器.clone();
+                            let 探索处理器_克隆 = self.探索处理器.clone();  // 新增：探索处理器克隆
 
                             tokio::spawn(async move {
-                                if let Err(e) = Self::处理连接(流, 活跃连接_克隆, 关闭信号接收器, 配置, 数据库_克隆, 会话表_克隆, 生灵处理器_克隆, 战斗处理器_克隆).await {
+                                if let Err(e) = Self::处理连接(流, 活跃连接_克隆, 关闭信号接收器, 配置, 数据库_克隆, 会话表_克隆, 生灵处理器_克隆, 战斗处理器_克隆, 探索处理器_克隆).await {
                                     error!("处理连接失败: {}", e);
                                 }
                             });
@@ -252,6 +263,7 @@ impl 服务器核心 {
         会话表: Arc<Mutex<HashMap<String, String>>>,
         生灵处理器: Arc<生灵处理器类型>,
         战斗处理器: Arc<战斗处理器>,
+        探索处理器: Arc<探索处理器>,  // 新增：探索处理器
     ) -> 结果<()> {
         let 地址 = 流.peer_addr().map_err(|e| 错误类型::网络错误(e.to_string()))?.to_string();
 
@@ -291,7 +303,7 @@ impl 服务器核心 {
                 // 登录成功后，检查是否有待重连的战斗
                 战斗处理器.处理玩家重连(用户信息.id).await;
 
-                let 结果 = Self::处理客户端消息(&连接键, 活跃连接池.clone(), 关闭信号, 数据库.clone(), 生灵处理器, 战斗处理器.clone()).await;
+                let 结果 = Self::处理客户端消息(&连接键, 活跃连接池.clone(), 关闭信号, 数据库.clone(), 生灵处理器, 战斗处理器.clone(), 探索处理器.clone()).await;
 
                 {
                     let mut 池 = 活跃连接池.lock().await;
@@ -465,6 +477,7 @@ impl 服务器核心 {
         数据库: Arc<crate::server::db::数据库>,
         生灵处理器: Arc<生灵处理器类型>,
         战斗处理器: Arc<战斗处理器>,
+        探索处理器: Arc<探索处理器>,  // 新增：探索处理器
     ) -> 结果<()> {
         let 用户名 = 连接键.to_string();
 
@@ -646,13 +659,158 @@ impl 服务器核心 {
                                 let _ = network::发送消息(&mut *流, 消息类型::搜索玩家响应(resp)).await;
                             }
                         }
-                        Ok(Some(消息类型::调整技巧请求 { 实例id, 技巧列表 })) => {
+                        Ok(Some(消息类型::调整常用技巧请求 { 实例id, 技巧列表 })) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
-                            let resp = 生灵处理器.处理调整技巧请求(用户id, 实例id, 技巧列表).await;
+                            let resp = 生灵处理器.处理调整常用技巧请求(用户id, 实例id, 技巧列表).await;
                             let 池 = 活跃连接池.lock().await;
                             if let Some(连接) = 池.get(&用户名) {
                                 let mut 流 = 连接.流.lock().await;
-                                let _ = network::发送消息(&mut *流, 消息类型::调整技巧响应(resp)).await;
+                                let _ = network::发送消息(&mut *流, 消息类型::调整常用技巧响应(resp)).await;
+                            }
+                        }
+                        // 新增：探索消息处理
+                        Ok(Some(消息类型::旅行请求(请求))) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            match 探索处理器.处理旅行请求(用户id, &请求).await {
+                                Ok(resp) => {
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::旅行响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("处理旅行请求失败: {}", e);
+                                }
+                            }
+                        }
+                        Ok(Some(消息类型::派出探测舱请求(请求))) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            match 探索处理器.处理派出探测舱请求(用户id, &请求).await {
+                                Ok(resp) => {
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::派出探测舱响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("处理派出探测舱请求失败: {}", e);
+                                }
+                            }
+                        }
+                        Ok(Some(消息类型::探索移动请求(请求))) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            match 探索处理器.处理探索移动请求(用户id, &请求).await {
+                                Ok(resp) => {
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::探索移动响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("处理探索移动请求失败: {}", e);
+                                }
+                            }
+                        }
+                        Ok(Some(消息类型::剧情对话请求(请求))) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            match 探索处理器.处理剧情对话请求(用户id, &请求).await {
+                                Ok(resp) => {
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::剧情对话响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("处理剧情对话请求失败: {}", e);
+                                }
+                            }
+                        }
+                        Ok(Some(消息类型::救援请求)) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            match 探索处理器.处理救援请求(用户id).await {
+                                Ok(resp) => {
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::救援响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("处理救援请求失败: {}", e);
+                                }
+                            }
+                        }
+                        Ok(Some(消息类型::玩家资源请求)) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            match 探索处理器.处理玩家资源请求(用户id).await {
+                                Ok(resp) => {
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::玩家资源响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("处理玩家资源请求失败: {}", e);
+                                }
+                            }
+                        }
+                        Ok(Some(消息类型::退出探索请求)) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            match 探索处理器.处理退出探索请求(用户id).await {
+                                Ok(resp) => {
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::退出探索响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("处理退出探索请求失败: {}", e);
+                                }
+                            }
+                        }
+                        // T-17: PVE 战斗处理
+                        Ok(Some(消息类型::发起PVE挑战请求(请求))) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            info!("用户 {} 发起 PVE 挑战，大陆={}，难度={}，规模={:?}",
+                                用户id, 请求.大陆id, 请求.难度, 请求.战斗规模);
+
+                            match 战斗处理器.处理发起PVE挑战(
+                                用户id,
+                                请求.参战生灵.clone(),
+                                请求.大陆id,
+                                &请求.难度,
+                                请求.战斗规模.clone(),
+                            ).await {
+                                Ok(战斗id) => {
+                                    let resp = 发起PVE挑战响应 {
+                                        成功: true,
+                                        消息: "PVE 战斗开始".to_string(),
+                                        战斗id: Some(战斗id),
+                                    };
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::发起PVE挑战响应(resp)).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    let resp = 发起PVE挑战响应 {
+                                        成功: false,
+                                        消息: e,
+                                        战斗id: None,
+                                    };
+                                    let 池 = 活跃连接池.lock().await;
+                                    if let Some(连接) = 池.get(&用户名) {
+                                        let mut 流 = 连接.流.lock().await;
+                                        let _ = network::发送消息(&mut *流, 消息类型::发起PVE挑战响应(resp)).await;
+                                    }
+                                }
                             }
                         }
                         Ok(Some(消息)) => {

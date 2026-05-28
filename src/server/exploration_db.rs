@@ -22,7 +22,7 @@ impl 探索数据库 {
         );
         CREATE TABLE IF NOT EXISTS 玩家资源 (
             用户id      INTEGER PRIMARY KEY,
-            能源总量    INTEGER NOT NULL DEFAULT 0
+            能源总量    REAL NOT NULL DEFAULT 0.0  -- T-14: 改为 REAL (f32)
         );
         CREATE TABLE IF NOT EXISTS 事件链记忆 (
             用户id      INTEGER NOT NULL,
@@ -115,41 +115,51 @@ impl 探索数据库 {
 
     // ── 玩家资源 ──────────────────────────────────────────────────
 
-    /// 查询指定用户的能源总量，无记录时返回 0
-    pub fn 查询能源总量(连接: &Connection, 用户id: u64) -> 结果<u32> {
+    /// 查询指定用户的能源总量，无记录时返回 0.0
+    pub fn 查询能源总量(连接: &Connection, 用户id: u64) -> 结果<f32> {
         let mut 语句 = 连接.prepare(
             "SELECT 能源总量 FROM 玩家资源 WHERE 用户id = ?1"
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let mut 行迭代器 = 语句.query_map(params![用户id as i64], |行| {
-            行.get::<_, u32>(0)
+            行.get::<_, f64>(0).map(|v| v as f32)
         }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         match 行迭代器.next() {
             Some(Ok(总量)) => Ok(总量),
             Some(Err(e)) => Err(错误类型::数据库错误(e.to_string())),
-            None => Ok(0),
+            None => Ok(0.0),
         }
     }
 
     /// 增加能源（无记录时自动创建）
-    pub fn 增加能源(连接: &Connection, 用户id: u64, 数量: u32) -> 结果<()> {
+    pub fn 增加能源(连接: &Connection, 用户id: u64, 数量: f32) -> 结果<()> {
         连接.execute(
             "INSERT INTO 玩家资源 (用户id, 能源总量) VALUES (?1, ?2) ON CONFLICT(用户id) DO UPDATE SET 能源总量 = 能源总量 + ?2",
-            params![用户id as i64, 数量],
+            params![用户id as i64, 数量 as f64],
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         Ok(())
     }
 
-    /// 扣减能源，超额时返回错误
-    pub fn 扣减能源(连接: &Connection, 用户id: u64, 数量: u32) -> 结果<()> {
+    /// 扣减能源，超额时返回错误（常规消耗使用）
+    pub fn 扣减能源(连接: &Connection, 用户id: u64, 数量: f32) -> 结果<()> {
         let 当前余额 = Self::查询能源总量(连接, 用户id)?;
         if 数量 > 当前余额 {
             return Err(错误类型::数据库错误("能源不足".to_string()));
         }
         连接.execute(
             "UPDATE 玩家资源 SET 能源总量 = 能源总量 - ?1 WHERE 用户id = ?2",
-            params![数量, 用户id as i64],
+            params![数量 as f64, 用户id as i64],
+        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        Ok(())
+    }
+
+    /// 强制扣减能源，不检查余额（用于救援机制：强制扣除 1.1 倍返程能源）
+    /// T-15: 新增方法，支持能源可为负值
+    pub fn 强制扣减能源(连接: &Connection, 用户id: u64, 数量: f32) -> 结果<()> {
+        连接.execute(
+            "UPDATE 玩家资源 SET 能源总量 = 能源总量 - ?1 WHERE 用户id = ?2",
+            params![数量 as f64, 用户id as i64],
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         Ok(())
     }
@@ -280,15 +290,16 @@ mod tests {
     #[test]
     fn test_能源_扣减恰好等于余额() {
         let 连接 = 测试数据库();
-        探索数据库::增加能源(&连接, 1, 100).unwrap();
-        探索数据库::扣减能源(&连接, 1, 100).unwrap();
-        assert_eq!(探索数据库::查询能源总量(&连接, 1).unwrap(), 0);
+        探索数据库::增加能源(&连接, 1, 100.0).unwrap();
+        探索数据库::扣减能源(&连接, 1, 100.0).unwrap();
+        let 余额 = 探索数据库::查询能源总量(&连接, 1).unwrap();
+        assert!((余额 - 0.0).abs() < 0.001, "余额应为 0，实际为 {}", 余额);
     }
 
     #[test]
     fn test_能源_余额为零时扣减() {
         let 连接 = 测试数据库();
-        let 结果 = 探索数据库::扣减能源(&连接, 1, 1);
+        let 结果 = 探索数据库::扣减能源(&连接, 1, 1.0);
         assert!(结果.is_err());
     }
 
@@ -324,62 +335,66 @@ mod tests {
 
     // Feature: star-region-story-data, Property 9: 能源增减守恒
     // **Validates: Requirements 9.2, 9.3, 9.5**
+    // T-14: 能源类型改为 f32
     proptest! {
         #[test]
         fn prop_能源增减守恒(
-            增加列表 in prop::collection::vec(1u32..=1000u32, 1..=5),
-            扣减比例列表 in prop::collection::vec(1u32..=100u32, 1..=3),
+            增加列表 in prop::collection::vec((1f32..=1000f32), 1..=5),
+            扣减比例列表 in prop::collection::vec((1f32..=100f32), 1..=3),
         ) {
             let 连接 = 测试数据库();
             let 用户id = 1u64;
 
             // 执行所有增加操作
-            let mut 总增加: u64 = 0;
+            let mut 总增加: f32 = 0.0;
             for &数量 in &增加列表 {
                 探索数据库::增加能源(&连接, 用户id, 数量).unwrap();
-                总增加 += 数量 as u64;
+                总增加 += 数量;
             }
 
             // 计算可安全扣减的总量
             let 当前余额 = 探索数据库::查询能源总量(&连接, 用户id).unwrap();
-            let mut 总扣减: u64 = 0;
+            let mut 总扣减: f32 = 0.0;
             for &比例 in &扣减比例列表 {
                 // 按比例计算扣减量，确保不超额
-                let 可扣减 = 当前余额 as u64 - 总扣减;
-                let 扣减量 = ((可扣减 * 比例 as u64) / 100).min(可扣减) as u32;
-                if 扣减量 > 0 {
+                let 可扣减 = 当前余额 - 总扣减;
+                let 扣减量 = ((可扣减 * 比例) / 100.0).min(可扣减);
+                if 扣减量 > 0.0 {
                     探索数据库::扣减能源(&连接, 用户id, 扣减量).unwrap();
-                    总扣减 += 扣减量 as u64;
+                    总扣减 += 扣减量;
                 }
             }
 
             let 最终余额 = 探索数据库::查询能源总量(&连接, 用户id).unwrap();
-            prop_assert_eq!(最终余额 as u64, 总增加 - 总扣减, "能源守恒失败");
+            let 误差 = (最终余额 - (总增加 - 总扣减)).abs();
+            prop_assert!(误差 < 0.001, "能源守恒失败，误差: {}", 误差);
         }
     }
 
     // Feature: star-region-story-data, Property 10: 能源超额扣减拒绝
     // **Validates: Requirements 9.4**
+    // T-14: 能源类型改为 f32
     proptest! {
         #[test]
         fn prop_能源超额扣减拒绝(
-            初始能源 in 0u32..=1000u32,
-            超额量 in 1u32..=1000u32,
+            初始能源 in 0f32..=1000f32,
+            超额量 in 1f32..=1000f32,
         ) {
             let 连接 = 测试数据库();
             let 用户id = 1u64;
 
-            if 初始能源 > 0 {
+            if 初始能源 > 0.0 {
                 探索数据库::增加能源(&连接, 用户id, 初始能源).unwrap();
             }
 
-            let 扣减量 = 初始能源.saturating_add(超额量);
+            let 扣减量 = 初始能源 + 超额量;
             let 结果 = 探索数据库::扣减能源(&连接, 用户id, 扣减量);
             prop_assert!(结果.is_err(), "超额扣减应返回错误");
 
             // 余额不变
             let 余额 = 探索数据库::查询能源总量(&连接, 用户id).unwrap();
-            prop_assert_eq!(余额, 初始能源, "超额扣减后余额应不变");
+            let 误差 = (余额 - 初始能源).abs();
+            prop_assert!(误差 < 0.001, "超额扣减后余额应不变，误差: {}", 误差);
         }
     }
 
@@ -434,6 +449,7 @@ mod tests {
 
     // Feature: star-region-story-data, Property 13: 建表幂等性
     // **Validates: Requirements 14.2**
+    // T-14: 能源类型改为 f32
     proptest! {
         #[test]
         fn prop_建表幂等性(次数 in 2u32..=10u32) {
@@ -442,9 +458,10 @@ mod tests {
                 连接.execute_batch(探索数据库::建表语句()).unwrap();
             }
             // 验证表存在且可操作
-            探索数据库::增加能源(&连接, 1, 100).unwrap();
+            探索数据库::增加能源(&连接, 1, 100.0).unwrap();
             let 余额 = 探索数据库::查询能源总量(&连接, 1).unwrap();
-            prop_assert_eq!(余额, 100);
+            let 误差 = (余额 - 100.0).abs();
+            prop_assert!(误差 < 0.001, "余额应为 100.0，误差: {}", 误差);
         }
     }
 }
