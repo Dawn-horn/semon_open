@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::collections::HashMap;
 
 use crate::common::用户信息;
-use crate::common::types::{生灵实例, 技巧, 成长阶段};
+use crate::common::types::{生灵实例, 技巧, 成长阶段, 探索位置};
 use crate::common::config::{客户端节配置, 已保存账号, 加密密码, 解密密码, 加载配置, 保存客户端配置};
 use crate::client::network_task::{GUI指令, 网络事件, 运行网络任务};
 
@@ -87,6 +87,17 @@ pub struct 客户端应用 {
     pve难度: String,
     pve规模: crate::common::types::战斗规模,
     pve参战生灵: Vec<u64>,
+
+    // 探索相关
+    探索目标大陆id: u32,
+    探索能源预算: f32,
+    旅行目标id: u32,
+    旅行目标是星域: bool,
+    探索当前位置: Option<探索位置>,
+    探索剩余能源: Option<f32>,
+    探索已揭开格子数: usize,
+    探索中: bool,
+    探索消息: Option<String>,
 }
 
 #[derive(PartialEq, Debug, Clone)]
@@ -109,6 +120,7 @@ enum 页面类型 {
     携行队伍管理,
     玩家搜索,
     PVE挑战,
+    星域探索,
     战斗中,
 }
 
@@ -223,6 +235,15 @@ impl 客户端应用 {
             pve难度: "普通".to_string(),
             pve规模: crate::common::types::战斗规模::一对一,
             pve参战生灵: Vec::new(),
+            探索目标大陆id: 1,
+            探索能源预算: 100.0,
+            旅行目标id: 1,
+            旅行目标是星域: true,
+            探索当前位置: None,
+            探索剩余能源: None,
+            探索已揭开格子数: 0,
+            探索中: false,
+            探索消息: None,
         }
     }
 
@@ -429,6 +450,88 @@ impl 客户端应用 {
                             });
                             self.战斗状态 = None;
                         }
+                        网络事件::玩家资源已更新(resp) => {
+                            self.探索剩余能源 = Some(resp.能源总量);
+                            self.探索消息 = Some(format!("当前能源：{:.1}", resp.能源总量));
+                        }
+                        网络事件::旅行结果(resp) => {
+                            self.探索剩余能源 = Some(resp.剩余能源);
+                            self.探索消息 = Some(if resp.成功 {
+                                format!("{}，剩余能源 {:.1}", resp.消息, resp.剩余能源)
+                            } else {
+                                format!("旅行失败：{}（当前能源 {:.1}）", resp.消息, resp.剩余能源)
+                            });
+                        }
+                        网络事件::派出探测舱结果(resp) => {
+                            self.探索剩余能源 = Some(resp.剩余能源);
+                            self.探索中 = resp.成功;
+                            if resp.成功 {
+                                self.探索当前位置 = Some(探索位置 {
+                                    大陆id: self.探索目标大陆id,
+                                    x坐标: 0,
+                                    y坐标: 0,
+                                });
+                                self.探索已揭开格子数 = 0;
+                                self.探索消息 = Some(format!("{}，可开始移动", resp.消息));
+                            } else {
+                                self.探索消息 = Some(format!("派出失败：{}", resp.消息));
+                            }
+                        }
+                        网络事件::探索移动结果(resp) => {
+                            if resp.成功 {
+                                if let Some(位置) = resp.新位置 {
+                                    self.探索当前位置 = Some(位置);
+                                }
+                                self.探索已揭开格子数 += resp.已揭开格子.len();
+                                if let Some(能源) = self.探索剩余能源.as_mut() {
+                                    *能源 = (*能源 - resp.消耗能源).max(0.0);
+                                }
+                                self.探索消息 = Some(format!(
+                                    "{}，消耗 {:.1}，新揭开 {} 格",
+                                    resp.消息,
+                                    resp.消耗能源,
+                                    resp.已揭开格子.len()
+                                ));
+                            } else {
+                                self.探索消息 = Some(format!("移动失败：{}", resp.消息));
+                            }
+                        }
+                        网络事件::探索事件触发(推送) => {
+                            self.探索消息 = Some(format!(
+                                "触发事件：{:?}（大陆 {}，{},{}）",
+                                推送.事件类型,
+                                推送.位置.大陆id,
+                                推送.位置.x坐标,
+                                推送.位置.y坐标
+                            ));
+                        }
+                        网络事件::剧情对话结果(resp) => {
+                            self.探索消息 = Some(resp.消息);
+                        }
+                        网络事件::救援结果(resp) => {
+                            self.探索剩余能源 = Some(resp.剩余能源);
+                            if resp.成功 {
+                                self.探索中 = false;
+                                self.探索当前位置 = None;
+                            }
+                            self.探索消息 = Some(format!(
+                                "{}，扣除 {:.1}，剩余能源 {:.1}",
+                                resp.消息, resp.扣除能源, resp.剩余能源
+                            ));
+                        }
+                        网络事件::退出探索结果(resp) => {
+                            if resp.成功 {
+                                self.探索中 = false;
+                                self.探索当前位置 = None;
+                            }
+                            self.探索消息 = Some(match resp.结算 {
+                                Some(结算) => format!(
+                                    "{}，触发剧情 {} 个，获得能源 {:.1}",
+                                    resp.消息, 结算.触发剧情节点数, 结算.获得能源
+                                ),
+                                None => resp.消息,
+                            });
+                        }
                         网络事件::调整常用技巧结果 { 成功, 消息, 常用技巧 } => {
                             self.调整技巧等待中 = false;
                             if 成功 {
@@ -550,6 +653,10 @@ impl eframe::App for 客户端应用 {
                             self.当前页面 = 页面类型::玩家搜索;
                             ui.close();
                         }
+                        if ui.button("星域探索").clicked() {
+                            self.当前页面 = 页面类型::星域探索;
+                            ui.close();
+                        }
                     });
                     }
                 }
@@ -597,6 +704,7 @@ impl eframe::App for 客户端应用 {
                         页面类型::携行队伍管理 => self.渲染携行队伍管理页(ui),
                         页面类型::玩家搜索 => self.渲染玩家搜索页(ui),
                         页面类型::PVE挑战 => self.渲染PVE挑战页(ui),
+                        页面类型::星域探索 => self.渲染星域探索页(ui),
                         页面类型::战斗中 => self.渲染战斗主界面(ui),
                     }
                 }
@@ -858,8 +966,18 @@ impl 客户端应用 {
 
             ui.add_space(10.0);
 
+            if ui.button("星域探索").clicked() {
+                self.当前页面 = 页面类型::星域探索;
+            }
+
+            ui.add_space(10.0);
+
             // 战斗消息显示
             if let Some(消息) = &self.战斗消息 {
+                ui.label(消息);
+            }
+
+            if let Some(消息) = &self.探索消息 {
                 ui.label(消息);
             }
         });
@@ -1300,6 +1418,151 @@ impl 客户端应用 {
                 });
             }
         });
+    }
+
+    // ── 星域探索界面 ─────────────────────────────────────────────────────
+    fn 渲染星域探索页(&mut self, ui: &mut egui::Ui) {
+        use crate::common::types::{旅行目标类型, 旅行请求, 派出探测舱请求, 移动方向};
+
+        ui.vertical(|ui| {
+            ui.heading("星域探索");
+            ui.separator();
+
+            ui.horizontal(|ui| {
+                if ui.button("刷新能源").clicked() {
+                    let _ = self.gui指令发送端.send(GUI指令::请求玩家资源);
+                }
+
+                if let Some(能源) = self.探索剩余能源 {
+                    ui.label(format!("能源：{:.1}", 能源));
+                } else {
+                    ui.label("能源：未查询");
+                }
+            });
+
+            if let Some(消息) = &self.探索消息 {
+                ui.add_space(6.0);
+                ui.label(消息);
+            }
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            ui.heading("旅行");
+            ui.horizontal(|ui| {
+                ui.label("目标类型：");
+                egui::ComboBox::from_id_salt("探索旅行目标类型")
+                    .selected_text(if self.旅行目标是星域 { "星域" } else { "星球" })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.旅行目标是星域, true, "星域");
+                        ui.selectable_value(&mut self.旅行目标是星域, false, "星球");
+                    });
+
+                ui.label("目标 ID：");
+                ui.add(egui::DragValue::new(&mut self.旅行目标id).range(1..=u32::MAX));
+
+                if ui.button("执行旅行").clicked() {
+                    let 目标类型 = if self.旅行目标是星域 {
+                        旅行目标类型::星域(self.旅行目标id)
+                    } else {
+                        旅行目标类型::星球(self.旅行目标id)
+                    };
+                    let 请求 = 旅行请求 {
+                        目标类型,
+                        目标id: self.旅行目标id,
+                        能源预算: self.探索能源预算,
+                    };
+                    let _ = self.gui指令发送端.send(GUI指令::旅行(请求));
+                }
+            });
+
+            ui.add_space(12.0);
+            ui.heading("探测舱");
+            ui.horizontal(|ui| {
+                ui.label("大陆 ID：");
+                ui.add(egui::DragValue::new(&mut self.探索目标大陆id).range(1..=u32::MAX));
+                ui.label("能源预算：");
+                ui.add(
+                    egui::DragValue::new(&mut self.探索能源预算)
+                        .speed(1.0)
+                        .range(1.0..=10000.0),
+                );
+
+                if ui
+                    .add_enabled(!self.探索中, egui::Button::new("派出探测舱"))
+                    .clicked()
+                {
+                    let 请求 = 派出探测舱请求 {
+                        目标大陆id: self.探索目标大陆id,
+                        能源预算: self.探索能源预算,
+                    };
+                    let _ = self.gui指令发送端.send(GUI指令::派出探测舱(请求));
+                }
+            });
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            ui.heading("移动控制");
+            if let Some(位置) = &self.探索当前位置 {
+                ui.label(format!(
+                    "当前位置：大陆 {} / ({}, {})",
+                    位置.大陆id, 位置.x坐标, 位置.y坐标
+                ));
+                ui.label(format!("本次已揭开：{} 格", self.探索已揭开格子数));
+            } else {
+                ui.label("当前没有活跃探索位置");
+            }
+
+            ui.add_space(6.0);
+            egui::Grid::new("探索方向按钮")
+                .num_columns(3)
+                .spacing([8.0, 8.0])
+                .show(ui, |ui| {
+                    self.探索方向按钮(ui, "西北", 移动方向::西北);
+                    self.探索方向按钮(ui, "北", 移动方向::北);
+                    self.探索方向按钮(ui, "东北", 移动方向::东北);
+                    ui.end_row();
+
+                    self.探索方向按钮(ui, "西", 移动方向::西);
+                    ui.add_enabled(false, egui::Button::new("当前位置").min_size(egui::vec2(64.0, 28.0)));
+                    self.探索方向按钮(ui, "东", 移动方向::东);
+                    ui.end_row();
+
+                    self.探索方向按钮(ui, "西南", 移动方向::西南);
+                    self.探索方向按钮(ui, "南", 移动方向::南);
+                    self.探索方向按钮(ui, "东南", 移动方向::东南);
+                    ui.end_row();
+                });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(self.探索中, egui::Button::new("救援返回")).clicked() {
+                    let _ = self.gui指令发送端.send(GUI指令::救援);
+                }
+                if ui.add_enabled(self.探索中, egui::Button::new("退出探索")).clicked() {
+                    let _ = self.gui指令发送端.send(GUI指令::退出探索);
+                }
+                if ui.button("返回主页").clicked() {
+                    self.当前页面 = 页面类型::主页;
+                }
+            });
+        });
+    }
+
+    fn 探索方向按钮(&mut self, ui: &mut egui::Ui, 文本: &str, 方向: crate::common::types::移动方向) {
+        if ui
+            .add_enabled(
+                self.探索中,
+                egui::Button::new(文本).min_size(egui::vec2(64.0, 28.0)),
+            )
+            .clicked()
+        {
+            let 请求 = crate::common::types::探索移动请求 { 方向 };
+            let _ = self.gui指令发送端.send(GUI指令::探索移动(请求));
+        }
     }
 
     // ── PVE 挑战界面 ─────────────────────────────────────────────────────
@@ -1810,6 +2073,15 @@ mod tests {
             pve难度: "普通".to_string(),
             pve规模: crate::common::types::战斗规模::一对一,
             pve参战生灵: Vec::new(),
+            探索目标大陆id: 1,
+            探索能源预算: 100.0,
+            旅行目标id: 1,
+            旅行目标是星域: true,
+            探索当前位置: None,
+            探索剩余能源: None,
+            探索已揭开格子数: 0,
+            探索中: false,
+            探索消息: None,
         }
     }
 

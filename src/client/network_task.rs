@@ -113,6 +113,13 @@ pub enum GUI指令 {
     调整常用技巧 { 实例id: u64, 技巧列表: Vec<u32> },
     // PVE 战斗相关
     发起PVE挑战(crate::common::types::发起PVE挑战请求),
+    // 探索相关
+    旅行(crate::common::types::旅行请求),
+    派出探测舱(crate::common::types::派出探测舱请求),
+    探索移动(crate::common::types::探索移动请求),
+    救援,
+    请求玩家资源,
+    退出探索,
 }
 
 /// 网络任务 → GUI 线程
@@ -155,6 +162,15 @@ pub enum 网络事件 {
     发起PVE挑战结果(crate::common::types::发起PVE挑战响应),
     PVE战斗状态更新(crate::common::types::PVE回合结算结果),
     PVE战斗结束(crate::common::types::PVE战斗结束推送),
+    // 探索相关
+    旅行结果(crate::common::types::旅行响应),
+    派出探测舱结果(crate::common::types::派出探测舱响应),
+    探索移动结果(crate::common::types::探索移动响应),
+    探索事件触发(crate::common::types::探索事件触发推送),
+    剧情对话结果(crate::common::types::剧情对话响应),
+    救援结果(crate::common::types::救援响应),
+    玩家资源已更新(crate::common::types::玩家资源响应),
+    退出探索结果(crate::common::types::退出探索响应),
 }
 
 /// 客户端后台网络任务入口
@@ -255,7 +271,9 @@ pub async fn 运行网络任务(
             }
             Some(GUI指令::发起挑战(_)) | Some(GUI指令::响应挑战(_)) | Some(GUI指令::提交出招(_))
             | Some(GUI指令::放弃战斗 { .. }) | Some(GUI指令::设置携行队伍(_)) | Some(GUI指令::搜索玩家(_))
-            | Some(GUI指令::调整常用技巧 { .. }) | Some(GUI指令::发起PVE挑战(_)) => {
+            | Some(GUI指令::调整常用技巧 { .. }) | Some(GUI指令::发起PVE挑战(_))
+            | Some(GUI指令::旅行(_)) | Some(GUI指令::派出探测舱(_)) | Some(GUI指令::探索移动(_))
+            | Some(GUI指令::救援) | Some(GUI指令::请求玩家资源) | Some(GUI指令::退出探索) => {
                 continue; // 未登录时忽略
             }
             Some(GUI指令::退出) => {
@@ -563,6 +581,24 @@ async fn 已连接循环(
                         有活跃战斗 = true;
                         let _ = 发送消息(流, 消息类型::发起PVE挑战请求(请求)).await;
                     }
+                    Some(GUI指令::旅行(请求)) => {
+                        let _ = 发送消息(流, 消息类型::旅行请求(请求)).await;
+                    }
+                    Some(GUI指令::派出探测舱(请求)) => {
+                        let _ = 发送消息(流, 消息类型::派出探测舱请求(请求)).await;
+                    }
+                    Some(GUI指令::探索移动(请求)) => {
+                        let _ = 发送消息(流, 消息类型::探索移动请求(请求)).await;
+                    }
+                    Some(GUI指令::救援) => {
+                        let _ = 发送消息(流, 消息类型::救援请求).await;
+                    }
+                    Some(GUI指令::请求玩家资源) => {
+                        let _ = 发送消息(流, 消息类型::玩家资源请求).await;
+                    }
+                    Some(GUI指令::退出探索) => {
+                        let _ = 发送消息(流, 消息类型::退出探索请求).await;
+                    }
                     Some(GUI指令::登录 { .. }) => {
                         debug!("已连接状态下忽略重复登录指令");
                     }
@@ -672,6 +708,38 @@ fn 处理服务器消息(
         }
         消息类型::PVE战斗结束推送(推送) => {
             let _ = 事件发送端.send(网络事件::PVE战斗结束(推送));
+            true
+        }
+        消息类型::旅行响应(resp) => {
+            let _ = 事件发送端.send(网络事件::旅行结果(resp));
+            true
+        }
+        消息类型::派出探测舱响应(resp) => {
+            let _ = 事件发送端.send(网络事件::派出探测舱结果(resp));
+            true
+        }
+        消息类型::探索移动响应(resp) => {
+            let _ = 事件发送端.send(网络事件::探索移动结果(resp));
+            true
+        }
+        消息类型::探索事件触发推送(推送) => {
+            let _ = 事件发送端.send(网络事件::探索事件触发(推送));
+            true
+        }
+        消息类型::剧情对话响应(resp) => {
+            let _ = 事件发送端.send(网络事件::剧情对话结果(resp));
+            true
+        }
+        消息类型::救援响应(resp) => {
+            let _ = 事件发送端.send(网络事件::救援结果(resp));
+            true
+        }
+        消息类型::玩家资源响应(resp) => {
+            let _ = 事件发送端.send(网络事件::玩家资源已更新(resp));
+            true
+        }
+        消息类型::退出探索响应(resp) => {
+            let _ = 事件发送端.send(网络事件::退出探索结果(resp));
             true
         }
         消息类型::搜索玩家响应(resp) => {
