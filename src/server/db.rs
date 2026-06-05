@@ -47,10 +47,10 @@ const 建表语句: &str = "
         用户id      INTEGER NOT NULL REFERENCES 用户(id),
         模板编号    INTEGER NOT NULL,
         昵称        TEXT,
-        成长阶段    TEXT NOT NULL DEFAULT '婴',
+        成长阶段    TEXT NOT NULL DEFAULT '蛋',
         成长度      INTEGER NOT NULL DEFAULT 0,
-        已学技巧    TEXT NOT NULL DEFAULT '[]',
-        常用技巧    TEXT NOT NULL DEFAULT '[]'
+        已学技巧    TEXT NOT NULL DEFAULT 'ids = []',
+        常用技巧    TEXT NOT NULL DEFAULT 'ids = []'
     )
 ";
 
@@ -234,7 +234,7 @@ impl 数据库 {
 
     pub fn 更新生灵常用技巧(&self, 实例id: u64, 常用技巧: &[u32]) -> 结果<()> {
         let 连接 = self.获取连接()?;
-        let toml_str = format!("{:?}", 常用技巧);
+        let toml_str = format!("ids = {:?}", 常用技巧);
         连接.execute("UPDATE 生灵 SET 常用技巧 = ?1 WHERE id = ?2",
             rusqlite::params![toml_str, 实例id as i64],
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;

@@ -9,7 +9,7 @@
 use rand::Rng;
 
 use crate::common::types::{
-    属相, 技巧, 战斗生灵快照,
+    技巧, 战斗生灵快照,
 };
 use crate::common::creature::克制矩阵;
 
@@ -317,7 +317,7 @@ impl NpcAi {
         &self,
         效果: &crate::common::types::技巧作用步骤,
         我方: &战斗生灵快照,
-        敌方: &战斗生灵快照,
+        _敌方: &战斗生灵快照,
     ) -> f32 {
         match 效果.效果类型.as_str() {
             // 治疗效果
