@@ -254,8 +254,9 @@ impl Npc战斗处理器 {
             // TODO: 根据大陆 ID 查询该大陆的野生生灵模板
             // 目前随机选择
             if let Some(模板) = self.随机选择野生模板(&难度配置).await {
-                let 快照 = self.生成野生生灵快照(模板, &难度配置);
-                队伍.push(快照);
+                if let Some(快照) = self.生成野生生灵快照(模板, &难度配置).await {
+                    队伍.push(快照);
+                }
             }
         }
 
@@ -296,14 +297,15 @@ impl Npc战斗处理器 {
                     成长阶段::熟 => 3,
                     成长阶段::巅 => 4,
                 };
-                阶段顺序 <= 最高阶段顺序 && 模板.成长度 <= 难度.最高成长度
+                阶段顺序 <= 最高阶段顺序
+                    && 模板.成长度 <= 难度.最高成长度
+                    && Self::可解锁合法技巧(模板, 难度, &缓存).next().is_some()
             })
             .cloned()
             .collect();
 
         if 可用模板.is_empty() {
-            // 如果没有合适的，返回任意一个模板
-            缓存.模板表.values().next().cloned()
+            None
         } else {
             let mut rng = rand::thread_rng();
             let 索引 = rng.gen_range(0..可用模板.len());
@@ -311,18 +313,30 @@ impl Npc战斗处理器 {
         }
     }
 
+    fn 可解锁合法技巧<'a>(
+        模板: &'a 生灵模板,
+        难度: &'a Npc难度配置,
+        缓存: &'a 生灵数据缓存,
+    ) -> impl Iterator<Item = u32> + 'a {
+        模板.技巧列表
+            .iter()
+            .filter(move |条目| 条目.解锁成长度 <= 难度.最高成长度)
+            .map(|条目| 条目.技巧id)
+            .filter(move |id| 缓存.查询技巧(*id).is_some())
+    }
+
     /// 生成野生生灵快照
-    fn 生成野生生灵快照(
+    async fn 生成野生生灵快照(
         &self,
         模板: 生灵模板,
         难度: &Npc难度配置,
-    ) -> 战斗生灵快照 {
+    ) -> Option<战斗生灵快照> {
+        let 缓存 = self.生灵缓存.read().await;
         // 获取该模板可用的技巧
-        let 已解锁技巧: Vec<u32> = 模板.技巧列表
-            .iter()
-            .filter(|条目| 条目.解锁成长度 <= 难度.最高成长度)
-            .map(|条目| 条目.技巧id)
-            .collect();
+        let 已解锁技巧: Vec<u32> = Self::可解锁合法技巧(&模板, 难度, &缓存).collect();
+        if 已解锁技巧.is_empty() {
+            return None;
+        }
 
         // 生成常用技巧：如果模板有定义则使用，否则随机选择1~4个
         let 常用技巧 = if !模板.常用技巧.is_empty() {
@@ -384,7 +398,7 @@ impl Npc战斗处理器 {
         // 生成实例 ID
         let 实例id = rng.gen_range(1..=u64::MAX);
 
-        战斗生灵快照 {
+        Some(战斗生灵快照 {
             实例id,
             模板编号: 模板.编号,
             昵称: None,
@@ -410,7 +424,7 @@ impl Npc战斗处理器 {
             能力等级表: HashMap::new(),
             持续效果列表: Vec::new(),
             连击计数表: HashMap::new(),
-        }
+        })
     }
 
     /// NPC 选择行动
@@ -436,9 +450,13 @@ impl Npc战斗处理器 {
 
         // 获取可用技巧
         let 缓存: tokio::sync::RwLockReadGuard<'_, 生灵数据缓存> = self.生灵缓存.read().await;
-        let 可用技巧: Vec<技巧> = 在场快照
-            .已解锁技巧
+        let mut 技巧候选 = 在场快照.常用技巧.clone();
+        if 技巧候选.is_empty() {
+            技巧候选 = 在场快照.已解锁技巧.clone();
+        }
+        let 可用技巧: Vec<技巧> = 技巧候选
             .iter()
+            .filter(|id| 在场快照.已解锁技巧.contains(id))
             .filter_map(|&id| 缓存.查询技巧(id).cloned())
             .collect();
 
@@ -494,4 +512,114 @@ pub enum Npc行动决策 {
     },
     /// 投降
     投降,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::types::{
+        技巧解锁条目, 成长速度, 技巧类型, 精准度,
+    };
+
+    fn 测试克制矩阵() -> Arc<克制矩阵> {
+        Arc::new(
+            克制矩阵::从字符串解析(&{
+                let 属相名 = ["水","木","火","土","金","气","雷","冰","蛊","岩","毒","斗","普"];
+                let mut s = String::new();
+                s.push('\t');
+                s.push_str(&属相名.join("\t"));
+                s.push('\n');
+                for &行名 in &属相名 {
+                    s.push_str(行名);
+                    for _ in 0..13 { s.push_str("\t1"); }
+                    s.push('\n');
+                }
+                s
+            }).expect("克制矩阵解析失败")
+        )
+    }
+
+    fn 测试模板(编号: u32, 技巧列表: Vec<技巧解锁条目>) -> 生灵模板 {
+        生灵模板 {
+            编号,
+            形态: "基础".to_string(),
+            名称: "测试野生生灵".to_string(),
+            属相: crate::common::types::属相::普,
+            成长阶段: 成长阶段::幼,
+            成长度: 10,
+            成长速度: 成长速度::迅速,
+            群类_物理: 50,
+            群类_能量: 50,
+            群类_物甲: 50,
+            群类_能抗: 50,
+            群类_敏捷: 50,
+            群类_生存: 50,
+            技巧列表,
+            常用技巧: vec![],
+        }
+    }
+
+    fn 测试技巧(id: u32) -> 技巧 {
+        技巧 {
+            id,
+            名称: "测试技巧".to_string(),
+            类型: 技巧类型::攻法物理,
+            属相: Some(crate::common::types::属相::普),
+            攻击性: 10,
+            精准度: 精准度::必中,
+            怒气消耗: 0,
+            效果列表: vec![],
+        }
+    }
+
+    fn 测试处理器(缓存: 生灵数据缓存) -> Npc战斗处理器 {
+        Npc战斗处理器::新建(
+            Arc::new(RwLock::new(缓存)),
+            测试克制矩阵(),
+        )
+    }
+
+    #[tokio::test]
+    async fn test_无合法技巧模板不会生成野生队伍() {
+        let mut 模板表 = HashMap::new();
+        模板表.insert(
+            (1, "幼".to_string(), "基础".to_string()),
+            测试模板(1, vec![技巧解锁条目 { 技巧id: 999, 解锁成长度: 0 }]),
+        );
+        let 处理器 = 测试处理器(生灵数据缓存 {
+            模板表,
+            技巧表: HashMap::new(),
+            作用模板缓存: HashMap::new(),
+        });
+
+        let 队伍 = 处理器.生成野生队伍(1, "简单", 战斗规模::一对一).await;
+        assert!(队伍.is_none(), "没有合法技巧时不应生成无法行动的 NPC 队伍");
+    }
+
+    #[tokio::test]
+    async fn test_野生快照只保留真实存在的技巧() {
+        let mut 模板表 = HashMap::new();
+        模板表.insert(
+            (1, "幼".to_string(), "基础".to_string()),
+            测试模板(1, vec![
+                技巧解锁条目 { 技巧id: 1, 解锁成长度: 0 },
+                技巧解锁条目 { 技巧id: 999, 解锁成长度: 0 },
+            ]),
+        );
+        let mut 技巧表 = HashMap::new();
+        技巧表.insert(1, 测试技巧(1));
+        let 处理器 = 测试处理器(生灵数据缓存 {
+            模板表,
+            技巧表,
+            作用模板缓存: HashMap::new(),
+        });
+
+        let 队伍 = 处理器
+            .生成野生队伍(1, "简单", 战斗规模::一对一)
+            .await
+            .expect("有合法技巧时应生成 NPC 队伍");
+        let 快照 = 队伍.队伍.first().expect("队伍应至少有一只生灵");
+        assert_eq!(快照.已解锁技巧, vec![1]);
+        assert!(快照.常用技巧.iter().all(|id| 快照.已解锁技巧.contains(id)));
+    }
 }

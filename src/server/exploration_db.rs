@@ -1,9 +1,9 @@
 //! 探索数据库操作（探索进度、玩家资源、事件链记忆、已触发剧情）
 
-use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, params};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::common::types::{错误类型, 结果, 探索进度, 事件链记忆条目};
+use crate::common::types::{事件链记忆条目, 探索进度, 结果, 错误类型};
 
 // ── 探索数据库 ────────────────────────────────────────────────────
 
@@ -43,18 +43,29 @@ impl 探索数据库 {
     // ── 探索进度 ──────────────────────────────────────────────────
 
     /// 查询指定用户在指定大陆的探索进度
-    pub fn 查询探索进度(连接: &Connection, 用户id: u64, 大陆id: u32) -> 结果<Option<探索进度>> {
+    pub fn 查询探索进度(
+        连接: &Connection,
+        用户id: u64,
+        大陆id: u32,
+    ) -> 结果<Option<探索进度>> {
         let mut 语句 = 连接.prepare(
             "SELECT 用户id, 大陆id, 已探索位图, 最后探索时间 FROM 探索进度 WHERE 用户id = ?1 AND 大陆id = ?2"
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
-        let mut 行迭代器 = 语句.query_map(params![用户id as i64, 大陆id], |行| {
-            let 用户id: i64 = 行.get(0)?;
-            let 大陆id: u32 = 行.get(1)?;
-            let 已探索位图: Vec<u8> = 行.get(2)?;
-            let 最后探索时间: i64 = 行.get(3)?;
-            Ok(探索进度 { 用户id: 用户id as u64, 大陆id, 已探索位图, 最后探索时间 })
-        }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let mut 行迭代器 = 语句
+            .query_map(params![用户id as i64, 大陆id], |行| {
+                let 用户id: i64 = 行.get(0)?;
+                let 大陆id: u32 = 行.get(1)?;
+                let 已探索位图: Vec<u8> = 行.get(2)?;
+                let 最后探索时间: i64 = 行.get(3)?;
+                Ok(探索进度 {
+                    用户id: 用户id as u64,
+                    大陆id,
+                    已探索位图,
+                    最后探索时间,
+                })
+            })
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         match 行迭代器.next() {
             Some(Ok(进度)) => Ok(Some(进度)),
@@ -64,18 +75,29 @@ impl 探索数据库 {
     }
 
     /// 查询指定用户所有大陆的探索进度
-    pub fn 查询所有探索进度(连接: &Connection, 用户id: u64) -> 结果<Vec<探索进度>> {
-        let mut 语句 = 连接.prepare(
-            "SELECT 用户id, 大陆id, 已探索位图, 最后探索时间 FROM 探索进度 WHERE 用户id = ?1"
-        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+    pub fn 查询所有探索进度(
+        连接: &Connection, 用户id: u64
+    ) -> 结果<Vec<探索进度>> {
+        let mut 语句 = 连接
+            .prepare(
+                "SELECT 用户id, 大陆id, 已探索位图, 最后探索时间 FROM 探索进度 WHERE 用户id = ?1",
+            )
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
-        let 行迭代器 = 语句.query_map(params![用户id as i64], |行| {
-            let 用户id: i64 = 行.get(0)?;
-            let 大陆id: u32 = 行.get(1)?;
-            let 已探索位图: Vec<u8> = 行.get(2)?;
-            let 最后探索时间: i64 = 行.get(3)?;
-            Ok(探索进度 { 用户id: 用户id as u64, 大陆id, 已探索位图, 最后探索时间 })
-        }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let 行迭代器 = 语句
+            .query_map(params![用户id as i64], |行| {
+                let 用户id: i64 = 行.get(0)?;
+                let 大陆id: u32 = 行.get(1)?;
+                let 已探索位图: Vec<u8> = 行.get(2)?;
+                let 最后探索时间: i64 = 行.get(3)?;
+                Ok(探索进度 {
+                    用户id: 用户id as u64,
+                    大陆id,
+                    已探索位图,
+                    最后探索时间,
+                })
+            })
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let mut 列表 = Vec::new();
         for 行结果 in 行迭代器 {
@@ -85,7 +107,12 @@ impl 探索数据库 {
     }
 
     /// 创建探索进度记录，位图初始化为全零
-    pub fn 创建探索进度(连接: &Connection, 用户id: u64, 大陆id: u32, 位图大小: usize) -> 结果<()> {
+    pub fn 创建探索进度(
+        连接: &Connection,
+        用户id: u64,
+        大陆id: u32,
+        位图大小: usize,
+    ) -> 结果<()> {
         let 位图 = vec![0u8; 位图大小];
         let 时间戳 = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -100,7 +127,12 @@ impl 探索数据库 {
     }
 
     /// 批量更新探索位图
-    pub fn 批量更新探索位图(连接: &Connection, 用户id: u64, 大陆id: u32, 新位图: &[u8]) -> 结果<()> {
+    pub fn 批量更新探索位图(
+        连接: &Connection,
+        用户id: u64,
+        大陆id: u32,
+        新位图: &[u8],
+    ) -> 结果<()> {
         let 时间戳 = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -117,13 +149,15 @@ impl 探索数据库 {
 
     /// 查询指定用户的能源总量，无记录时返回 0.0
     pub fn 查询能源总量(连接: &Connection, 用户id: u64) -> 结果<f32> {
-        let mut 语句 = 连接.prepare(
-            "SELECT 能源总量 FROM 玩家资源 WHERE 用户id = ?1"
-        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let mut 语句 = 连接
+            .prepare("SELECT 能源总量 FROM 玩家资源 WHERE 用户id = ?1")
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
-        let mut 行迭代器 = 语句.query_map(params![用户id as i64], |行| {
-            行.get::<_, f64>(0).map(|v| v as f32)
-        }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let mut 行迭代器 = 语句
+            .query_map(params![用户id as i64], |行| {
+                行.get::<_, f64>(0).map(|v| v as f32)
+            })
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         match 行迭代器.next() {
             Some(Ok(总量)) => Ok(总量),
@@ -147,27 +181,38 @@ impl 探索数据库 {
         if 数量 > 当前余额 {
             return Err(错误类型::数据库错误("能源不足".to_string()));
         }
-        连接.execute(
-            "UPDATE 玩家资源 SET 能源总量 = 能源总量 - ?1 WHERE 用户id = ?2",
-            params![数量 as f64, 用户id as i64],
-        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        连接
+            .execute(
+                "UPDATE 玩家资源 SET 能源总量 = 能源总量 - ?1 WHERE 用户id = ?2",
+                params![数量 as f64, 用户id as i64],
+            )
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         Ok(())
     }
 
     /// 强制扣减能源，不检查余额（用于救援机制：强制扣除 1.1 倍返程能源）
     /// T-15: 新增方法，支持能源可为负值
     pub fn 强制扣减能源(连接: &Connection, 用户id: u64, 数量: f32) -> 结果<()> {
-        连接.execute(
-            "UPDATE 玩家资源 SET 能源总量 = 能源总量 - ?1 WHERE 用户id = ?2",
-            params![数量 as f64, 用户id as i64],
-        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        连接
+            .execute(
+                "INSERT INTO 玩家资源 (用户id, 能源总量) VALUES (?1, ?2)
+             ON CONFLICT(用户id) DO UPDATE SET 能源总量 = 能源总量 - ?3",
+                params![用户id as i64, -(数量 as f64), 数量 as f64],
+            )
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         Ok(())
     }
 
     // ── 事件链记忆 ────────────────────────────────────────────────
 
     /// 记录事件链选择（INSERT OR REPLACE）
-    pub fn 记录事件链选择(连接: &Connection, 用户id: u64, 事件链id: u32, 节点id: u32, 选择结果: &str) -> 结果<()> {
+    pub fn 记录事件链选择(
+        连接: &Connection,
+        用户id: u64,
+        事件链id: u32,
+        节点id: u32,
+        选择结果: &str,
+    ) -> 结果<()> {
         let 时间戳 = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -181,19 +226,31 @@ impl 探索数据库 {
     }
 
     /// 查询指定用户在指定事件链中的所有记忆
-    pub fn 查询事件链记忆(连接: &Connection, 用户id: u64, 事件链id: u32) -> 结果<Vec<事件链记忆条目>> {
+    pub fn 查询事件链记忆(
+        连接: &Connection,
+        用户id: u64,
+        事件链id: u32,
+    ) -> 结果<Vec<事件链记忆条目>> {
         let mut 语句 = 连接.prepare(
             "SELECT 用户id, 事件链id, 节点id, 选择结果, 触发时间 FROM 事件链记忆 WHERE 用户id = ?1 AND 事件链id = ?2"
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
-        let 行迭代器 = 语句.query_map(params![用户id as i64, 事件链id], |行| {
-            let 用户id: i64 = 行.get(0)?;
-            let 事件链id: u32 = 行.get(1)?;
-            let 节点id: u32 = 行.get(2)?;
-            let 选择结果: String = 行.get(3)?;
-            let 触发时间: i64 = 行.get(4)?;
-            Ok(事件链记忆条目 { 用户id: 用户id as u64, 事件链id, 节点id, 选择结果, 触发时间 })
-        }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let 行迭代器 = 语句
+            .query_map(params![用户id as i64, 事件链id], |行| {
+                let 用户id: i64 = 行.get(0)?;
+                let 事件链id: u32 = 行.get(1)?;
+                let 节点id: u32 = 行.get(2)?;
+                let 选择结果: String = 行.get(3)?;
+                let 触发时间: i64 = 行.get(4)?;
+                Ok(事件链记忆条目 {
+                    用户id: 用户id as u64,
+                    事件链id,
+                    节点id,
+                    选择结果,
+                    触发时间,
+                })
+            })
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let mut 列表 = Vec::new();
         for 行结果 in 行迭代器 {
@@ -203,19 +260,30 @@ impl 探索数据库 {
     }
 
     /// 查询指定用户所有事件链记忆
-    pub fn 查询所有事件链记忆(连接: &Connection, 用户id: u64) -> 结果<Vec<事件链记忆条目>> {
+    pub fn 查询所有事件链记忆(
+        连接: &Connection,
+        用户id: u64,
+    ) -> 结果<Vec<事件链记忆条目>> {
         let mut 语句 = 连接.prepare(
             "SELECT 用户id, 事件链id, 节点id, 选择结果, 触发时间 FROM 事件链记忆 WHERE 用户id = ?1"
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
-        let 行迭代器 = 语句.query_map(params![用户id as i64], |行| {
-            let 用户id: i64 = 行.get(0)?;
-            let 事件链id: u32 = 行.get(1)?;
-            let 节点id: u32 = 行.get(2)?;
-            let 选择结果: String = 行.get(3)?;
-            let 触发时间: i64 = 行.get(4)?;
-            Ok(事件链记忆条目 { 用户id: 用户id as u64, 事件链id, 节点id, 选择结果, 触发时间 })
-        }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let 行迭代器 = 语句
+            .query_map(params![用户id as i64], |行| {
+                let 用户id: i64 = 行.get(0)?;
+                let 事件链id: u32 = 行.get(1)?;
+                let 节点id: u32 = 行.get(2)?;
+                let 选择结果: String = 行.get(3)?;
+                let 触发时间: i64 = 行.get(4)?;
+                Ok(事件链记忆条目 {
+                    用户id: 用户id as u64,
+                    事件链id,
+                    节点id,
+                    选择结果,
+                    触发时间,
+                })
+            })
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let mut 列表 = Vec::new();
         for 行结果 in 行迭代器 {
@@ -233,22 +301,24 @@ impl 探索数据库 {
             .unwrap()
             .as_secs() as i64;
 
-        连接.execute(
-            "INSERT OR REPLACE INTO 已触发剧情 (用户id, 节点id, 触发时间) VALUES (?1, ?2, ?3)",
-            params![用户id as i64, 节点id, 时间戳],
-        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        连接
+            .execute(
+                "INSERT OR REPLACE INTO 已触发剧情 (用户id, 节点id, 触发时间) VALUES (?1, ?2, ?3)",
+                params![用户id as i64, 节点id, 时间戳],
+            )
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         Ok(())
     }
 
     /// 查询指定用户已触发剧情的节点id列表
     pub fn 查询已触发剧情(连接: &Connection, 用户id: u64) -> 结果<Vec<u32>> {
-        let mut 语句 = 连接.prepare(
-            "SELECT 节点id FROM 已触发剧情 WHERE 用户id = ?1"
-        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let mut 语句 = 连接
+            .prepare("SELECT 节点id FROM 已触发剧情 WHERE 用户id = ?1")
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
-        let 行迭代器 = 语句.query_map(params![用户id as i64], |行| {
-            行.get::<_, u32>(0)
-        }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let 行迭代器 = 语句
+            .query_map(params![用户id as i64], |行| 行.get::<_, u32>(0))
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let mut 列表 = Vec::new();
         for 行结果 in 行迭代器 {
@@ -263,8 +333,8 @@ impl 探索数据库 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::Connection;
     use proptest::prelude::*;
+    use rusqlite::Connection;
     use std::collections::HashSet;
 
     /// 创建内存测试数据库（含探索数据库四张表）
@@ -303,6 +373,18 @@ mod tests {
         assert!(结果.is_err());
     }
 
+    #[test]
+    fn test_强制扣减_无资源记录时创建负余额() {
+        let 连接 = 测试数据库();
+        探索数据库::强制扣减能源(&连接, 1, 22.0).unwrap();
+        let 余额 = 探索数据库::查询能源总量(&连接, 1).unwrap();
+        assert!(
+            (余额 + 22.0).abs() < 0.001,
+            "余额应为 -22.0，实际为 {}",
+            余额
+        );
+    }
+
     // Feature: star-region-story-data, Property 8: 探索位图 round-trip
     // **Validates: Requirements 8.2, 8.3, 8.4, 8.5, 8.6, 8.7**
     proptest! {
@@ -339,8 +421,8 @@ mod tests {
     proptest! {
         #[test]
         fn prop_能源增减守恒(
-            增加列表 in prop::collection::vec((1f32..=1000f32), 1..=5),
-            扣减比例列表 in prop::collection::vec((1f32..=100f32), 1..=3),
+            增加列表 in prop::collection::vec(1f32..=1000f32, 1..=5),
+            扣减比例列表 in prop::collection::vec(1f32..=100f32, 1..=3),
         ) {
             let 连接 = 测试数据库();
             let 用户id = 1u64;

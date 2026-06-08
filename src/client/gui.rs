@@ -443,11 +443,17 @@ impl 客户端应用 {
                             }
                         }
                         网络事件::PVE战斗结束(推送) => {
+                            let 我方id = self.用户信息.as_ref().map(|u| u.id).unwrap_or(0);
                             self.战斗结束弹窗 = Some(crate::common::types::战斗结束推送 {
                                 战斗id: 推送.战斗id,
                                 结束原因: 推送.结束原因,
-                                胜利方用户id: None, // PVE 战斗的胜利方在结束原因中体现
+                                胜利方用户id: if 推送.玩家胜利 { Some(我方id) } else { Some(u64::MAX) },
                             });
+                            self.战斗消息 = Some(format!(
+                                "PVE 结算：获得经验 {}，获得能源 {:.1}",
+                                推送.获得经验值,
+                                推送.获得能源,
+                            ));
                             self.战斗状态 = None;
                         }
                         网络事件::玩家资源已更新(resp) => {
