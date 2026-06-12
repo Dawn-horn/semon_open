@@ -81,14 +81,6 @@ pub struct 服务器核心 {
 
 impl 服务器核心 {
     pub fn 新建(配置: 服务器配置, 数据库: crate::server::db::数据库) -> Self {
-        // 在包入 Arc 前初始化携行队伍表（同步操作，避免异步运行时中 blocking_lock panic）
-        if let Err(e) = 数据库.连接().and_then(|conn| {
-            conn.execute_batch(战斗数据库::建表语句())
-                .map_err(|e| crate::common::types::错误类型::数据库错误(e.to_string()))
-        }) {
-            log::warn!("初始化携行队伍表失败: {}", e);
-        }
-
         let 数据库_arc = Arc::new(数据库);
 
         // 检查并初始化生灵数据库（需要读写权限，在只读缓存加载之前完成）
@@ -133,9 +125,6 @@ impl 服务器核心 {
 
         let mut 生灵处理器_实例 = 生灵处理器类型::新建(缓存_arc.clone(), 数据库_arc.clone());
 
-        // 初始化携行队伍表（在包入 Arc 之前直接操作，避免在异步运行时中 blocking_lock）
-        // 注：此处 数据库_arc 已创建，但 新建 是同步函数，可能从 tokio 运行时内调用
-        // 因此改为在 数据库 包入 Arc 前完成初始化
         // 加载克制矩阵
         let 克制矩阵_arc = Arc::new(
             克制矩阵::从文件解析("config/属相.txt").unwrap_or_else(|e| {
@@ -359,12 +348,12 @@ impl 服务器核心 {
                 let 记录 = match 查询结果 {
                     Err(e) => {
                         error!("数据库查询失败: {}", e);
-                        let 响应 = 登录响应 { 成功: false, 消息: "服务器内部错误".to_string(), 会话令牌: None, 服务器时间: 当前时间 };
+                        let 响应 = 登录响应 { 成功: false, 消息: "服务器内部错误".to_string(), 会话令牌: None, 服务器时间: 当前时间, 携行队伍: vec![] };
                         network::发送消息(流, 消息类型::登录响应(响应)).await?;
                         return Ok(None);
                     }
                     Ok(None) => {
-                        let 响应 = 登录响应 { 成功: false, 消息: "邮箱或密码错误".to_string(), 会话令牌: None, 服务器时间: 当前时间 };
+                        let 响应 = 登录响应 { 成功: false, 消息: "邮箱或密码错误".to_string(), 会话令牌: None, 服务器时间: 当前时间, 携行队伍: vec![] };
                         network::发送消息(流, 消息类型::登录响应(响应)).await?;
                         return Ok(None);
                     }
@@ -375,7 +364,7 @@ impl 服务器核心 {
                     Ok(结果) => 结果,
                     Err(e) => {
                         error!("密码验证失败: {}", e);
-                        let 响应 = 登录响应 { 成功: false, 消息: "服务器内部错误".to_string(), 会话令牌: None, 服务器时间: 当前时间 };
+                        let 响应 = 登录响应 { 成功: false, 消息: "服务器内部错误".to_string(), 会话令牌: None, 服务器时间: 当前时间, 携行队伍: vec![] };
                         network::发送消息(流, 消息类型::登录响应(响应)).await?;
                         return Ok(None);
                     }
@@ -383,7 +372,7 @@ impl 服务器核心 {
 
                 if !密码正确 {
                     warn!("登录失败，邮箱={}，原因={}", 脱敏邮箱(&登录信息.邮箱), "邮箱或密码错误");
-                    let 响应 = 登录响应 { 成功: false, 消息: "邮箱或密码错误".to_string(), 会话令牌: None, 服务器时间: 当前时间 };
+                    let 响应 = 登录响应 { 成功: false, 消息: "邮箱或密码错误".to_string(), 会话令牌: None, 服务器时间: 当前时间, 携行队伍: vec![] };
                     network::发送消息(流, 消息类型::登录响应(响应)).await?;
                     return Ok(None);
                 }
@@ -396,7 +385,16 @@ impl 服务器核心 {
                     表.insert(新令牌.clone(), 记录.邮箱.clone());
                 }
 
-                let 响应 = 登录响应 { 成功: true, 消息: "登录成功".to_string(), 会话令牌: Some(新令牌), 服务器时间: 当前时间 };
+                // 登录成功后加载携行队伍
+                let 携行队伍列表 = {
+                    let db = &数据库;
+                    match db.连接().and_then(|conn| 战斗数据库::查询携行队伍(&conn, 记录.id as u64)) {
+                        Ok(Some(列表)) => 列表,
+                        _ => vec![],
+                    }
+                };
+
+                let 响应 = 登录响应 { 成功: true, 消息: "登录成功".to_string(), 会话令牌: Some(新令牌), 服务器时间: 当前时间, 携行队伍: 携行队伍列表 };
                 network::发送消息(流, 消息类型::登录响应(响应)).await?;
 
                 let 邮箱 = 记录.邮箱.clone();

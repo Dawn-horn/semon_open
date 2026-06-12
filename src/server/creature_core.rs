@@ -13,7 +13,7 @@ use crate::common::types::{
 };
 use crate::server::creature_db::生灵数据缓存;
 use crate::server::db::数据库;
-use rand::seq::SliceRandom;
+
 
 // ── 熔断器 ────────────────────────────────────────────────────────
 
@@ -252,19 +252,6 @@ impl 生灵处理器 {
                 if let Some(名称) = &默认名 {
                     let _ = self.数据库.更新生灵昵称(实例.实例id, 名称);
                 }
-                // 自动习得已解锁技巧
-                let 阶段str2 = crate::server::creature_db::成长阶段转字符串(&实例.成长阶段);
-                let 已学 = self.计算已学技巧(模板编号, 阶段str2, 实例.成长度).await;
-                if !已学.is_empty() {
-                    实例.已学技巧 = 已学.clone();
-                    let _ = self.数据库.更新生灵已学技巧(实例.实例id, &已学);
-                }
-                // 设置常用技巧：从已学技巧中选择最多4个
-                let 常用 = Self::选择常用技巧(&实例.已学技巧);
-                实例.常用技巧 = 常用.clone();
-                if !常用.is_empty() {
-                    let _ = self.数据库.更新生灵常用技巧(实例.实例id, &常用);
-                }
                 捕获生灵响应 {
                     成功: true,
                     消息: "捕获成功".to_string(),
@@ -333,19 +320,6 @@ impl 生灵处理器 {
                 if let Some(名称) = &默认名 {
                     let _ = self.数据库.更新生灵昵称(实例.实例id, 名称);
                 }
-                // 自动习得已解锁技巧
-                let 阶段str2 = crate::server::creature_db::成长阶段转字符串(&实例.成长阶段);
-                let 已学 = self.计算已学技巧(模板编号, 阶段str2, 实例.成长度).await;
-                if !已学.is_empty() {
-                    实例.已学技巧 = 已学.clone();
-                    let _ = self.数据库.更新生灵已学技巧(实例.实例id, &已学);
-                }
-                // 设置常用技巧：从已学技巧中选择最多4个
-                let 常用 = Self::选择常用技巧(&实例.已学技巧);
-                实例.常用技巧 = 常用.clone();
-                if !常用.is_empty() {
-                    let _ = self.数据库.更新生灵常用技巧(实例.实例id, &常用);
-                }
                 捕获生灵响应 {
                     成功: true,
                     消息: "获得了初始生灵".to_string(),
@@ -360,23 +334,6 @@ impl 生灵处理器 {
                 }
             }
         }
-    }
-
-    /// 从已学技巧中选择常用技巧（最多4个，超过则随机选4个）
-    fn 选择常用技巧(已学技巧: &[u32]) -> Vec<u32> {
-        if 已学技巧.is_empty() {
-            return vec![];
-        }
-        
-        if 已学技巧.len() <= 4 {
-            return 已学技巧.to_vec();
-        }
-        
-        // 超过4个，随机选择4个
-        let mut 候选 = 已学技巧.to_vec();
-        候选.shuffle(&mut rand::thread_rng());
-        候选.truncate(4);
-        候选
     }
 
     /// 处理生灵列表请求
@@ -486,15 +443,15 @@ impl 生灵处理器 {
             }
         }
 
-        // 4. 计算已解锁技巧池，验证所有技巧在池中
+        // 4. 计算已学技巧（根据成长度从模板动态计算），验证所有技巧在已学技巧中
         let 成长阶段字符串 = crate::server::creature_db::成长阶段转字符串(&实例.成长阶段);
-        let 技巧池 = self.计算已解锁技巧池(实例.模板编号, 成长阶段字符串, 实例.成长度).await;
-        let 技巧池集合: HashSet<u32> = 技巧池.into_iter().collect();
+        let 已学技巧 = self.计算已学技巧(实例.模板编号, 成长阶段字符串, 实例.成长度).await;
+        let 已学集合: HashSet<u32> = 已学技巧.into_iter().collect();
         for &技巧id in &新常用技巧 {
-            if !技巧池集合.contains(&技巧id) {
+            if !已学集合.contains(&技巧id) {
                 return 调整常用技巧响应 {
                     成功: false,
-                    消息: format!("技巧 {} 不在该生灵的技巧池中", 技巧id),
+                    消息: format!("技巧 {} 不在该生灵的已学技巧中", 技巧id),
                     常用技巧: vec![],
                 };
             }
@@ -625,7 +582,7 @@ mod tests {
     /// 校验技巧数量是否超过上限（复制 处理调整技巧请求 中的校验逻辑）
     fn 校验技巧数量(技巧列表: &[u32]) -> Result<(), String> {
         if 技巧列表.len() > 4 {
-            Err("已学技巧数量不能超过 4 个".to_string())
+            Err("常用技巧数量不能超过 4 个".to_string())
         } else {
             Ok(())
         }

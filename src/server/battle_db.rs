@@ -24,18 +24,10 @@ pub fn 成长阶段转字符串(阶段: &成长阶段) -> &'static str {
 pub struct 战斗数据库;
 
 impl 战斗数据库 {
-    /// 携行队伍表建表 DDL
-    pub fn 建表语句() -> &'static str {
-        "CREATE TABLE IF NOT EXISTS 携行队伍 (
-            用户id      INTEGER PRIMARY KEY REFERENCES 用户(id),
-            生灵列表    TEXT NOT NULL DEFAULT 'ids = []'
-        )"
-    }
-
-    /// 查询用户的携行队伍，无记录时返回 Ok(None)
+    /// 查询用户的携行队伍（从用户表读取），用户不存在时返回 None
     pub fn 查询携行队伍(连接: &Connection, 用户id: u64) -> 结果<Option<Vec<u64>>> {
         let mut 语句 = 连接.prepare(
-            "SELECT 生灵列表 FROM 携行队伍 WHERE 用户id = ?1"
+            "SELECT 携行队伍 FROM 用户 WHERE id = ?1"
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let mut 行迭代器 = 语句.query_map(params![用户id as i64], |行| {
@@ -59,7 +51,7 @@ impl 战斗数据库 {
         }
     }
 
-    /// 更新用户的携行队伍（最多 6 只），使用 INSERT OR REPLACE
+    /// 更新用户的携行队伍（最多 6 只），写入用户表
     pub fn 更新携行队伍(连接: &Connection, 用户id: u64, 生灵列表: &[u64]) -> 结果<()> {
         if 生灵列表.len() > 6 {
             return Err(错误类型::服务器错误("携行队伍最多 6 只".to_string()));
@@ -73,8 +65,8 @@ impl 战斗数据库 {
         let 生灵列表toml = format!("ids = [{}]", ids_str);
 
         连接.execute(
-            "INSERT OR REPLACE INTO 携行队伍 (用户id, 生灵列表) VALUES (?1, ?2)",
-            params![用户id as i64, 生灵列表toml],
+            "UPDATE 用户 SET 携行队伍 = ?1 WHERE id = ?2",
+            params![生灵列表toml, 用户id as i64],
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         Ok(())
@@ -155,7 +147,7 @@ mod tests {
     use proptest::prelude::*;
     use crate::server::creature_db::生灵实例数据库;
 
-    /// 创建内存测试数据库（含用户表、生灵表、携行队伍表）
+    /// 创建内存测试数据库（含用户表（含携行队伍列）、生灵表）
     fn 测试数据库() -> Connection {
         let 连接 = Connection::open_in_memory().unwrap();
         连接.execute_batch("
@@ -164,11 +156,11 @@ mod tests {
                 邮箱 TEXT NOT NULL UNIQUE,
                 昵称 TEXT NOT NULL DEFAULT '',
                 密码哈希 TEXT NOT NULL,
-                创建时间 INTEGER NOT NULL
+                创建时间 INTEGER NOT NULL,
+                携行队伍 TEXT NOT NULL DEFAULT 'ids = []'
             );
         ").unwrap();
         连接.execute_batch(生灵实例数据库::建表语句()).unwrap();
-        连接.execute_batch(战斗数据库::建表语句()).unwrap();
         连接
     }
 
@@ -255,9 +247,9 @@ mod tests {
         let 连接 = 测试数据库();
         let 用户id = 插入测试用户(&连接, "team@test.com");
 
-        // 无记录时返回 None
+        // 新用户默认携行队伍为空列表
         let 结果 = 战斗数据库::查询携行队伍(&连接, 用户id).unwrap();
-        assert!(结果.is_none());
+        assert_eq!(结果, Some(vec![]));
 
         // 写入后读取一致
         let 列表 = vec![10u64, 20, 30];

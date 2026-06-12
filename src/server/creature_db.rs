@@ -426,6 +426,22 @@ pub fn 损伤值表转toml(表: &HashMap<损伤状态类型, u32>) -> String {
     行列表.join("\n")
 }
 
+// ── 辅助函数 ──────────────────────────────────────────────────────
+
+/// 解析天赋值/练习度字符串（逗号分隔格式: 28,45,48,42,47,1）
+fn 解析数值数组(字符串: &str) -> [u32; 6] {
+    let mut arr = [0u32; 6];
+    for (i, s) in 字符串.split(',').take(6).enumerate() {
+        arr[i] = s.trim().parse().unwrap_or(0);
+    }
+    arr
+}
+
+/// 序列化天赋值/练习度为逗号分隔字符串
+fn 序列化数值数组(arr: &[u32; 6]) -> String {
+    format!("{},{},{},{},{},{}", arr[0], arr[1], arr[2], arr[3], arr[4], arr[5])
+}
+
 // ── 生灵实例数据库 ────────────────────────────────────────────────
 
 /// 用户生灵实例的数据库操作（操作 data/用户.db）
@@ -443,28 +459,28 @@ impl 生灵实例数据库 {
             成长度      INTEGER NOT NULL DEFAULT 0,
             经验值      INTEGER NOT NULL DEFAULT 0,
             孵化进度    INTEGER NOT NULL DEFAULT 0,
-            已学技巧    TEXT NOT NULL DEFAULT 'ids = []',
             损伤值      TEXT NOT NULL DEFAULT '',
-            天赋值      TEXT NOT NULL DEFAULT '值 = [0,0,0,0,0,0]',
-            练习度      TEXT NOT NULL DEFAULT '值 = [0,0,0,0,0,0]',
-            喜好        INTEGER NOT NULL DEFAULT 0
+            天赋值      TEXT NOT NULL DEFAULT '0,0,0,0,0,0',
+            练习度      TEXT NOT NULL DEFAULT '0,0,0,0,0,0',
+            喜好        INTEGER NOT NULL DEFAULT 0,
+            常用技巧    TEXT NOT NULL DEFAULT 'ids = []'
         )"
     }
 
     /// 将数据库行解析为生灵实例
     fn 行转生灵实例(行: &Row) -> rusqlite::Result<生灵实例> {
-        let id: i64 = 行.get(0)?;
-        let 模板编号: u32 = 行.get(2)?;
-        let 昵称: Option<String> = 行.get(3)?;
-        let 成长阶段字符串: String = 行.get(4)?;
-        let 成长度: u32 = 行.get(5)?;
-        let 经验值: i64 = 行.get(6)?;
-        let 孵化进度: u32 = 行.get(7)?;
-        let 已学技巧字符串: String = 行.get(8)?;
-        let 损伤值字符串: String = 行.get(9)?;
-        let 天赋值字符串: String = 行.get(10).unwrap_or_else(|_| "值 = [0,0,0,0,0,0]".to_string());
-        let 练习度字符串: String = 行.get(11).unwrap_or_else(|_| "值 = [0,0,0,0,0,0]".to_string());
-        let 喜好原始: i64 = 行.get(12).unwrap_or(0);
+        let id: i64 = 行.get("id")?;
+        let 模板编号: u32 = 行.get("模板编号")?;
+        let 昵称: Option<String> = 行.get("昵称")?;
+        let 成长阶段字符串: String = 行.get("成长阶段")?;
+        let 成长度: u32 = 行.get("成长度")?;
+        let 经验值: i64 = 行.get("经验值")?;
+        let 孵化进度: u32 = 行.get("孵化进度")?;
+        let 损伤值字符串: String = 行.get("损伤值")?;
+        let 天赋值字符串: String = 行.get("天赋值").unwrap_or_else(|_| "0,0,0,0,0,0".to_string());
+        let 练习度字符串: String = 行.get("练习度").unwrap_or_else(|_| "0,0,0,0,0,0".to_string());
+        let 喜好原始: i64 = 行.get("喜好").unwrap_or(0);
+        let 常用技巧字符串: String = 行.get("常用技巧").unwrap_or_default();
 
         let 成长阶段 = 字符串转成长阶段(&成长阶段字符串)
             .ok_or_else(|| rusqlite::Error::InvalidColumnType(4, "成长阶段".to_string(), rusqlite::types::Type::Text))?;
@@ -473,10 +489,11 @@ impl 生灵实例数据库 {
         struct 技巧id列表 {
             ids: Vec<u32>,
         }
-        let 已学技巧: Vec<u32> = if 已学技巧字符串.is_empty() {
+
+        let 常用技巧: Vec<u32> = if 常用技巧字符串.is_empty() {
             vec![]
         } else {
-            toml::from_str::<技巧id列表>(&已学技巧字符串)
+            toml::from_str::<技巧id列表>(&常用技巧字符串)
                 .map(|v| v.ids)
                 .unwrap_or_default()
         };
@@ -498,26 +515,8 @@ impl 生灵实例数据库 {
             }
         };
 
-        #[derive(serde::Deserialize)]
-        struct 数值数组 {
-            值: Vec<u32>,
-        }
-
-        let 天赋值: [u32; 6] = toml::from_str::<数值数组>(&天赋值字符串)
-            .ok()
-            .and_then(|v| v.值.try_into().ok())
-            .unwrap_or_else(|| {
-                log::warn!("解析天赋值失败，使用默认值");
-                [0u32; 6]
-            });
-
-        let 练习度: [u32; 6] = toml::from_str::<数值数组>(&练习度字符串)
-            .ok()
-            .and_then(|v| v.值.try_into().ok())
-            .unwrap_or_else(|| {
-                log::warn!("解析练习度失败，使用默认值");
-                [0u32; 6]
-            });
+        let 天赋值: [u32; 6] = 解析数值数组(&天赋值字符串);
+        let 练习度: [u32; 6] = 解析数值数组(&练习度字符串);
 
         let 喜好: u8 = (喜好原始.clamp(0, 23)) as u8;
 
@@ -529,8 +528,7 @@ impl 生灵实例数据库 {
             成长度,
             经验值: 经验值 as u64,
             孵化进度,
-            已学技巧,
-            常用技巧: vec![],  // 新生灵默认空，常用技巧由玩家设置
+            常用技巧,
             损伤值表,
             天赋值,
             练习度,
@@ -544,12 +542,11 @@ impl 生灵实例数据库 {
         let 练习度: [u32; 6] = [0u32; 6];
         let 喜好: u8 = rng.gen_range(0..=23);
 
-        let 天赋值字符串 = format!("值 = [{},{},{},{},{},{}]",
-            天赋值[0], 天赋值[1], 天赋值[2], 天赋值[3], 天赋值[4], 天赋值[5]);
-        let 练习度字符串 = "值 = [0,0,0,0,0,0]".to_string();
+        let 天赋值字符串 = 序列化数值数组(&天赋值);
+        let 练习度字符串 = 序列化数值数组(&练习度);
 
         连接.execute(
-            "INSERT INTO 生灵 (用户id, 模板编号, 成长阶段, 成长度, 经验值, 孵化进度, 已学技巧, 损伤值, 天赋值, 练习度, 喜好) VALUES (?1, ?2, '蛋', 0, 0, 0, 'ids = []', '', ?3, ?4, ?5)",
+            "INSERT INTO 生灵 (用户id, 模板编号, 成长阶段, 成长度, 经验值, 孵化进度, 损伤值, 天赋值, 练习度, 喜好) VALUES (?1, ?2, '蛋', 0, 0, 0, '', ?3, ?4, ?5)",
             params![用户id as i64, 模板编号, 天赋值字符串, 练习度字符串, 喜好 as i64],
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
@@ -562,8 +559,7 @@ impl 生灵实例数据库 {
             成长度: 0,
             经验值: 0,
             孵化进度: 0,
-            已学技巧: vec![],
-            常用技巧: vec![],  // 新生灵默认空，常用技巧由玩家设置
+            常用技巧: vec![],
             损伤值表: HashMap::new(),
             天赋值,
             练习度,
@@ -573,7 +569,7 @@ impl 生灵实例数据库 {
 
     pub fn 查询用户生灵列表(连接: &Connection, 用户id: u64) -> 结果<Vec<生灵实例>> {
         let mut 语句 = 连接.prepare(
-            "SELECT id, 用户id, 模板编号, 昵称, 成长阶段, 成长度, 经验值, 孵化进度, 已学技巧, 损伤值, 天赋值, 练习度, 喜好 FROM 生灵 WHERE 用户id = ?1"
+            "SELECT id, 用户id, 模板编号, 昵称, 成长阶段, 成长度, 经验值, 孵化进度, 损伤值, 天赋值, 练习度, 喜好, 常用技巧 FROM 生灵 WHERE 用户id = ?1"
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let 行迭代器 = 语句.query_map(params![用户id as i64], |行| {
@@ -607,7 +603,7 @@ impl 生灵实例数据库 {
 
     pub fn 查询生灵详情(连接: &Connection, 实例id: u64, 用户id: u64) -> 结果<Option<生灵实例>> {
         let mut 语句 = 连接.prepare(
-            "SELECT id, 用户id, 模板编号, 昵称, 成长阶段, 成长度, 经验值, 孵化进度, 已学技巧, 损伤值, 天赋值, 练习度, 喜好 FROM 生灵 WHERE id = ?1 AND 用户id = ?2"
+            "SELECT id, 用户id, 模板编号, 昵称, 成长阶段, 成长度, 经验值, 孵化进度, 损伤值, 天赋值, 练习度, 喜好, 常用技巧 FROM 生灵 WHERE id = ?1 AND 用户id = ?2"
         ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
         let mut 行迭代器 = 语句.query_map(params![实例id as i64, 用户id as i64], |行| {
@@ -677,15 +673,19 @@ impl 生灵实例数据库 {
                 .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         }
         if !列名列表.iter().any(|c| c == "天赋值") {
-            连接.execute("ALTER TABLE 生灵 ADD COLUMN 天赋值 TEXT NOT NULL DEFAULT '值 = [0,0,0,0,0,0]'", [])
+            连接.execute("ALTER TABLE 生灵 ADD COLUMN 天赋值 TEXT NOT NULL DEFAULT '0,0,0,0,0,0'", [])
                 .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         }
         if !列名列表.iter().any(|c| c == "练习度") {
-            连接.execute("ALTER TABLE 生灵 ADD COLUMN 练习度 TEXT NOT NULL DEFAULT '值 = [0,0,0,0,0,0]'", [])
+            连接.execute("ALTER TABLE 生灵 ADD COLUMN 练习度 TEXT NOT NULL DEFAULT '0,0,0,0,0,0'", [])
                 .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         }
         if !列名列表.iter().any(|c| c == "喜好") {
             连接.execute("ALTER TABLE 生灵 ADD COLUMN 喜好 INTEGER NOT NULL DEFAULT 0", [])
+                .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        }
+        if !列名列表.iter().any(|c| c == "常用技巧") {
+            连接.execute("ALTER TABLE 生灵 ADD COLUMN 常用技巧 TEXT NOT NULL DEFAULT 'ids = []'", [])
                 .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         }
         Ok(())
@@ -1002,5 +1002,54 @@ mod tests {
 
             prop_assert_eq!(&调用前键集合, &调用后键集合, "查询前后键集合应保持不变");
         }
+    }
+
+    // 测试：旧 schema（含已学技巧列）+ 迁移后的读取
+    #[test]
+    fn test_旧schema含已学技巧列_迁移后读取天赋值练习度() {
+        let 连接 = Connection::open_in_memory().unwrap();
+        // 模拟旧 schema：含已学技巧列，无常用技巧列
+        连接.execute_batch("
+            CREATE TABLE IF NOT EXISTS 生灵 (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                用户id      INTEGER NOT NULL,
+                模板编号    INTEGER NOT NULL,
+                昵称        TEXT,
+                成长阶段    TEXT NOT NULL DEFAULT '蛋',
+                成长度      INTEGER NOT NULL DEFAULT 0,
+                经验值      INTEGER NOT NULL DEFAULT 0,
+                孵化进度    INTEGER NOT NULL DEFAULT 0,
+                已学技巧    TEXT NOT NULL DEFAULT 'ids = []',
+                损伤值      TEXT NOT NULL DEFAULT '',
+                天赋值      TEXT NOT NULL DEFAULT '值 = [0,0,0,0,0,0]',
+                练习度      TEXT NOT NULL DEFAULT '值 = [0,0,0,0,0,0]',
+                喜好        INTEGER NOT NULL DEFAULT 0
+            );
+        ").unwrap();
+
+        // 模拟迁移：添加常用技巧列
+        连接.execute("ALTER TABLE 生灵 ADD COLUMN 常用技巧 TEXT NOT NULL DEFAULT 'ids = []'", []).unwrap();
+
+        // 用 CSV 格式插入（含已学技巧列，模拟旧 schema）
+        连接.execute(
+            "INSERT INTO 生灵 (用户id, 模板编号, 成长阶段, 成长度, 经验值, 孵化进度, 已学技巧, 损伤值, 天赋值, 练习度, 喜好) VALUES (?1, ?2, '蛋', 0, 0, 0, 'ids = []', '', ?3, ?4, ?5)",
+            rusqlite::params![1i64, 1u32, "25,0,30,0,0,0", "0,0,0,0,0,0", 0i64],
+        ).unwrap();
+
+        // 再用 行转生灵实例 读取
+        let mut 语句3 = 连接.prepare(
+            "SELECT id, 用户id, 模板编号, 昵称, 成长阶段, 成长度, 经验值, 孵化进度, 损伤值, 天赋值, 练习度, 喜好, 常用技巧 FROM 生灵 WHERE 用户id = ?1"
+        ).unwrap();
+        let 结果: Vec<生灵实例> = 语句3.query_map(rusqlite::params![1i64], |行| {
+            生灵实例数据库::行转生灵实例(行)
+        }).unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+
+        assert_eq!(结果.len(), 1, "应读到 1 只生灵");
+        let 实例 = &结果[0];
+        assert_eq!(实例.天赋值, [25, 0, 30, 0, 0, 0], "天赋值应正确解析");
+        assert_eq!(实例.练习度, [0, 0, 0, 0, 0, 0], "练习度应正确解析");
+        assert!(实例.常用技巧.is_empty(), "常用技巧应为空");
     }
 }

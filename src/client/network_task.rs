@@ -125,7 +125,7 @@ pub enum GUI指令 {
 /// 网络任务 → GUI 线程
 #[derive(Debug)]
 pub enum 网络事件 {
-    登录成功 { 会话令牌: String, 服务器时间: u64 },
+    登录成功 { 会话令牌: String, 服务器时间: u64, 携行队伍: Vec<u64> },
     登录失败 { 原因: String },
     连接失败 { 原因: String },
     连接超时,
@@ -370,6 +370,7 @@ pub async fn 运行网络任务(
         let _ = 事件发送端.send(网络事件::登录成功 {
             会话令牌: 令牌,
             服务器时间: 响应.服务器时间,
+            携行队伍: 响应.携行队伍,
         });
 
         // 进入已连接循环，返回是否战斗中断线
@@ -786,12 +787,14 @@ mod tests {
                 消息: 消息.clone(),
                 会话令牌: if 成功 { Some(令牌.clone()) } else { None },
                 服务器时间: 时间戳,
+                携行队伍: vec![],
             };
 
             if resp.成功 {
                 let _ = tx.send(网络事件::登录成功 {
                     会话令牌: resp.会话令牌.unwrap_or_default(),
                     服务器时间: resp.服务器时间,
+                    携行队伍: resp.携行队伍.clone(),
                 });
                 match rx.try_recv().unwrap() {
                     网络事件::登录成功 { .. } => {}

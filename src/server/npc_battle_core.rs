@@ -30,6 +30,12 @@ pub struct Npc难度配置 {
     pub 最高成长阶段: 成长阶段,
     /// 允许的最高成长度
     pub 最高成长度: u32,
+    /// 天赋值随机范围下限（含）
+    pub 天赋下限: u32,
+    /// 天赋值随机范围上限（含）
+    pub 天赋上限: u32,
+    /// 练习度总值（随机分配到6项）
+    pub 练习度总值: u32,
 }
 
 impl Npc难度配置 {
@@ -40,6 +46,9 @@ impl Npc难度配置 {
             ai难度: NpcAi难度::简单,
             最高成长阶段: 成长阶段::青,
             最高成长度: 30,
+            天赋下限: 0,
+            天赋上限: 20,
+            练习度总值: 100,
         }
     }
 
@@ -50,6 +59,9 @@ impl Npc难度配置 {
             ai难度: NpcAi难度::普通,
             最高成长阶段: 成长阶段::熟,
             最高成长度: 60,
+            天赋下限: 10,
+            天赋上限: 30,
+            练习度总值: 260,
         }
     }
 
@@ -60,6 +72,9 @@ impl Npc难度配置 {
             ai难度: NpcAi难度::困难,
             最高成长阶段: 成长阶段::巅,
             最高成长度: 100,
+            天赋下限: 25,
+            天赋上限: 45,
+            练习度总值: 400,
         }
     }
 
@@ -354,26 +369,29 @@ impl Npc战斗处理器 {
             副本.into_iter().take(数量).collect()
         };
 
-        // 随机天赋值（0~20）
+        // 天赋值按难度梯度随机
         let mut rng = rand::thread_rng();
-        let 天赋值: [u32; 6] = [
-            rng.gen_range(0..21),
-            rng.gen_range(0..21),
-            rng.gen_range(0..21),
-            rng.gen_range(0..21),
-            rng.gen_range(0..21),
-            rng.gen_range(0..21),
-        ];
+        let mut 天赋值 = [0u32; 6];
+        for t in &mut 天赋值 {
+            *t = rng.gen_range(难度.天赋下限..=难度.天赋上限);
+        }
 
-        // 随机练习度（0~100）
-        let 练习度: [u32; 6] = [
-            rng.gen_range(0..101),
-            rng.gen_range(0..101),
-            rng.gen_range(0..101),
-            rng.gen_range(0..101),
-            rng.gen_range(0..101),
-            rng.gen_range(0..101),
-        ];
+        // 练习度按总值随机分配到6项
+        let 练习度 = {
+            let 总值 = 难度.练习度总值 as usize;
+            let mut splits = [0usize; 5];
+            for s in &mut splits {
+                *s = rng.gen_range(0..=总值);
+            }
+            splits.sort();
+            let mut result = [0u32; 6];
+            result[0] = splits[0] as u32;
+            for i in 1..5 {
+                result[i] = (splits[i] - splits[i - 1]) as u32;
+            }
+            result[5] = (总值 - splits[4]) as u32;
+            result
+        };
 
         // 随机喜好（0~23）
         let 喜好: u8 = rng.gen_range(0..24);
@@ -411,7 +429,6 @@ impl Npc战斗处理器 {
             群类_物甲: 模板.群类_物甲,
             群类_能抗: 模板.群类_能抗,
             群类_敏捷: 模板.群类_敏捷,
-            已解锁技巧,
             常用技巧,
             损伤值表: HashMap::new(),
             重症状态表: HashMap::new(),
@@ -450,13 +467,9 @@ impl Npc战斗处理器 {
 
         // 获取可用技巧
         let 缓存: tokio::sync::RwLockReadGuard<'_, 生灵数据缓存> = self.生灵缓存.read().await;
-        let mut 技巧候选 = 在场快照.常用技巧.clone();
-        if 技巧候选.is_empty() {
-            技巧候选 = 在场快照.已解锁技巧.clone();
-        }
+        let 技巧候选 = 在场快照.常用技巧.clone();
         let 可用技巧: Vec<技巧> = 技巧候选
             .iter()
-            .filter(|id| 在场快照.已解锁技巧.contains(id))
             .filter_map(|&id| 缓存.查询技巧(id).cloned())
             .collect();
 
@@ -619,7 +632,6 @@ mod tests {
             .await
             .expect("有合法技巧时应生成 NPC 队伍");
         let 快照 = 队伍.队伍.first().expect("队伍应至少有一只生灵");
-        assert_eq!(快照.已解锁技巧, vec![1]);
-        assert!(快照.常用技巧.iter().all(|id| 快照.已解锁技巧.contains(id)));
+        assert_eq!(快照.常用技巧, vec![1]);
     }
 }

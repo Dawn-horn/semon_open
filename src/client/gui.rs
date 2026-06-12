@@ -6,6 +6,7 @@ use tokio::sync::mpsc;
 use log::info;
 use std::time::Duration;
 use std::collections::HashMap;
+use rusqlite::Connection;
 
 use crate::common::用户信息;
 use crate::common::types::{生灵实例, 技巧, 成长阶段, 探索位置};
@@ -68,6 +69,7 @@ pub struct 客户端应用 {
 
     // 技巧调整相关
     技巧缓存: HashMap<u32, 技巧>,
+    生灵名称缓存: HashMap<u32, String>,  // 模板编号 → 物种名称
     已解锁技巧列表: Vec<u32>,
     显示调整技巧弹窗: bool,
     调整技巧选中列表: Vec<u32>,
@@ -86,7 +88,6 @@ pub struct 客户端应用 {
     // PVE 挑战相关
     pve难度: String,
     pve规模: crate::common::types::战斗规模,
-    pve参战生灵: Vec<u64>,
 
     // 探索相关
     探索目标大陆id: u32,
@@ -156,6 +157,29 @@ fn 格式化时间戳(时间戳: i64) -> String {
     }
 }
 
+/// 从 data/生灵.db 加载模板编号→物种名称映射（客户端侧轻量缓存）
+fn 加载生灵名称缓存(路径: &str) -> HashMap<u32, String> {
+    let mut 缓存 = HashMap::new();
+    match Connection::open_with_flags(路径, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(连接) => {
+            if let Ok(mut 语句) = 连接.prepare("SELECT 编号, 名称 FROM 生灵模板") {
+                if let Ok(行迭代器) = 语句.query_map([], |行| {
+                    let 编号: u32 = 行.get(0)?;
+                    let 名称: String = 行.get(1)?;
+                    Ok((编号, 名称))
+                }) {
+                    for 行结果 in 行迭代器.flatten() {
+                        缓存.entry(行结果.0).or_insert(行结果.1);
+                    }
+                }
+            }
+        }
+        Err(e) => log::warn!("客户端加载生灵名称缓存失败: {}", e),
+    }
+    log::info!("已加载 {} 个生灵物种名称", 缓存.len());
+    缓存
+}
+
 impl 客户端应用 {
     pub fn 新建(配置: 客户端节配置) -> Self {
         let 服务器地址 = {
@@ -219,6 +243,7 @@ impl 客户端应用 {
             生灵操作等待中: false,
             生灵错误消息: None,
             技巧缓存: HashMap::new(),
+            生灵名称缓存: 加载生灵名称缓存("data/生灵.db"),
             已解锁技巧列表: vec![],
             显示调整技巧弹窗: false,
             调整技巧选中列表: vec![],
@@ -234,7 +259,6 @@ impl 客户端应用 {
             战斗消息: None,
             pve难度: "普通".to_string(),
             pve规模: crate::common::types::战斗规模::一对一,
-            pve参战生灵: Vec::new(),
             探索目标大陆id: 1,
             探索能源预算: 100.0,
             旅行目标id: 1,
@@ -247,17 +271,24 @@ impl 客户端应用 {
         }
     }
 
+    /// 根据模板编号查询物种名称，查不到返回 "未知生灵"
+    fn 获取生灵名称(&self, 模板编号: u32) -> String {
+        self.生灵名称缓存.get(&模板编号).cloned().unwrap_or_else(|| "未知生灵".to_string())
+    }
+
     fn 轮询网络消息(&mut self, ctx: &egui::Context) {
         loop {
             match self.网络事件接收端.try_recv() {
                 Ok(事件) => {
                     match 事件 {
-                        网络事件::登录成功 { 会话令牌, .. } => {
+                        网络事件::登录成功 { 会话令牌, 携行队伍, .. } => {
                             self.熔断冷却剩余 = None;
                             self.登录状态 = 登录状态::已登录;
                             self.会话令牌 = Some(会话令牌);
                             self.当前页面 = 页面类型::主页;
                             self.错误消息 = None;
+                            // 从服务端加载携行队伍
+                            self.携行队伍 = 携行队伍;
                             // 根据记住选项更新或清除已保存账号中的加密密码
                             if self.记住邮箱 || self.记住密码 {
                                 let 密文 = if self.记住密码 { 加密密码(&self.密码).ok() } else { None };
@@ -1208,7 +1239,7 @@ impl 客户端应用 {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let 列表 = self.生灵列表.clone();
                     for 实例 in &列表 {
-                        let 显示名 = 实例.昵称.clone().unwrap_or_else(|| format!("生灵#{}", 实例.实例id));
+                        let 显示名 = 实例.昵称.clone().unwrap_or_else(|| self.获取生灵名称(实例.模板编号));
                         if ui.button(&显示名).clicked() {
                             let _ = self.gui指令发送端.send(GUI指令::请求生灵详情(实例.实例id));
                             self.当前页面 = 页面类型::生灵详情(实例.实例id);
@@ -1230,7 +1261,7 @@ impl 客户端应用 {
 
             let 实例 = self.当前生灵详情.clone().filter(|i| i.实例id == 实例id);
             if let Some(实例) = 实例 {
-                ui.heading(实例.昵称.clone().unwrap_or_else(|| format!("生灵#{}", 实例.实例id)));
+                ui.heading(实例.昵称.clone().unwrap_or_else(|| self.获取生灵名称(实例.模板编号)));
                 ui.separator();
 
                 egui::Grid::new("creature_detail")
@@ -1250,7 +1281,7 @@ impl 客户端应用 {
                         ui.end_row();
 
                         ui.label("已学技巧:");
-                        ui.label(format!("{} 个", 实例.已学技巧.len()));
+                        ui.label(format!("{} 个", self.已解锁技巧列表.len()));
                         ui.end_row();
 
                         ui.label("损伤状态:");
@@ -1267,10 +1298,10 @@ impl 客户端应用 {
                 ui.heading("已学技巧");
                 ui.separator();
 
-                if 实例.已学技巧.is_empty() {
+                if self.已解锁技巧列表.is_empty() {
                     ui.label("暂无已学技巧");
                 } else {
-                    for &技巧id in &实例.已学技巧 {
+                    for &技巧id in &self.已解锁技巧列表 {
                         if let Some(技巧) = self.技巧缓存.get(&技巧id) {
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
@@ -1399,7 +1430,7 @@ impl 客户端应用 {
                     let 列表 = self.生灵列表.clone();
                     for 实例 in &列表 {
                         let 显示名 = 实例.昵称.clone()
-                            .unwrap_or_else(|| format!("生灵#{}", 实例.实例id));
+                            .unwrap_or_else(|| self.获取生灵名称(实例.模板编号));
                         let 已选中 = self.携行队伍.contains(&实例.实例id);
                         let 已满 = self.携行队伍.len() >= 6;
 
@@ -1615,19 +1646,20 @@ impl 客户端应用 {
                 战斗规模::六对六 => 6,
             };
 
-            ui.label(format!("已选 {}/{} 只", self.pve参战生灵.len(), 最大数量));
+            ui.label(format!("已选 {}/{} 只", self.携行队伍.len(), 最大数量));
 
-            if self.pve参战生灵.len() > 最大数量 {
-                self.pve参战生灵.truncate(最大数量);
+            if self.携行队伍.len() > 最大数量 {
+                self.携行队伍.truncate(最大数量);
             }
 
             egui::ScrollArea::new([false, true]).max_height(300.0).show(ui, |ui| {
                 let 列表 = self.生灵列表.clone();
                 for 实例 in 列表 {
-                    let 已选中 = self.pve参战生灵.contains(&实例.实例id);
-                    let 已满 = self.pve参战生灵.len() >= 最大数量;
+                    let 已选中 = self.携行队伍.contains(&实例.实例id);
+                    let 已满 = self.携行队伍.len() >= 最大数量;
+                    let 物种名 = self.获取生灵名称(实例.模板编号);
                     let 显示名 = format!("{} (Lv.{})",
-                        实例.昵称.as_deref().unwrap_or(&format!("生灵#{}", 实例.实例id)),
+                        实例.昵称.as_deref().unwrap_or(&物种名),
                         实例.成长度);
 
                     ui.horizontal(|ui| {
@@ -1636,11 +1668,11 @@ impl 客户端应用 {
                             let mut 选中 = 已选中;
                             if ui.checkbox(&mut 选中, "").changed() {
                                 if 选中 {
-                                    if self.pve参战生灵.len() < 最大数量 {
-                                        self.pve参战生灵.push(实例.实例id);
+                                    if self.携行队伍.len() < 最大数量 {
+                                        self.携行队伍.push(实例.实例id);
                                     }
                                 } else {
-                                    self.pve参战生灵.retain(|&id| id != 实例.实例id);
+                                    self.携行队伍.retain(|&id| id != 实例.实例id);
                                 }
                             }
                         });
@@ -1652,13 +1684,13 @@ impl 客户端应用 {
             ui.add_space(10.0);
 
             // 发起挑战按钮
-            let 可发起 = !self.pve参战生灵.is_empty() && self.当前页面 == 页面类型::PVE挑战;
+            let 可发起 = !self.携行队伍.is_empty() && self.当前页面 == 页面类型::PVE挑战;
             if ui.add_enabled(可发起, egui::Button::new("发起 PVE 挑战")).clicked() {
                 let 请求 = 发起PVE挑战请求 {
                     大陆id: 1, // TODO: 从玩家当前位置获取
                     难度: self.pve难度.clone(),
                     战斗规模: self.pve规模.clone(),
-                    参战生灵: self.pve参战生灵.clone(),
+                    参战生灵: self.携行队伍.clone(),
                 };
                 let _ = self.gui指令发送端.send(GUI指令::发起PVE挑战(请求));
             }
@@ -1788,9 +1820,9 @@ impl 客户端应用 {
                     ui.end_row();
 
                     let 我方名 = 我方快照.昵称.clone()
-                        .unwrap_or_else(|| format!("生灵#{}", 我方快照.实例id));
+                        .unwrap_or_else(|| self.获取生灵名称(我方快照.模板编号));
                     let 敌方名 = 敌方快照.昵称.clone()
-                        .unwrap_or_else(|| format!("生灵#{}", 敌方快照.实例id));
+                        .unwrap_or_else(|| self.获取生灵名称(敌方快照.模板编号));
                     ui.label(&我方名);
                     ui.label("");
                     ui.label(&敌方名);
@@ -1840,7 +1872,7 @@ impl 客户端应用 {
             ui.label("选择技巧出招：");
             ui.add_space(4.0);
 
-            let 技巧列表 = 我方快照.已解锁技巧.clone();
+            let 技巧列表 = 我方快照.常用技巧.clone();
             let 当前怒气 = 我方快照.当前怒气值;
 
             if 技巧列表.is_empty() {
@@ -1877,8 +1909,8 @@ impl 客户端应用 {
                         if 生灵id != 我方快照.实例id {
                             let 名字 = self.生灵列表.iter()
                                 .find(|i| i.实例id == 生灵id)
-                                .and_then(|i| i.昵称.clone())
-                                .unwrap_or_else(|| format!("生灵#{}", 生灵id));
+                                .map(|i| i.昵称.clone().unwrap_or_else(|| self.获取生灵名称(i.模板编号)))
+                                .unwrap_or_else(|| "未知生灵".to_string());
                             if ui.button(format!("换上 {}", 名字)).clicked() {
                                 let _ = self.gui指令发送端.send(GUI指令::提交出招(
                                     提交出招请求 {
@@ -2063,6 +2095,7 @@ mod tests {
             生灵操作等待中: false,
             生灵错误消息: None,
             技巧缓存: HashMap::new(),
+            生灵名称缓存: HashMap::new(),
             已解锁技巧列表: vec![],
             显示调整技巧弹窗: false,
             调整技巧选中列表: vec![],
@@ -2078,7 +2111,6 @@ mod tests {
             战斗消息: None,
             pve难度: "普通".to_string(),
             pve规模: crate::common::types::战斗规模::一对一,
-            pve参战生灵: Vec::new(),
             探索目标大陆id: 1,
             探索能源预算: 100.0,
             旅行目标id: 1,

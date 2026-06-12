@@ -1,4 +1,4 @@
-﻿//! 数据库层：SQLite 用户存储（r2d2 连接池）
+//! 数据库层：SQLite 用户存储（r2d2 连接池）
 
 use std::path::Path;
 use rusqlite::params;
@@ -40,7 +40,8 @@ const 建表语句: &str = "
         邮箱        TEXT    NOT NULL UNIQUE,
         昵称        TEXT    NOT NULL DEFAULT '',
         密码哈希    TEXT    NOT NULL,
-        创建时间    INTEGER NOT NULL
+        创建时间    INTEGER NOT NULL,
+        携行队伍    TEXT    NOT NULL DEFAULT 'ids = []'
     );
     CREATE TABLE IF NOT EXISTS 生灵 (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,7 +50,6 @@ const 建表语句: &str = "
         昵称        TEXT,
         成长阶段    TEXT NOT NULL DEFAULT '蛋',
         成长度      INTEGER NOT NULL DEFAULT 0,
-        已学技巧    TEXT NOT NULL DEFAULT 'ids = []',
         常用技巧    TEXT NOT NULL DEFAULT 'ids = []'
     )
 ";
@@ -65,12 +65,12 @@ impl 数据库 {
             "ALTER TABLE 生灵 ADD COLUMN 孵化进度 INTEGER NOT NULL DEFAULT 0;"
         );
 
-        // 迁移：为已有数据库添加 天赋值、练习度、喜好 列
+        // 迁移：为已有数据库添加 天赋值、练习度、喜好、常用技巧 列
         生灵实例数据库::迁移生灵表(&连接)?;
 
-        // 迁移：为已有数据库添加 常用技巧 列
+        // 迁移：为已有数据库添加 携行队伍 列
         let _ = 连接.execute_batch(
-            "ALTER TABLE 生灵 ADD COLUMN 常用技巧 TEXT NOT NULL DEFAULT '[]';"
+            "ALTER TABLE 用户 ADD COLUMN 携行队伍 TEXT NOT NULL DEFAULT 'ids = []';"
         );
 
         // 新增：探索数据库四张表
@@ -223,15 +223,6 @@ impl 数据库 {
         Ok(())
     }
 
-    pub fn 更新生灵已学技巧(&self, 实例id: u64, 技巧列表: &[u32]) -> 结果<()> {
-        let 连接 = self.获取连接()?;
-        let toml_str = format!("ids = {:?}", 技巧列表);
-        连接.execute("UPDATE 生灵 SET 已学技巧 = ?1 WHERE id = ?2",
-            rusqlite::params![toml_str, 实例id as i64],
-        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
-        Ok(())
-    }
-
     pub fn 更新生灵常用技巧(&self, 实例id: u64, 常用技巧: &[u32]) -> 结果<()> {
         let 连接 = self.获取连接()?;
         let toml_str = format!("ids = {:?}", 常用技巧);
@@ -343,42 +334,6 @@ mod tests {
         let q = db.查询用户("pool_test@example.com").expect("查询应成功");
         assert!(q.is_some());
         assert_eq!(q.unwrap().邮箱, "pool_test@example.com");
-    }
-
-    // Feature: creature-skill-adjustment, Property 6: 已学技巧数据库 round-trip
-    // **Validates: Requirements 6.2**
-
-    /// 生成长度 0~4、无重复的 u32 列表
-    fn arb_技巧id列表() -> impl Strategy<Value = Vec<u32>> {
-        prop::collection::hash_set(1u32..=1000u32, 0..=4)
-            .prop_map(|set| set.into_iter().collect::<Vec<u32>>())
-    }
-
-    proptest! {
-        #[test]
-        fn prop_已学技巧数据库_round_trip(
-            技巧列表 in arb_技巧id列表(),
-        ) {
-            // 序列化：与 更新生灵已学技巧 中的逻辑一致
-            let toml_str = format!("ids = {:?}", 技巧列表);
-
-            // 反序列化：与 creature_db.rs 行转生灵实例 中的逻辑一致
-            #[derive(serde::Deserialize)]
-            struct 技巧id列表结构 {
-                ids: Vec<u32>,
-            }
-            let 读取结果: Vec<u32> = toml::from_str::<技巧id列表结构>(&toml_str)
-                .map(|v| v.ids)
-                .unwrap_or_default();
-
-            // 验证：作为集合比较（顺序可能不同）
-            let 原始集合: std::collections::HashSet<u32> = 技巧列表.iter().cloned().collect();
-            let 读取集合: std::collections::HashSet<u32> = 读取结果.iter().cloned().collect();
-            prop_assert_eq!(&原始集合, &读取集合,
-                "round-trip 失败: 原始={:?}, TOML={:?}, 读取={:?}", 技巧列表, toml_str, 读取结果);
-            prop_assert_eq!(技巧列表.len(), 读取结果.len(),
-                "长度不一致: 原始={}, 读取={}", 技巧列表.len(), 读取结果.len());
-        }
     }
 
     #[test]
