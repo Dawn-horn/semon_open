@@ -630,11 +630,11 @@ impl 服务器核心 {
                         }
                         Ok(Some(消息类型::放弃战斗请求 { 战斗id })) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
-                            战斗处理器.处理放弃战斗(用户id, 战斗id).await;
+                            let 成功 = 战斗处理器.处理放弃战斗(用户id, 战斗id).await;
                             let 池 = 活跃连接池.lock().await;
                             if let Some(连接) = 池.get(&用户名) {
                                 let mut 流 = 连接.流.lock().await;
-                                let _ = network::发送消息(&mut *流, 消息类型::放弃战斗响应 { 成功: true }).await;
+                                let _ = network::发送消息(&mut *流, 消息类型::放弃战斗响应 { 成功 }).await;
                             }
                         }
                         Ok(Some(消息类型::设置携行队伍请求(请求))) => {

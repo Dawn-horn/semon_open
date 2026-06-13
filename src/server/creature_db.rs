@@ -1,6 +1,6 @@
 //! 生灵数据缓存（只读静态数据）与生灵实例数据库操作
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, Row, params};
 use rand::Rng;
 
@@ -207,10 +207,33 @@ impl 生灵数据缓存 {
 
     /// 查询基础形态模板（默认取"基础"形态，若无则取该编号第一个）
     pub fn 查询生灵模板(&self, 编号: u32) -> Option<&生灵模板> {
-        // 优先取 (编号, 熟, 基础)，其次任意阶段的基础形态，最后任意
         ["熟", "青", "幼"].iter()
             .find_map(|阶段| self.模板表.get(&(编号, 阶段.to_string(), "基础".to_string())))
             .or_else(|| self.模板表.iter().find(|((n, _, _), _)| *n == 编号).map(|(_, v)| v))
+    }
+
+    /// 聚合技巧列表：从当前成长阶段向下查找，累加所有阶段的技巧（去重，取第一次出现）
+    /// 例如 青 阶段 → 会聚合 青 + 幼 两个模板里所有的技巧解锁条目
+    pub fn 聚合技巧列表(&self, 编号: u32, 当前阶段: &成长阶段) -> Vec<技巧解锁条目> {
+        let 阶段顺序: Vec<&str> = match 当前阶段 {
+            成长阶段::巅 => vec!["巅", "熟", "青", "幼"],
+            成长阶段::熟 => vec!["熟", "青", "幼"],
+            成长阶段::青 => vec!["青", "幼"],
+            成长阶段::幼 => vec!["幼"],
+            成长阶段::蛋 => vec!["幼"], // 蛋阶段使用幼模板的技巧
+        };
+        let mut 结果: Vec<技巧解锁条目> = Vec::new();
+        let mut 已见: HashSet<u32> = HashSet::new();
+        for 阶段 in &阶段顺序 {
+            if let Some(模板) = self.模板表.get(&(编号, 阶段.to_string(), "基础".to_string())) {
+                for 条目 in &模板.技巧列表 {
+                    if 已见.insert(条目.技巧id) {
+                        结果.push(条目.clone());
+                    }
+                }
+            }
+        }
+        结果
     }
 
     /// 查询指定编号、成长阶段和形态的模板
@@ -412,7 +435,7 @@ fn 字符串转属相(s: &str) -> Option<属相> {
     }
 }
 
-fn 字符串转成长阶段(s: &str) -> Option<成长阶段> {
+pub fn 字符串转成长阶段(s: &str) -> Option<成长阶段> {
     match s {
         "蛋" => Some(成长阶段::蛋), "幼" => Some(成长阶段::幼), "青" => Some(成长阶段::青),
         "熟" => Some(成长阶段::熟), "巅" => Some(成长阶段::巅),

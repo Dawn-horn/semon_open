@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 
 use crate::common::用户信息;
-use crate::common::types::{生灵实例, 技巧, 成长阶段, 探索位置};
+use crate::common::types::{生灵实例, 技巧, 作用, 技巧类型, 精准度, 属相, 成长阶段, 探索位置};
 use crate::common::config::{客户端节配置, 已保存账号, 加密密码, 解密密码, 加载配置, 保存客户端配置};
 use crate::client::network_task::{GUI指令, 网络事件, 运行网络任务};
 
@@ -157,6 +157,67 @@ fn 格式化时间戳(时间戳: i64) -> String {
     }
 }
 
+/// 从 data/生灵.db 加载技巧缓存（客户端侧轻量缓存）
+fn 加载技巧缓存(路径: &str) -> HashMap<u32, 技巧> {
+    let mut 缓存 = HashMap::new();
+    match Connection::open_with_flags(路径, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(连接) => {
+            if let Ok(mut 语句) = 连接.prepare("SELECT id, 名称, 类型, 攻击性, 精准度, 怒气消耗, 属相, 作用 FROM 技巧") {
+                if let Ok(行迭代器) = 语句.query_map([], |行| {
+                    let id: u32 = 行.get(0)?;
+                    let 名称: String = 行.get(1)?;
+                    let 类型字符串: String = 行.get(2)?;
+                    let 攻击性: u32 = 行.get(3)?;
+                    let 精准度字符串: String = 行.get(4)?;
+                    let 怒气消耗: u32 = 行.get(5)?;
+                    let 属相字符串: Option<String> = 行.get(6)?;
+                    let 作用字符串: String = 行.get(7)?;
+                    Ok((id, 名称, 类型字符串, 攻击性, 精准度字符串, 怒气消耗, 属相字符串, 作用字符串))
+                }) {
+                    for 行结果 in 行迭代器.flatten() {
+                        let 类型 = match 行结果.2.as_str() {
+                            "攻法物理" => 技巧类型::攻法物理,
+                            "攻法能量" => 技巧类型::攻法能量,
+                            _ => 技巧类型::妙窍,
+                        };
+                        let 精准度 = if 行结果.4 == "*" {
+                            精准度::必中
+                        } else {
+                            精准度::数值(行结果.4.parse().unwrap_or(85))
+                        };
+                        let 属相 = 行结果.6.as_ref().and_then(|s| match s.as_str() {
+                            "火" => Some(属相::火), "水" => Some(属相::水), "木" => Some(属相::木),
+                            "雷" => Some(属相::雷), "岩" => Some(属相::岩), "冰" => Some(属相::冰),
+                            "毒" => Some(属相::毒), "蛊" => Some(属相::蛊), "金" => Some(属相::金),
+                            "斗" => Some(属相::斗), "土" => Some(属相::土), "气" => Some(属相::气),
+                            "普" => Some(属相::普),
+                            _ => None,
+                        });
+                        let 作用: 作用 = if 行结果.7.is_empty() {
+                            作用 { 效果列表: vec![] }
+                        } else {
+                            toml::from_str(&行结果.7).unwrap_or(作用 { 效果列表: vec![] })
+                        };
+                        缓存.insert(行结果.0, 技巧 {
+                            id: 行结果.0,
+                            名称: 行结果.1,
+                            类型,
+                            属相,
+                            攻击性: 行结果.3,
+                            精准度,
+                            怒气消耗: 行结果.5,
+                            作用,
+                        });
+                    }
+                }
+            }
+        }
+        Err(e) => log::warn!("客户端加载技巧缓存失败: {}", e),
+    }
+    log::info!("已加载 {} 个技巧定义", 缓存.len());
+    缓存
+}
+
 /// 从 data/生灵.db 加载模板编号→物种名称映射（客户端侧轻量缓存）
 fn 加载生灵名称缓存(路径: &str) -> HashMap<u32, String> {
     let mut 缓存 = HashMap::new();
@@ -242,7 +303,7 @@ impl 客户端应用 {
             当前生灵详情: None,
             生灵操作等待中: false,
             生灵错误消息: None,
-            技巧缓存: HashMap::new(),
+            技巧缓存: 加载技巧缓存("data/生灵.db"),
             生灵名称缓存: 加载生灵名称缓存("data/生灵.db"),
             已解锁技巧列表: vec![],
             显示调整技巧弹窗: false,
@@ -453,14 +514,16 @@ impl 客户端应用 {
                         // PVE 战斗事件处理
                         网络事件::发起PVE挑战结果(resp) => {
                             if resp.成功 {
+                                self.当前战斗id = resp.战斗id;
                                 self.战斗消息 = Some(format!("PVE 战斗开始！战斗ID: {}", resp.战斗id.unwrap_or(0)));
                             } else {
                                 self.战斗消息 = Some(format!("发起 PVE 挑战失败：{}", resp.消息));
                             }
                         }
                         网络事件::PVE战斗状态更新(结算) => {
-                            self.当前战斗id = Some(结算.回合数 as u64);
+                            self.当前战斗id = Some(结算.战斗id);
                             self.战斗状态 = Some(crate::common::types::回合结算结果 {
+                                战斗id: 结算.战斗id,
                                 回合数: 结算.回合数,
                                 先手方实例id: 结算.先手方实例id,
                                 先手结算: 结算.先手结算,
@@ -578,6 +641,22 @@ impl 客户端应用 {
                                 self.显示调整技巧弹窗 = false;
                             } else {
                                 self.生灵错误消息 = Some(消息);
+                            }
+                        }
+                        网络事件::放弃战斗结果 { 成功 } => {
+                            if 成功 {
+                                self.战斗状态 = None;
+                                self.当前战斗id = None;
+                                self.战斗消息 = Some("已放弃战斗".to_string());
+                                self.当前页面 = 页面类型::主页;
+                            }
+                        }
+                        网络事件::挑战已取消 { 挑战id: _ } => {
+                            self.战斗消息 = Some("挑战已取消（超时或对方拒绝）".to_string());
+                            self.战斗状态 = None;
+                            self.当前战斗id = None;
+                            if matches!(self.当前页面, 页面类型::战斗中) {
+                                self.当前页面 = 页面类型::主页;
                             }
                         }
                     }
@@ -1880,10 +1959,12 @@ impl 客户端应用 {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     for 技巧id in &技巧列表 {
-                        // 简单展示技巧ID，怒气消耗暂以技巧id%10*10估算（实际应查技巧表）
-                        let 估算消耗 = (技巧id % 10) * 10;
-                        let 可用 = 当前怒气 >= 估算消耗;
-                        let 按钮文字 = format!("技巧#{} ({}气)", 技巧id, 估算消耗);
+                        let (技巧名, 怒气消耗, 可用) = if let Some(技巧) = self.技巧缓存.get(技巧id) {
+                            (技巧.名称.clone(), 技巧.怒气消耗, 当前怒气 >= 技巧.怒气消耗)
+                        } else {
+                            (format!("技巧#{}", 技巧id), 20, 当前怒气 >= 20)
+                        };
+                        let 按钮文字 = format!("{} ({}气)", 技巧名, 怒气消耗);
                         if ui.add_enabled(可用, egui::Button::new(&按钮文字)).clicked() {
                             let _ = self.gui指令发送端.send(GUI指令::提交出招(
                                 提交出招请求 {
@@ -2094,7 +2175,7 @@ mod tests {
             当前生灵详情: None,
             生灵操作等待中: false,
             生灵错误消息: None,
-            技巧缓存: HashMap::new(),
+            技巧缓存: 加载技巧缓存("data/生灵.db"),
             生灵名称缓存: HashMap::new(),
             已解锁技巧列表: vec![],
             显示调整技巧弹窗: false,
