@@ -6,8 +6,8 @@ use rand::Rng;
 
 use crate::common::types::{
     错误类型, 结果, 属相, 成长阶段, 成长速度, 技巧类型, 精准度,
-    技巧解锁条目, 技巧, 技巧作用步骤, 生灵模板, 生灵实例, 损伤状态类型,
-    参数规范, 参数类型枚举,
+    技巧解锁条目, 技巧, 作用, 生灵模板, 生灵实例, 损伤状态类型,
+    效果模板定义, 效果参数定义,
 };
 
 // ── 生灵数据缓存 ──────────────────────────────────────────────────
@@ -16,7 +16,7 @@ use crate::common::types::{
 pub struct 生灵数据缓存 {
     pub 模板表: HashMap<(u32, String, String), 生灵模板>,
     pub 技巧表: HashMap<u32, 技巧>,
-    pub 作用模板缓存: HashMap<String, Vec<参数规范>>,
+    pub 作用模板缓存: HashMap<String, 效果模板定义>,
 }
 
 impl 生灵数据缓存 {
@@ -32,18 +32,8 @@ impl 生灵数据缓存 {
 
         // 加载技巧表
         {
-            #[derive(serde::Deserialize)]
-            struct 效果列表容器 {
-                效果: Vec<效果步骤原始>,
-            }
-            #[derive(serde::Deserialize)]
-            struct 效果步骤原始 {
-                效果类型: String,
-                参数: toml::Value,
-            }
-
             let mut 语句 = 连接.prepare(
-                "SELECT id, 名称, 类型, 攻击性, 精准度, 怒气消耗, 属相, 效果列表 FROM 技巧"
+                "SELECT id, 名称, 类型, 攻击性, 精准度, 怒气消耗, 属相, 作用 FROM 技巧"
             ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
             let 行迭代器 = 语句.query_map([], |行| {
@@ -54,13 +44,13 @@ impl 生灵数据缓存 {
                 let 精准度字符串: String = 行.get(4)?;
                 let 怒气消耗: u32 = 行.get(5)?;
                 let 属相字符串: Option<String> = 行.get(6)?;
-                let 效果列表字符串: String = 行.get(7)?;
-                Ok((id, 名称, 类型字符串, 攻击性, 精准度字符串, 怒气消耗, 属相字符串, 效果列表字符串))
+                let 作用字符串: String = 行.get(7)?;
+                Ok((id, 名称, 类型字符串, 攻击性, 精准度字符串, 怒气消耗, 属相字符串, 作用字符串))
             }).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
 
             for 行结果 in 行迭代器 {
                 match 行结果 {
-                    Ok((id, 名称, 类型字符串, 攻击性, 精准度字符串, 怒气消耗, 属相字符串, 效果列表字符串)) => {
+                    Ok((id, 名称, 类型字符串, 攻击性, 精准度字符串, 怒气消耗, 属相字符串, 作用字符串)) => {
                         let 类型 = match 类型字符串.as_str() {
                             "攻法物理" => 技巧类型::攻法物理,
                             "攻法能量" => 技巧类型::攻法能量,
@@ -85,21 +75,18 @@ impl 生灵数据缓存 {
                             None => None,
                             Some(ref s) => 字符串转属相(s),
                         };
-                        let 效果列表: Vec<技巧作用步骤> = if 效果列表字符串.is_empty() {
-                            vec![]
+                        let 作用 = if 作用字符串.is_empty() {
+                            作用 { 效果列表: vec![] }
                         } else {
-                            match toml::from_str::<效果列表容器>(&效果列表字符串) {
-                                Ok(容器) => 容器.效果.into_iter().map(|步骤| 技巧作用步骤 {
-                                    效果类型: 步骤.效果类型,
-                                    参数: 步骤.参数,
-                                }).collect(),
+                            match toml::from_str::<作用>(&作用字符串) {
+                                Ok(a) => a,
                                 Err(e) => {
-                                    log::warn!("解析技巧 {} 效果列表失败: {}", id, e);
-                                    vec![]
+                                    log::warn!("解析技巧 {} 作用失败: {}", id, e);
+                                    作用 { 效果列表: vec![] }
                                 }
                             }
                         };
-                        技巧表.insert(id, 技巧 { id, 名称, 类型, 属相, 攻击性, 精准度, 怒气消耗, 效果列表 });
+                        技巧表.insert(id, 技巧 { id, 名称, 类型, 属相, 攻击性, 精准度, 怒气消耗, 作用 });
                     }
                     Err(e) => {
                         log::warn!("跳过技巧记录: {}", e);
@@ -213,8 +200,8 @@ impl 生灵数据缓存 {
         Ok(生灵数据缓存 { 模板表, 技巧表, 作用模板缓存 })
     }
 
-    /// 查询指定效果类型的参数规范列表
-    pub fn 查询效果参数规范(&self, 效果类型: &str) -> Option<&Vec<参数规范>> {
+    /// 查询指定效果类型的模板定义
+    pub fn 查询效果模板定义(&self, 效果类型: &str) -> Option<&效果模板定义> {
         self.作用模板缓存.get(效果类型)
     }
 
@@ -257,8 +244,8 @@ impl 生灵数据缓存 {
 
 // ── 作用模板缓存加载 ──────────────────────────────────────────────
 
-/// 从数据库连接加载作用模板缓存（独立函数，便于测试）
-pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, Vec<参数规范>> {
+/// 从数据库连接加载作用模板缓存（v2 单行格式）
+pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, 效果模板定义> {
     // 检查 作用模板 表是否存在
     let 表存在: bool = 连接.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='作用模板'",
@@ -271,8 +258,25 @@ pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, Vec<参�
         return HashMap::new();
     }
 
+    // 检测是否为新 Schema（有 编号 列）
+    let is_v2: bool = 连接.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('作用模板') WHERE name='编号'",
+        [],
+        |行| 行.get::<_, i64>(0),
+    ).unwrap_or(0) > 0;
+
+    if is_v2 {
+        加载作用模板缓存_v2(连接)
+    } else {
+        log::warn!("作用模板表使用旧 Schema（缺少编号列），请运行 import_effect_templates 升级");
+        HashMap::new()
+    }
+}
+
+/// 加载 v2 格式作用模板（每行一种效果，参数定义按 TOML [[参数]] 解析）
+fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模板定义> {
     let mut 语句 = match 连接.prepare(
-        "SELECT 效果类型, 参数名, 参数类型, 说明 FROM 作用模板"
+        "SELECT 效果类型, 编号, 时点, 优先级, 参数定义, 说明 FROM 作用模板 ORDER BY 编号"
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -283,10 +287,12 @@ pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, Vec<参�
 
     let 行迭代器 = match 语句.query_map([], |行| {
         let 效果类型: String = 行.get(0)?;
-        let 参数名: String = 行.get(1)?;
-        let 参数类型字符串: String = 行.get(2)?;
-        let 说明: String = 行.get(3)?;
-        Ok((效果类型, 参数名, 参数类型字符串, 说明))
+        let 编号: u32 = 行.get(1)?;
+        let 时点: String = 行.get(2)?;
+        let 优先级: i32 = 行.get(3)?;
+        let 参数定义字符串: String = 行.get(4)?;
+        let 说明: String = 行.get(5)?;
+        Ok((效果类型, 编号, 时点, 优先级, 参数定义字符串, 说明))
     }) {
         Ok(iter) => iter,
         Err(e) => {
@@ -295,25 +301,60 @@ pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, Vec<参�
         }
     };
 
-    let mut 缓存: HashMap<String, Vec<参数规范>> = HashMap::new();
+    let mut 缓存: HashMap<String, 效果模板定义> = HashMap::new();
 
     for 行结果 in 行迭代器 {
         match 行结果 {
-            Ok((效果类型, 参数名, 参数类型字符串, 说明)) => {
-                let 参数类型 = match 参数类型枚举::from_str(&参数类型字符串) {
-                    Ok(t) => t,
-                    Err(_) => {
-                        log::warn!("作用模板中未知参数类型 {:?}，跳过该行（效果类型={}, 参数名={}）",
-                            参数类型字符串, 效果类型, 参数名);
-                        continue;
+            Ok((效果类型, 编号, 时点, 优先级, 参数定义字符串, 说明)) => {
+                // 按编号排序（已在 SQL 中 ORDER BY）
+                let 参数列表: Vec<效果参数定义> = if 参数定义字符串.is_empty() {
+                    Vec::new()
+                } else {
+                    match toml::from_str::<toml::Value>(&参数定义字符串) {
+                        Ok(toml::Value::Table(表)) => {
+                            if let Some(toml::Value::Array(数组)) = 表.values().next() {
+                                数组.iter().filter_map(|v| {
+                                    let 名称 = v.get("名称")
+                                        .and_then(|n| n.as_str())
+                                        .map(|s| s.to_string())?;
+                                    let 类型 = v.get("类型")
+                                        .and_then(|t| t.as_str())
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_else(|| "字符串".to_string());
+                                    let 默认值 = v.get("默认值").cloned();
+                                    let 参数说明 = v.get("说明")
+                                        .and_then(|t| t.as_str())
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_default();
+                                    Some(效果参数定义 { 名称, 类型, 默认值, 说明: 参数说明 })
+                                }).collect()
+                            } else {
+                                log::warn!("效果 {} 参数定义格式错误（缺少数组）", 效果类型);
+                                Vec::new()
+                            }
+                        }
+                        Ok(_) => {
+                            log::warn!("效果 {} 参数定义格式错误", 效果类型);
+                            Vec::new()
+                        }
+                        Err(e) => {
+                            log::warn!("效果 {} 参数定义 TOML 解析失败: {}", 效果类型, e);
+                            Vec::new()
+                        }
                     }
                 };
-                let 规范 = 参数规范 {
-                    参数名,
-                    参数类型,
+
+                let 模板 = 效果模板定义 {
+                    效果类型: 效果类型.clone(),
+                    编号,
+                    时点,
+                    优先级,
+                    参数定义: 参数列表,
                     说明,
                 };
-                缓存.entry(效果类型).or_default().push(规范);
+                log::debug!("加载效果模板 #{} {} (时点={}, 参数数={})", 
+                    编号, 效果类型, 模板.时点, 模板.参数定义.len());
+                缓存.insert(效果类型, 模板);
             }
             Err(e) => {
                 log::warn!("读取作用模板行失败: {}", e);
@@ -321,6 +362,7 @@ pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, Vec<参�
         }
     }
 
+    log::info!("作用模板缓存加载完成：{} 条效果模板", 缓存.len());
     缓存
 }
 
@@ -866,26 +908,27 @@ mod tests {
 
     // ── 作用模板缓存测试辅助 ──────────────────────────────────────
 
-    /// 创建含作用模板表的内存数据库
+    /// 创建含作用模板表（v2格式）的内存数据库
     fn 作用模板测试数据库() -> Connection {
         let 连接 = Connection::open_in_memory().unwrap();
         连接.execute_batch("
             CREATE TABLE IF NOT EXISTS 作用模板 (
-                效果类型  TEXT NOT NULL,
-                参数名    TEXT NOT NULL,
-                参数类型  TEXT NOT NULL,
-                说明      TEXT NOT NULL DEFAULT '',
-                PRIMARY KEY (效果类型, 参数名)
+                效果类型    TEXT PRIMARY KEY,
+                编号        INTEGER NOT NULL UNIQUE,
+                时点        TEXT NOT NULL,
+                优先级      INTEGER NOT NULL DEFAULT 0,
+                参数定义    TEXT NOT NULL DEFAULT '',
+                说明        TEXT NOT NULL DEFAULT ''
             );
         ").unwrap();
         连接
     }
 
-    /// 插入一条作用模板行
-    fn 插入作用模板行(连接: &Connection, 效果类型: &str, 参数名: &str, 参数类型: &str, 说明: &str) {
+    /// 插入一条作用模板行（v2格式）
+    fn 插入作用模板行(连接: &Connection, 效果类型: &str, 编号: u32, 时点: &str, 参数定义: &str, 说明: &str) {
         连接.execute(
-            "INSERT OR REPLACE INTO 作用模板 (效果类型, 参数名, 参数类型, 说明) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![效果类型, 参数名, 参数类型, 说明],
+            "INSERT OR REPLACE INTO 作用模板 (效果类型, 编号, 时点, 参数定义, 说明) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![效果类型, 编号, 时点, 参数定义, 说明],
         ).unwrap();
     }
 
@@ -896,12 +939,10 @@ mod tests {
         fn prop_作用模板缓存加载幂等性(
             效果类型1 in "[a-z]{2,6}",
             效果类型2 in "[A-Z]{2,6}",
-            参数名1 in "[a-z]{2,4}",
-            参数名2 in "[A-Z]{2,4}",
         ) {
             let 连接 = 作用模板测试数据库();
-            插入作用模板行(&连接, &效果类型1, &参数名1, "整数", "测试");
-            插入作用模板行(&连接, &效果类型2, &参数名2, "浮点", "测试2");
+            插入作用模板行(&连接, &效果类型1, 1, "效果结算时", "", "测试效果1");
+            插入作用模板行(&连接, &效果类型2, 2, "伤害计算前", "[[参数]]\n名称 = \"比例\"\n类型 = \"浮点\"\n默认值 = 0.5", "测试效果2");
 
             // 多次加载，结果应一致
             let 缓存1 = 加载作用模板缓存(&连接);
@@ -914,70 +955,65 @@ mod tests {
             键2.sort();
             prop_assert_eq!(&键1, &键2, "两次加载的键集合应相同");
 
-            // 每个键对应的 Vec 长度相同
+            // 每个键对应的参数定义数量相同
             for 键 in &键1 {
-                let 长度1 = 缓存1[*键].len();
-                let 长度2 = 缓存2[*键].len();
-                prop_assert_eq!(长度1, 长度2, "键 {:?} 对应的规范列表长度应相同", 键);
+                let 长度1 = 缓存1[*键].参数定义.len();
+                let 长度2 = 缓存2[*键].参数定义.len();
+                prop_assert_eq!(长度1, 长度2, "键 {:?} 对应的参数定义数量应相同", 键);
             }
         }
     }
 
-    // Feature: effect-template-table, 属性 4：未知参数类型跳过不 panic
+    // Feature: effect-template-table, 属性 4：含参数模板的正确加载
     // **Validates: Requirements 3.4**
     proptest! {
         #[test]
-        fn prop_未知参数类型跳过不panic(
-            未知类型 in "[^整浮字数组]{3,8}",
+        fn prop_含参数模板正确加载(
+            效果类型 in "[a-z]{2,6}",
+            参数名 in "[a-z]{2,4}",
         ) {
-            // 过滤掉恰好是合法类型的字符串
-            let 合法类型 = ["整数", "浮点", "字符串", "整数数组", "字符串数组"];
-            if 合法类型.contains(&未知类型.as_str()) {
-                return Ok(());
-            }
-
             let 连接 = 作用模板测试数据库();
-            // 插入一行未知参数类型
-            插入作用模板行(&连接, "测试效果", "未知参数", &未知类型, "");
-            // 插入一行合法参数类型
-            插入作用模板行(&连接, "合法效果", "合法参数", "整数", "合法");
+            let 参数定义 = format!(
+                "[[参数]]\n名称 = \"{}\"\n类型 = \"浮点\"\n默认值 = 0.5\n说明 = \"测试\"", 
+                参数名
+            );
+            插入作用模板行(&连接, &效果类型, 1, "伤害计算前", &参数定义, "含参数效果");
 
-            // 不应 panic
             let 缓存 = 加载作用模板缓存(&连接);
-
-            // 未知类型的行被跳过，合法行正常加载
-            prop_assert!(!缓存.contains_key("测试效果"), "未知参数类型的行应被跳过");
-            prop_assert!(缓存.contains_key("合法效果"), "合法行应正常加载");
-            prop_assert_eq!(缓存["合法效果"].len(), 1);
+            prop_assert!(缓存.contains_key(&效果类型), "应加载效果模板");
+            let 模板 = &缓存[&效果类型];
+            prop_assert_eq!(模板.参数定义.len(), 1);
+            prop_assert_eq!(&模板.参数定义[0].名称, &参数名);
+            prop_assert_eq!(模板.参数定义[0].类型.as_str(), "浮点");
         }
     }
 
-    // Feature: effect-template-table, 属性 3：查询效果参数规范的只读性
+    // Feature: effect-template-table, 属性 3：查询效果模板定义的只读性
     // **Validates: Requirements 4.3**
     proptest! {
         #[test]
-        fn prop_查询效果参数规范只读性(
+        fn prop_查询效果模板定义只读性(
             效果类型1 in "[a-z]{2,6}",
-            效果类型2 in "[A-Z]{2,6}",
+            _效果类型2 in "[A-Z]{2,6}",
         ) {
-            use crate::common::types::{参数规范, 参数类型枚举};
+            use crate::common::types::{效果模板定义, 效果参数定义};
+            use toml;
 
             // 直接构造 生灵数据缓存 实例，无需完整数据库
-            let mut 缓存map: HashMap<String, Vec<参数规范>> = HashMap::new();
-            缓存map.insert(效果类型1.clone(), vec![
-                参数规范 {
-                    参数名: "等级".to_string(),
-                    参数类型: 参数类型枚举::整数,
-                    说明: "测试参数".to_string(),
-                }
-            ]);
-            缓存map.insert(效果类型2.clone(), vec![
-                参数规范 {
-                    参数名: "比例".to_string(),
-                    参数类型: 参数类型枚举::浮点,
-                    说明: "测试参数2".to_string(),
-                }
-            ]);
+            let mut 缓存map: HashMap<String, 效果模板定义> = HashMap::new();
+            缓存map.insert(效果类型1.clone(), 效果模板定义 {
+                效果类型: 效果类型1.clone(),
+                编号: 1,
+                时点: "伤害计算前".to_string(),
+                优先级: 0,
+                参数定义: vec![效果参数定义 {
+                    名称: "等级".to_string(),
+                    类型: "整数".to_string(),
+                    默认值: Some(toml::Value::Integer(1)),
+                    说明: "测试".to_string(),
+                }],
+                说明: "测试模板1".to_string(),
+            });
 
             let 数据缓存 = 生灵数据缓存 {
                 模板表: HashMap::new(),
@@ -989,12 +1025,9 @@ mod tests {
             let mut 调用前键集合: Vec<String> = 数据缓存.作用模板缓存.keys().cloned().collect();
             调用前键集合.sort();
 
-            // 调用查询方法（存在的效果类型）
-            let _ = 数据缓存.查询效果参数规范(&效果类型1);
-            let _ = 数据缓存.查询效果参数规范(&效果类型2);
-            // 调用查询方法（不存在的效果类型）
-            let _ = 数据缓存.查询效果参数规范("不存在的效果");
-            let _ = 数据缓存.查询效果参数规范("");
+            // 调用查询方法
+            let _ = 数据缓存.查询效果模板定义(&效果类型1);
+            let _ = 数据缓存.查询效果模板定义("不存在的效果");
 
             // 验证调用后键集合不变
             let mut 调用后键集合: Vec<String> = 数据缓存.作用模板缓存.keys().cloned().collect();

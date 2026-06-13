@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use rand::{Rng, seq::SliceRandom};
 
 use crate::common::types::{
-    技巧, 战斗生灵快照, 成长阶段, 生灵模板,
+    技巧, 作用, 战斗生灵快照, 成长阶段, 生灵模板,
     战斗规模,
 };
 use crate::common::creature::克制矩阵;
@@ -581,7 +581,7 @@ mod tests {
             攻击性: 10,
             精准度: 精准度::必中,
             怒气消耗: 0,
-            效果列表: vec![],
+            作用: 作用 { 效果列表: vec![] },
         }
     }
 

@@ -346,9 +346,11 @@ pub struct 技巧解锁条目 {
     pub 解锁成长度: u32,
 }
 
-// ── 技巧作用步骤 ──────────────────────────────────────────────────
+// ── 效果引用 ──────────────────────────────────────────────────────
+/// 技巧的作用中包含的效果引用，指向作用模板中的一种效果类型。
+/// 参数优先使用技巧中的覆盖值，缺失时从作用模板取默认值（管线重构后改为 Option）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct 技巧作用步骤 {
+pub struct 效果引用 {
     pub 效果类型: String,
     pub 参数: toml::Value,
 }
@@ -361,6 +363,13 @@ pub struct 持续效果 {
     pub 参数: toml::Value,
 }
 
+// ── 作用 ──────────────────────────────────────────────────────────
+/// 技巧的作用：包含 0~N 个效果的集合
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 作用 {
+    pub 效果列表: Vec<效果引用>,
+}
+
 // ── 技巧 ──────────────────────────────────────────────────────────
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 技巧 {
@@ -371,7 +380,7 @@ pub struct 技巧 {
     pub 攻击性: u32,
     pub 精准度: 精准度,
     pub 怒气消耗: u32,
-    pub 效果列表: Vec<技巧作用步骤>,
+    pub 作用: 作用,
 }
 
 // ── 生灵模板 ──────────────────────────────────────────────────────
@@ -818,6 +827,126 @@ pub struct 参数规范 {
     pub 参数名: String,
     pub 参数类型: 参数类型枚举,
     pub 说明: String,
+}
+
+// ── 效果模板定义（v2：每行一种效果）──────────────────────────────────
+
+/// 数据库 `作用模板` 表中每个参数的 TOML 定义
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 效果参数定义 {
+    pub 名称: String,
+    pub 类型: String,            // "整数"|"浮点"|"字符串"|"整数数组"|"字符串数组"
+    #[serde(default)]
+    pub 默认值: Option<toml::Value>,
+    #[serde(default)]
+    pub 说明: String,
+}
+
+/// 数据库 `作用模板` 表单行对应的内存结构
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 效果模板定义 {
+    pub 效果类型: String,
+    pub 编号: u32,
+    pub 时点: String,
+    pub 优先级: i32,
+    pub 参数定义: Vec<效果参数定义>,
+    pub 说明: String,
+}
+
+// ── 战斗时点枚举 ──────────────────────────────────────────────────
+
+/// 战斗管线中的关键时点，效果可挂载到任意时点上触发
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum 战斗时点 {
+    回合开始前,
+    回合开始后,
+    先后手判定前,
+    先后手判定后,
+    技巧使用宣告时,
+    命中判定前,
+    命中判定后,
+    伤害计算前,
+    伤害计算后,
+    生命值扣减后,
+    受击后,
+    损伤值积累前,
+    损伤值积累时,
+    效果结算时,
+    技巧结算完成时,
+    力竭时,
+    换场前,
+    换场后,
+    回合结束时,
+    战场状态变化时,
+}
+
+// ── 效果处理器 Trait ──────────────────────────────────────────────
+
+/// 每个效果类型实现此 trait，由效果注册表按时点触发
+pub trait 效果处理器: Send + Sync {
+    /// 返回此处理器关注的主要时点
+    fn 关注时点(&self) -> 战斗时点;
+    /// 在同一时点内的执行优先级（数字越小越先执行）
+    fn 优先级(&self) -> i32 { 0 }
+    /// 检查此效果在当前上下文中是否应该触发
+    fn 触发条件(&self, _ctx: &战斗上下文, _参数: &toml::Value) -> bool { true }
+    /// 执行效果，返回触发的描述信息列表
+    fn 执行(&self, ctx: &mut 战斗上下文, 参数: &toml::Value) -> Vec<String>;
+}
+
+// ── 战斗上下文 ────────────────────────────────────────────────────
+
+/// 管线触发效果时传递的上下文，包含当前战斗状态
+pub struct 战斗上下文<'a> {
+    pub 攻击方: &'a mut 战斗生灵快照,
+    pub 防御方: &'a mut 战斗生灵快照,
+    pub 当前技巧: Option<&'a 技巧>,
+    pub 当前时点: 战斗时点,
+    pub 当前伤害: u32,
+    pub 克制倍率: f32,
+    pub stab加成: bool,
+    pub 是否先出手: bool,
+    pub 事件日志: Vec<String>,
+}
+
+// ── 效果注册表 ────────────────────────────────────────────────────
+
+/// 管理所有效果处理器，按时点分组+优先级排序
+pub struct 效果注册表 {
+    /// 时点 → [(优先级, 效果类型名称, Box<处理器>)]
+    pub 处理器表: std::collections::HashMap<战斗时点, Vec<(i32, String, Box<dyn 效果处理器>)>>,
+}
+
+impl 效果注册表 {
+    pub fn new() -> Self {
+        效果注册表 {
+            处理器表: std::collections::HashMap::new(),
+        }
+    }
+
+    /// 注册一个效果处理器（每个处理器只关注一个主要时点）
+    pub fn 注册(&mut self, 效果类型: &str, handler: Box<dyn 效果处理器>) {
+        let 优先级 = handler.优先级();
+        let 时点 = handler.关注时点();
+        self.处理器表
+            .entry(时点)
+            .or_default()
+            .push((优先级, 效果类型.to_string(), handler));
+    }
+
+    /// 在指定时点触发所有注册的处理器，按优先级排序执行
+    pub fn 触发时点(&self, _ctx: &mut 战斗上下文, 时点: 战斗时点) {
+        if let Some(处理器列表) = self.处理器表.get(&时点) {
+            // 收集需要执行的处理器引用（需要先排序）
+            let mut 排序列表: Vec<&(i32, String, Box<dyn 效果处理器>)> = 处理器列表.iter().collect();
+            排序列表.sort_by_key(|(p, _, _)| *p);
+            for (_优先级, _名称, 处理器) in 排序列表 {
+                // TODO: 需要传递正确的参数（后续阶段完善）
+                // 处理器.执行(ctx, &当前参数);
+                let _ = 处理器;
+            }
+        }
+    }
 }
 
 // ── 星域层级结构体 ────────────────────────────────────────────────
