@@ -80,6 +80,7 @@ pub struct 客户端应用 {
     当前战斗id: Option<u64>,
     挑战邀请弹窗: Option<crate::common::types::挑战邀请信息>,
     战斗结束弹窗: Option<crate::common::types::战斗结束推送>,
+    实况快照: Option<crate::common::types::战斗实况快照>,
     搜索玩家结果: Vec<crate::common::types::玩家搜索结果>,
     搜索玩家关键词: String,
     携行队伍: Vec<u64>,
@@ -313,6 +314,7 @@ impl 客户端应用 {
             当前战斗id: None,
             挑战邀请弹窗: None,
             战斗结束弹窗: None,
+            实况快照: None,
             搜索玩家结果: Vec::new(),
             搜索玩家关键词: String::new(),
             携行队伍: Vec::new(),
@@ -530,11 +532,16 @@ impl 客户端应用 {
                                 后手结算: 结算.后手结算,
                                 回合结束状态: 结算.回合结束状态,
                                 双方快照: 结算.双方快照,
+                                实况快照列表: Vec::new(),  // PVE不使用逐帧同步
                             });
                             self.战斗消息 = None;
                             if self.当前页面 != 页面类型::战斗中 {
                                 self.当前页面 = 页面类型::战斗中;
                             }
+                        }
+                        网络事件::战斗实况同步(快照) => {
+                            // 实时更新最新战斗快照（用于动画/HP条实时变化）
+                            self.实况快照 = Some(快照);
                         }
                         网络事件::PVE战斗结束(推送) => {
                             let 我方id = self.用户信息.as_ref().map(|u| u.id).unwrap_or(0);
@@ -2185,6 +2192,7 @@ mod tests {
             当前战斗id: None,
             挑战邀请弹窗: None,
             战斗结束弹窗: None,
+            实况快照: None,
             搜索玩家结果: Vec::new(),
             搜索玩家关键词: String::new(),
             携行队伍: Vec::new(),
