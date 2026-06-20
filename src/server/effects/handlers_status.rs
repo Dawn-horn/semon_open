@@ -2,26 +2,40 @@
 //!
 //! #11 解弱  #12 消强  #13 强化  #14 虚弱
 //! #24 折寿  #25 静心  #26 治疗  #17 损伤
+//!
+//! 注：解弱/消强/强化/虚弱使用 `等级列表` 位置编码（固定6位：
+//! [物理, 能量, 物甲, 能抗, 敏捷, 精准度]）。
 
 use rand::Rng;
 use crate::common::types::{效果处理器, 战斗时点, 战斗上下文, 损伤状态类型, 管线控制流};
 
+/// 能力顺序（与等级列表位置编码对应）
+const 能力顺序: [&str; 6] = ["物理", "能量", "物甲", "能抗", "敏捷", "精准度"];
+
+/// 读取等级列表参数
+fn 读等级列表(参数: &toml::Value) -> Vec<i32> {
+    参数.get("等级列表")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_integer().map(|n| n as i32)).collect())
+        .unwrap_or_default()
+}
+
 // ── 解弱（#11）───────────────────────────────────────────────
+/// 解弱：解除负等级（位置编码：等级列表[i] 非零表示清除第 i 个能力的负等级）
 pub struct 解弱处理器;
 impl 效果处理器 for 解弱处理器 {
     fn 关注时点(&self) -> 战斗时点 { 战斗时点::技巧效果结算时 }
     fn 优先级(&self) -> i32 { 0 }
     fn 执行(&self, ctx: &mut 战斗上下文, 参数: &toml::Value) -> (Vec<String>, 管线控制流) {
-        let 目标 = 参数.get("目标").and_then(|v| v.as_str()).unwrap_or("对方");
+        let 目标 = 参数.get("目标").and_then(|v| v.as_str()).unwrap_or("自身");
         let 快照 = if 目标 == "自身" { &mut *ctx.攻击方 } else { &mut *ctx.防御方 };
-        let 能力列表: Vec<String> = 参数.get("能力列表")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-            .unwrap_or_else(|| 快照.能力等级表.keys().cloned().collect());
-        for 能力 in &能力列表 {
-            let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
-            if 当前 < 0 {
-                快照.能力等级表.insert(能力.clone(), 0);
+        let 等级列表 = 读等级列表(参数);
+        for (i, &能力) in 能力顺序.iter().enumerate() {
+            if 等级列表.get(i).copied().unwrap_or(0) != 0 {
+                let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
+                if 当前 < 0 {
+                    快照.能力等级表.insert(能力.to_string(), 0);
+                }
             }
         }
         (vec!["解弱".to_string()], 管线控制流::继续)
@@ -29,6 +43,7 @@ impl 效果处理器 for 解弱处理器 {
 }
 
 // ── 消强（#12）───────────────────────────────────────────────
+/// 消强：消除正等级（位置编码：等级列表[i] 非零表示清除第 i 个能力的正等级）
 pub struct 消强处理器;
 impl 效果处理器 for 消强处理器 {
     fn 关注时点(&self) -> 战斗时点 { 战斗时点::技巧效果结算时 }
@@ -36,14 +51,13 @@ impl 效果处理器 for 消强处理器 {
     fn 执行(&self, ctx: &mut 战斗上下文, 参数: &toml::Value) -> (Vec<String>, 管线控制流) {
         let 目标 = 参数.get("目标").and_then(|v| v.as_str()).unwrap_or("对方");
         let 快照 = if 目标 == "自身" { &mut *ctx.攻击方 } else { &mut *ctx.防御方 };
-        let 能力列表: Vec<String> = 参数.get("能力列表")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-            .unwrap_or_else(|| 快照.能力等级表.keys().cloned().collect());
-        for 能力 in &能力列表 {
-            let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
-            if 当前 > 0 {
-                快照.能力等级表.insert(能力.clone(), 0);
+        let 等级列表 = 读等级列表(参数);
+        for (i, &能力) in 能力顺序.iter().enumerate() {
+            if 等级列表.get(i).copied().unwrap_or(0) != 0 {
+                let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
+                if 当前 > 0 {
+                    快照.能力等级表.insert(能力.to_string(), 0);
+                }
             }
         }
         (vec!["消强".to_string()], 管线控制流::继续)
@@ -51,6 +65,7 @@ impl 效果处理器 for 消强处理器 {
 }
 
 // ── 强化（#13）───────────────────────────────────────────────
+/// 强化：提升能力等级（位置编码：等级列表[i] = 第 i 个能力提升级数）
 pub struct 强化处理器;
 impl 效果处理器 for 强化处理器 {
     fn 关注时点(&self) -> 战斗时点 { 战斗时点::技巧效果结算时 }
@@ -62,25 +77,20 @@ impl 效果处理器 for 强化处理器 {
         }
         let 目标 = 参数.get("目标").and_then(|v| v.as_str()).unwrap_or("自身");
         let 快照 = if 目标 == "自身" { &mut *ctx.攻击方 } else { &mut *ctx.防御方 };
-        let 能力列表: Vec<String> = 参数.get("能力列表")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-            .unwrap_or_default();
-        let 等级列表: Vec<i32> = 参数.get("等级列表")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_integer().map(|n| n as i32)).collect())
-            .unwrap_or_default();
-        for (i, 能力) in 能力列表.iter().enumerate() {
-            let 变化 = 等级列表.get(i).copied().unwrap_or(1);
+        let 等级列表 = 读等级列表(参数);
+        for (i, &能力) in 能力顺序.iter().enumerate() {
+            let 变化 = 等级列表.get(i).copied().unwrap_or(0);
+            if 变化 == 0 { continue; }
             let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
             let 新等级 = (当前 + 变化).clamp(-6, 6);
-            快照.能力等级表.insert(能力.clone(), 新等级);
+            快照.能力等级表.insert(能力.to_string(), 新等级);
         }
         (vec!["强化".to_string()], 管线控制流::继续)
     }
 }
 
 // ── 虚弱（#14）───────────────────────────────────────────────
+/// 虚弱：降低能力等级（位置编码：等级列表[i] = 第 i 个能力降低级数）
 pub struct 虚弱处理器;
 impl 效果处理器 for 虚弱处理器 {
     fn 关注时点(&self) -> 战斗时点 { 战斗时点::技巧效果结算时 }
@@ -96,19 +106,13 @@ impl 效果处理器 for 虚弱处理器 {
         if Self::查询持续效果_字符串(快照, "免弱").is_some() {
             return (vec!["虚弱被免弱抵挡".to_string()], 管线控制流::继续);
         }
-        let 能力列表: Vec<String> = 参数.get("能力列表")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-            .unwrap_or_default();
-        let 等级列表: Vec<i32> = 参数.get("等级列表")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_integer().map(|n| n as i32)).collect())
-            .unwrap_or_default();
-        for (i, 能力) in 能力列表.iter().enumerate() {
-            let 变化 = 等级列表.get(i).copied().unwrap_or(1);
+        let 等级列表 = 读等级列表(参数);
+        for (i, &能力) in 能力顺序.iter().enumerate() {
+            let 变化 = 等级列表.get(i).copied().unwrap_or(0);
+            if 变化 == 0 { continue; }
             let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
             let 新等级 = (当前 - 变化).clamp(-6, 6);
-            快照.能力等级表.insert(能力.clone(), 新等级);
+            快照.能力等级表.insert(能力.to_string(), 新等级);
         }
         (vec!["虚弱".to_string()], 管线控制流::继续)
     }

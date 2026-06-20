@@ -3,7 +3,7 @@
 //! 每层 handler 文件包含同类效果的结构体 + `效果处理器` trait 实现。
 //! mod.rs 负责：声明子模块 + 提供注册所有 handler 的入口函数。
 
-pub mod handlers_attack;   // 10种：必中/速击/突袭/随蓄/挣扎/士气/叠浪/连击/惩罚/随心
+pub mod handlers_attack;   // 10种：必中/速击/突袭/后发/挣扎/士气/叠浪/连击/惩罚/随心
 pub mod handlers_damage;   //  7种：吸取/舍身/克制/仁慈/固伤/扣挠/秒杀
 pub mod handlers_status;   //  8种：解弱/消强/强化/虚弱/折寿/静心/治疗/损伤
 pub mod handlers_buff;     // 15种：荆棘/缓疗/充能/锁定/障壁/招架/免弱/抗损/闪躲/转置/镜像/瞄准/复制/刺击/观察
@@ -19,7 +19,7 @@ pub fn 创建效果注册表() -> 效果注册表 {
     注册表.注册("必中", Box::new(handlers_attack::必中处理器));
     注册表.注册("速击", Box::new(handlers_attack::速击处理器));
     注册表.注册("突袭", Box::new(handlers_attack::突袭处理器));
-    注册表.注册("随蓄", Box::new(handlers_attack::随蓄处理器));
+    注册表.注册("后发", Box::new(handlers_attack::后发处理器));
     注册表.注册("挣扎", Box::new(handlers_attack::挣扎处理器));
     注册表.注册("士气", Box::new(handlers_attack::士气处理器));
     注册表.注册("叠浪", Box::new(handlers_attack::叠浪处理器));

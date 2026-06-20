@@ -28,8 +28,10 @@ fn main() {
             效果引用 { 效果类型: "强化".to_string(), 参数: toml::Value::Table(
                 [("目标".to_string(), toml::Value::String("自身".to_string())),
                  ("概率".to_string(), toml::Value::Float(1.0)),
-                 ("能力列表".to_string(), toml::Value::Array(vec![toml::Value::String("物理".to_string())])),
-                 ("等级列表".to_string(), toml::Value::Array(vec![toml::Value::Integer(2)]))]
+                 ("等级列表".to_string(), toml::Value::Array(vec![
+                     toml::Value::Integer(2), toml::Value::Integer(0),
+                     toml::Value::Integer(0), toml::Value::Integer(0),
+                     toml::Value::Integer(0), toml::Value::Integer(0)]))]
                 .into_iter().collect()
             )},
         ]),
@@ -60,10 +62,10 @@ fn main() {
     }
 
     // ── 2. 自动设计技巧 ──
-    println!("\n\n【2】自动设计 B~A 级技巧（Top 10）\n");
+    println!("\n\n【2】自动设计 B 级技巧（随机 10 条）\n");
 
     let 约束 = 设计约束 {
-        目标评级范围: (技巧评级::B, 技巧评级::A),
+        目标评级: 技巧评级::B,
         最大效果数: 1,
         输出数量: 10,
         起始id: 10000,
@@ -72,8 +74,8 @@ fn main() {
 
     let 结果 = 自动设计(&约束);
 
-    println!("{:<8} {:<12} {:<6} {:>6} {:>6} {:>6} {:<4} {:<30}", "ID", "名称", "类型", "攻性", "SPI", "UI", "评级", "SQL");
-    println!("{}", "─".repeat(90));
+    println!("{:<8} {:<14} {:<6} {:>6} {:>6} {:<4} {:<22}", "ID", "名称", "类型", "攻性", "SPI", "评级", "实际强度分(怒气→分)");
+    println!("{}", "─".repeat(80));
 
     for r in &结果 {
         let 类型简 = match r.技巧.类型 {
@@ -81,16 +83,23 @@ fn main() {
             技巧类型::攻法能量 => "能量",
             技巧类型::妙窍 => "妙窍",
         };
-        let sql短 = if r.sql.len() > 30 { format!("{}...", &r.sql[..27]) } else { r.sql.clone() };
-        println!("{:<8} {:<12} {:<6} {:>6} {:>6.1} {:>6.1} {:<4} {:<30}",
+        let 强度分简 = r.实际强度分.iter()
+            .map(|(怒气, 分)| format!("{}→{:.1}", 怒气, 分))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        println!("{:<8} {:<14} {:<6} {:>6} {:>6.1} {:<4} {:<22}",
             r.技巧.id, r.技巧.名称, 类型简, r.技巧.攻击性,
-            r.spi.spi, r.spi.ui, r.评级中文名(), sql短);
+            r.spi.spi, r.评级中文名(), 强度分简);
     }
 
     // ── 3. 输出完整 SQL ──
-    println!("\n\n【3】Top 3 技巧的完整 SQL\n");
+    println!("\n\n【3】随机 3 条技巧的完整 SQL\n");
     for r in 结果.iter().take(3) {
-        println!("-- [{}] SPI={:.1} EDO={:.1} UI={:.1}", r.评级中文名(), r.spi.spi, r.spi.edo, r.spi.ui);
+        println!("-- [{}] SPI={:.1} EDO={:.1} (UI 恒为 1)", r.评级中文名(), r.spi.spi, r.spi.edo);
+        println!("-- 实际强度分（怒气→实际SPI）:");
+        for (怒气, 分) in &r.实际强度分 {
+            println!("--   怒气 {:<3} → {:.1}", 怒气, 分);
+        }
         if !r.spi.uv_明细.is_empty() {
             print!("-- UV明细: ");
             for (名, 值) in &r.spi.uv_明细 {

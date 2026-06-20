@@ -866,10 +866,10 @@ impl 战斗处理器 {
                         触发信息.push("突袭：攻击性×2".to_string());
                     }
                 }
-                "随蓄" => {
+                "后发" => {
                     if !是否先出手 {
                         有效攻击性 = 有效攻击性.saturating_mul(2);
-                        触发信息.push("随蓄：攻击性×2".to_string());
+                        触发信息.push("后发：攻击性×2".to_string());
                     }
                 }
                 "挣扎" => {
@@ -1042,6 +1042,8 @@ impl 战斗处理器 {
         }
 
         // ── 阶段6：状态施加 ──────────────────────────────────────
+        // 注：强化/虚弱/解弱/消强使用等级列表位置编码 [物理,能量,物甲,能抗,敏捷,精准度]
+        let 能力顺序 = ["物理", "能量", "物甲", "能抗", "敏捷", "精准度"];
         for 步骤 in 效果列表 {
             match 步骤.效果类型.as_str() {
                 "强化" => {
@@ -1049,20 +1051,16 @@ impl 战斗处理器 {
                     if rand::thread_rng().gen_range(0.0f32..1.0f32) < 概率 {
                         let 目标 = 步骤.参数.get("目标").and_then(|v| v.as_str()).unwrap_or("自身");
                         let 快照 = if 目标 == "自身" { &mut *攻击方 } else { &mut *防御方 };
-                        // 能力列表和等级列表
-                        let 能力列表: Vec<String> = 步骤.参数.get("能力列表")
-                            .and_then(|v| v.as_array())
-                            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                            .unwrap_or_default();
                         let 等级列表: Vec<i32> = 步骤.参数.get("等级列表")
                             .and_then(|v| v.as_array())
                             .map(|arr| arr.iter().filter_map(|v| v.as_integer().map(|n| n as i32)).collect())
                             .unwrap_or_default();
-                        for (i, 能力) in 能力列表.iter().enumerate() {
-                            let 变化 = 等级列表.get(i).copied().unwrap_or(1);
+                        for (i, &能力) in 能力顺序.iter().enumerate() {
+                            let 变化 = 等级列表.get(i).copied().unwrap_or(0);
+                            if 变化 == 0 { continue; }
                             let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
                             let 新等级 = (当前 + 变化).clamp(-6, 6);
-                            快照.能力等级表.insert(能力.clone(), 新等级);
+                            快照.能力等级表.insert(能力.to_string(), 新等级);
                         }
                         触发信息.push("强化".to_string());
                     }
@@ -1076,35 +1074,34 @@ impl 战斗处理器 {
                         if Self::查询持续效果(快照, "免弱").is_some() {
                             触发信息.push("虚弱被免弱抵挡".to_string());
                         } else {
-                            let 能力列表: Vec<String> = 步骤.参数.get("能力列表")
-                                .and_then(|v| v.as_array())
-                                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                                .unwrap_or_default();
                             let 等级列表: Vec<i32> = 步骤.参数.get("等级列表")
                                 .and_then(|v| v.as_array())
                                 .map(|arr| arr.iter().filter_map(|v| v.as_integer().map(|n| n as i32)).collect())
                                 .unwrap_or_default();
-                            for (i, 能力) in 能力列表.iter().enumerate() {
-                                let 变化 = 等级列表.get(i).copied().unwrap_or(1);
+                            for (i, &能力) in 能力顺序.iter().enumerate() {
+                                let 变化 = 等级列表.get(i).copied().unwrap_or(0);
+                                if 变化 == 0 { continue; }
                                 let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
                                 let 新等级 = (当前 - 变化).clamp(-6, 6);
-                                快照.能力等级表.insert(能力.clone(), 新等级);
+                                快照.能力等级表.insert(能力.to_string(), 新等级);
                             }
                             触发信息.push("虚弱".to_string());
                         }
                     }
                 }
                 "解弱" => {
-                    let 目标 = 步骤.参数.get("目标").and_then(|v| v.as_str()).unwrap_or("对方");
+                    let 目标 = 步骤.参数.get("目标").and_then(|v| v.as_str()).unwrap_or("自身");
                     let 快照 = if 目标 == "自身" { &mut *攻击方 } else { &mut *防御方 };
-                    let 能力列表: Vec<String> = 步骤.参数.get("能力列表")
+                    let 等级列表: Vec<i32> = 步骤.参数.get("等级列表")
                         .and_then(|v| v.as_array())
-                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                        .unwrap_or_else(|| 快照.能力等级表.keys().cloned().collect());
-                    for 能力 in &能力列表 {
-                        let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
-                        if 当前 < 0 {
-                            快照.能力等级表.insert(能力.clone(), 0);
+                        .map(|arr| arr.iter().filter_map(|v| v.as_integer().map(|n| n as i32)).collect())
+                        .unwrap_or_else(|| vec![1; 6]); // 默认清除全部
+                    for (i, &能力) in 能力顺序.iter().enumerate() {
+                        if 等级列表.get(i).copied().unwrap_or(0) != 0 {
+                            let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
+                            if 当前 < 0 {
+                                快照.能力等级表.insert(能力.to_string(), 0);
+                            }
                         }
                     }
                     触发信息.push("解弱".to_string());
@@ -1112,14 +1109,16 @@ impl 战斗处理器 {
                 "消强" => {
                     let 目标 = 步骤.参数.get("目标").and_then(|v| v.as_str()).unwrap_or("对方");
                     let 快照 = if 目标 == "自身" { &mut *攻击方 } else { &mut *防御方 };
-                    let 能力列表: Vec<String> = 步骤.参数.get("能力列表")
+                    let 等级列表: Vec<i32> = 步骤.参数.get("等级列表")
                         .and_then(|v| v.as_array())
-                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                        .unwrap_or_else(|| 快照.能力等级表.keys().cloned().collect());
-                    for 能力 in &能力列表 {
-                        let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
-                        if 当前 > 0 {
-                            快照.能力等级表.insert(能力.clone(), 0);
+                        .map(|arr| arr.iter().filter_map(|v| v.as_integer().map(|n| n as i32)).collect())
+                        .unwrap_or_else(|| vec![1; 6]); // 默认清除全部
+                    for (i, &能力) in 能力顺序.iter().enumerate() {
+                        if 等级列表.get(i).copied().unwrap_or(0) != 0 {
+                            let 当前 = 快照.能力等级表.get(能力).copied().unwrap_or(0);
+                            if 当前 > 0 {
+                                快照.能力等级表.insert(能力.to_string(), 0);
+                            }
                         }
                     }
                     触发信息.push("消强".to_string());
@@ -1223,7 +1222,7 @@ impl 战斗处理器 {
 
         // 未知效果类型警告（遍历所有步骤，对未处理的类型发出警告）
         let 已知效果类型 = [
-            "必中", "速击", "突袭", "随蓄", "挣扎", "士气", "叠浪", "惩罚", "随心",
+            "必中", "速击", "突袭", "后发", "挣扎", "士气", "叠浪", "惩罚", "随心",
             "吸取", "舍身", "克制", "固伤", "扣挠", "秒杀", "仁慈",
             "损伤", "增加损伤值",
             "强化", "虚弱", "解弱", "消强", "折寿", "静心", "治疗",
