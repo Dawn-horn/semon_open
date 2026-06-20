@@ -166,6 +166,8 @@ pub enum 网络事件 {
     发起PVE挑战结果(crate::common::types::发起PVE挑战响应),
     PVE战斗状态更新(crate::common::types::PVE回合结算结果),
     PVE战斗结束(crate::common::types::PVE战斗结束推送),
+    // 战斗实况同步
+    战斗实况同步(crate::common::types::战斗实况快照),
     // 探索相关
     旅行结果(crate::common::types::旅行响应),
     派出探测舱结果(crate::common::types::派出探测舱响应),
@@ -713,6 +715,10 @@ fn 处理服务器消息(
         }
         消息类型::PVE战斗结束推送(推送) => {
             let _ = 事件发送端.send(网络事件::PVE战斗结束(推送));
+            true
+        }
+        消息类型::战斗实况同步(快照) => {
+            let _ = 事件发送端.send(网络事件::战斗实况同步(快照));
             true
         }
         消息类型::旅行响应(resp) => {
