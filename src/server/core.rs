@@ -702,6 +702,7 @@ impl 服务器核心 {
                             match 探索处理器.处理探索移动请求(用户id, &请求).await {
                                 Ok(resp) => {
                                     let 移动成功 = resp.成功;
+                                    let 触发事件 = resp.触发事件.clone();
                                     let 流句柄 = {
                                         let 池 = 活跃连接池.lock().await;
                                         池.get(&用户名).map(|连接| 连接.流.clone())
@@ -710,42 +711,21 @@ impl 服务器核心 {
                                         let mut 流 = 流句柄.lock().await;
                                         let _ = network::发送消息(&mut *流, 消息类型::探索移动响应(resp)).await;
 
-                                        let 当前位置事件 = if let Some(会话) = 探索处理器.获取会话(用户id) {
-                                            let 位置 = 会话.当前位置.clone();
-                                            drop(会话);
-
-                                            let 星域缓存 = 探索处理器.星域缓存.read().await;
-                                            星域缓存
-                                                .格子索引
-                                                .get(&(位置.大陆id, 位置.x坐标, 位置.y坐标))
-                                                .and_then(|格子| 格子.事件id)
-                                                .and_then(|事件id| 星域缓存.事件表.get(&事件id).cloned())
-                                                .map(|事件| (位置, 事件))
-                                        } else {
-                                            None
-                                        };
-
                                         if 移动成功 {
-                                            if let Some((位置, 事件)) = 当前位置事件 {
+                                            if let Some(事件推送) = 触发事件 {
                                                 let _ = network::发送消息(
                                                     &mut *流,
-                                                    消息类型::探索事件触发推送(
-                                                        crate::common::types::探索事件触发推送 {
-                                                            事件类型: 事件.事件类型.clone(),
-                                                            事件数据: 事件.事件数据.clone(),
-                                                            位置: 位置.clone(),
-                                                        }
-                                                    )
+                                                    消息类型::探索事件触发推送(事件推送.clone())
                                                 ).await;
 
-                                                if matches!(事件.事件类型, crate::common::types::事件类型::遭遇战) {
+                                                if matches!(事件推送.事件类型, crate::common::types::事件类型::遭遇战) {
                                                     let 参战生灵 = match 数据库.连接().and_then(|conn| 战斗数据库::查询携行队伍(&conn, 用户id)) {
                                                         Ok(Some(列表)) => 列表,
                                                         _ => vec![],
                                                     };
 
                                                     if let Some(&首发生灵id) = 参战生灵.first() {
-                                                        let 难度 = 事件
+                                                        let 难度 = 事件推送
                                                             .事件数据
                                                             .get("难度")
                                                             .and_then(|v| v.as_str())
@@ -756,7 +736,7 @@ impl 服务器核心 {
                                                             .处理发起PVE挑战(
                                                                 用户id,
                                                                 vec![首发生灵id],
-                                                                位置.大陆id,
+                                                                事件推送.位置.大陆id,
                                                                 &难度,
                                                                 crate::common::types::战斗规模::一对一,
                                                             )

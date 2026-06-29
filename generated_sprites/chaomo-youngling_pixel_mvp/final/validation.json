@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "errors": [],
+  "warnings": [
+    "hit: horizontal center drift may be too large: 43.5 px",
+    "faint: horizontal center drift may be too large: 31.5 px"
+  ],
+  "atlas": "D:\\2024 fa fan\\About-5.26\\semon\\generated_sprites\\chaomo-youngling_pixel_mvp\\final\\chaomo-youngling_atlas.png"
+}

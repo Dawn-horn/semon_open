@@ -1,0 +1,311 @@
+{
+  "ok": true,
+  "atlas": "D:\\2024 fa fan\\About-5.26\\semon\\generated_sprites\\chaomo-youngling_pixel_mvp\\final\\chaomo-youngling_atlas.png",
+  "cellWidth": 192,
+  "cellHeight": 192,
+  "actions": [
+    {
+      "id": "idle",
+      "row": 0,
+      "frames": [
+        {
+          "frame": 0,
+          "bbox": [
+            24,
+            48,
+            192,
+            138
+          ],
+          "keyFringePixels": 2,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 2"
+          ]
+        },
+        {
+          "frame": 1,
+          "bbox": [
+            0,
+            48,
+            190,
+            138
+          ],
+          "keyFringePixels": 0,
+          "smallComponents": 0,
+          "warnings": []
+        },
+        {
+          "frame": 2,
+          "bbox": [
+            12,
+            47,
+            186,
+            138
+          ],
+          "keyFringePixels": 2,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 2"
+          ]
+        },
+        {
+          "frame": 3,
+          "bbox": [
+            7,
+            48,
+            181,
+            138
+          ],
+          "keyFringePixels": 3,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 3"
+          ]
+        },
+        {
+          "frame": 4,
+          "bbox": [
+            3,
+            48,
+            192,
+            138
+          ],
+          "keyFringePixels": 0,
+          "smallComponents": 1,
+          "warnings": []
+        },
+        {
+          "frame": 5,
+          "bbox": [
+            0,
+            49,
+            175,
+            138
+          ],
+          "keyFringePixels": 1,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 1"
+          ]
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "id": "attack",
+      "row": 1,
+      "frames": [
+        {
+          "frame": 0,
+          "bbox": [
+            33,
+            58,
+            179,
+            133
+          ],
+          "keyFringePixels": 0,
+          "smallComponents": 0,
+          "warnings": []
+        },
+        {
+          "frame": 1,
+          "bbox": [
+            33,
+            75,
+            175,
+            132
+          ],
+          "keyFringePixels": 0,
+          "smallComponents": 0,
+          "warnings": []
+        },
+        {
+          "frame": 2,
+          "bbox": [
+            30,
+            75,
+            177,
+            132
+          ],
+          "keyFringePixels": 1,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 1"
+          ]
+        },
+        {
+          "frame": 3,
+          "bbox": [
+            29,
+            63,
+            183,
+            133
+          ],
+          "keyFringePixels": 1,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 1"
+          ]
+        },
+        {
+          "frame": 4,
+          "bbox": [
+            33,
+            69,
+            160,
+            132
+          ],
+          "keyFringePixels": 0,
+          "smallComponents": 0,
+          "warnings": []
+        },
+        {
+          "frame": 5,
+          "bbox": [
+            15,
+            59,
+            155,
+            133
+          ],
+          "keyFringePixels": 1,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 1"
+          ]
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "id": "hit",
+      "row": 2,
+      "frames": [
+        {
+          "frame": 0,
+          "bbox": [
+            59,
+            44,
+            170,
+            150
+          ],
+          "keyFringePixels": 5,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 5"
+          ]
+        },
+        {
+          "frame": 1,
+          "bbox": [
+            45,
+            63,
+            142,
+            150
+          ],
+          "keyFringePixels": 1,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 1"
+          ]
+        },
+        {
+          "frame": 2,
+          "bbox": [
+            17,
+            48,
+            125,
+            150
+          ],
+          "keyFringePixels": 0,
+          "smallComponents": 0,
+          "warnings": []
+        }
+      ],
+      "warnings": [
+        "horizontal center drift may be too large: 43.5 px"
+      ]
+    },
+    {
+      "id": "faint",
+      "row": 3,
+      "frames": [
+        {
+          "frame": 0,
+          "bbox": [
+            37,
+            52,
+            177,
+            144
+          ],
+          "keyFringePixels": 2,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 2"
+          ]
+        },
+        {
+          "frame": 1,
+          "bbox": [
+            26,
+            67,
+            148,
+            144
+          ],
+          "keyFringePixels": 1,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 1"
+          ]
+        },
+        {
+          "frame": 2,
+          "bbox": [
+            9,
+            78,
+            143,
+            144
+          ],
+          "keyFringePixels": 0,
+          "smallComponents": 0,
+          "warnings": []
+        },
+        {
+          "frame": 3,
+          "bbox": [
+            6,
+            95,
+            152,
+            146
+          ],
+          "keyFringePixels": 1,
+          "smallComponents": 0,
+          "warnings": [
+            "possible chroma fringe pixels: 1"
+          ]
+        },
+        {
+          "frame": 4,
+          "bbox": [
+            8,
+            102,
+            143,
+            146
+          ],
+          "keyFringePixels": 2,
+          "smallComponents": 1,
+          "warnings": [
+            "possible chroma fringe pixels: 2"
+          ]
+        }
+      ],
+      "warnings": [
+        "horizontal center drift may be too large: 31.5 px"
+      ]
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    "hit: horizontal center drift may be too large: 43.5 px",
+    "faint: horizontal center drift may be too large: 31.5 px"
+  ]
+}

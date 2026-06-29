@@ -157,6 +157,7 @@ pub struct 探索移动响应 {
     pub 新位置: Option<探索位置>,
     pub 消耗能源: f32,
     pub 已揭开格子: Vec<u32>,
+    pub 触发事件: Option<探索事件触发推送>,
 }
 
 /// 探索事件触发推送
