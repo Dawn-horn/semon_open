@@ -1000,6 +1000,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_探索会话在处理器重建后恢复并可正常结算() {
+        let 数据库 = Arc::new(数据库::内存数据库().expect("内存数据库初始化应成功"));
+        let 星域缓存 = Arc::new(RwLock::new(测试星域缓存()));
+        let 用户id = 6u64;
+        {
+            let 连接 = 数据库.获取连接().unwrap();
+            探索数据库::增加能源(&连接, 用户id, 100.0).unwrap();
+        }
+
+        let 第一处理器 = 探索处理器::新建(Arc::clone(&星域缓存), Arc::clone(&数据库));
+        let 派出 = 第一处理器.处理派出探测舱请求(
+            用户id,
+            &派出探测舱请求 { 目标大陆id: 1, 能源预算: 10.0 },
+        ).await.unwrap();
+        assert!(派出.成功);
+        let 移动 = 第一处理器.处理探索移动请求(
+            用户id,
+            &探索移动请求 { 方向: 移动方向::东 },
+        ).await.unwrap();
+        assert!(移动.成功);
+        drop(第一处理器);
+
+        let 第二处理器 = 探索处理器::新建(星域缓存, Arc::clone(&数据库));
+        let 状态 = 第二处理器.处理探索状态请求(用户id).await.unwrap();
+        assert!(状态.探索中);
+        assert_eq!(状态.当前位置.as_ref().map(|位置| (位置.x坐标, 位置.y坐标)), Some((1, 0)));
+        assert!((状态.剩余能源 - 9.0).abs() < 0.001);
+        assert!(状态.格子列表.iter().any(|格子| 格子.已探索));
+
+        let 退出 = 第二处理器.处理退出探索请求(用户id).await.unwrap();
+        assert!(退出.成功);
+        let 连接 = 数据库.获取连接().unwrap();
+        assert!(探索数据库::查询探索会话(&连接, 用户id).unwrap().is_none());
+        assert!((探索数据库::查询能源总量(&连接, 用户id).unwrap() - 99.0).abs() < 0.001);
+    }
+
+    #[tokio::test]
     async fn test_移动到不可通行水域时失败() {
         let 处理器 = 探索处理器::新建(
             Arc::new(RwLock::new(crate::server::star_region_db::星域缓存::测试原型缓存())),

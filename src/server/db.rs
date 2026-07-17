@@ -206,11 +206,15 @@ impl 数据库 {
     }
 
     pub fn 记录待捕获生灵(&self, 用户id: u64, 战斗id: u64, 模板编号: u32) -> 结果<()> {
-        let 连接 = self.获取连接()?;
+        let mut 连接 = self.获取连接()?;
         let 时间戳 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        连接.execute("INSERT OR IGNORE INTO 待捕获生灵 (用户id,战斗id,模板编号,创建时间) VALUES (?1,?2,?3,?4)",
+        let 事务 = 连接.transaction().map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        事务.execute("DELETE FROM 待捕获生灵 WHERE 用户id=?1", params![用户id as i64])
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        事务.execute("INSERT INTO 待捕获生灵 (用户id,战斗id,模板编号,创建时间) VALUES (?1,?2,?3,?4)",
             params![用户id as i64, 战斗id as i64, 模板编号, 时间戳])
             .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        事务.commit().map_err(|e| 错误类型::数据库错误(e.to_string()))?;
         Ok(())
     }
 
@@ -388,5 +392,28 @@ mod tests {
             }));
         }
         for h in handles { h.join().expect("线程应正常结束"); }
+    }
+
+    #[test]
+    fn test_待捕获资格只保留最新一场战斗() {
+        let db = 数据库::内存数据库().expect("内存数据库初始化应成功");
+        db.记录待捕获生灵(7, 1001, 79).unwrap();
+        db.记录待捕获生灵(7, 1002, 86).unwrap();
+
+        assert_eq!(db.查询待捕获生灵(7).unwrap(), Some((1002, 86)));
+        assert!(db.处理战后捕获(7, 1001, true).is_err(), "旧战斗资格应已失效");
+    }
+
+    #[test]
+    fn test_战后捕获资格只能领取一次() {
+        let db = 数据库::内存数据库().expect("内存数据库初始化应成功");
+        let 用户id = db.插入用户("capture@example.com", "hashed_pw").unwrap().id as u64;
+        db.记录待捕获生灵(用户id, 2001, 47).unwrap();
+
+        let 实例 = db.处理战后捕获(用户id, 2001, true).unwrap().expect("接受后应生成生灵");
+        assert_eq!(实例.模板编号, 47);
+        assert_eq!(db.查询用户生灵列表(用户id).unwrap().len(), 1);
+        assert!(db.处理战后捕获(用户id, 2001, true).is_err(), "重复领取必须失败");
+        assert_eq!(db.查询用户生灵列表(用户id).unwrap().len(), 1);
     }
 }
