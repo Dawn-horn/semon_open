@@ -5,6 +5,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::common::types::{事件链记忆条目, 探索进度, 结果, 错误类型};
 
+#[derive(Debug, Clone)]
+pub struct 持久化探索会话 {
+    pub 用户id: u64,
+    pub 大陆id: u32,
+    pub x坐标: i32,
+    pub y坐标: i32,
+    pub 初始能源: f32,
+    pub 剩余能源: f32,
+    pub 已探索位图: Vec<u8>,
+    pub 开始时间: i64,
+    pub 触发剧情节点数: u32,
+    pub 已触发事件: Vec<u32>,
+}
+
 // ── 探索数据库 ────────────────────────────────────────────────────
 
 /// 探索相关数据库操作（操作 data/用户.db）
@@ -37,7 +51,64 @@ impl 探索数据库 {
             节点id      INTEGER NOT NULL,
             触发时间    INTEGER NOT NULL,
             PRIMARY KEY (用户id, 节点id)
+        );
+        CREATE TABLE IF NOT EXISTS 探索会话状态 (
+            用户id INTEGER PRIMARY KEY, 大陆id INTEGER NOT NULL,
+            x坐标 INTEGER NOT NULL, y坐标 INTEGER NOT NULL,
+            初始能源 REAL NOT NULL, 剩余能源 REAL NOT NULL,
+            已探索位图 BLOB NOT NULL, 开始时间 INTEGER NOT NULL,
+            触发剧情节点数 INTEGER NOT NULL DEFAULT 0,
+            已触发事件 TEXT NOT NULL DEFAULT '[]'
         );"
+    }
+
+    pub fn 保存探索会话(连接: &Connection, 会话: &持久化探索会话) -> 结果<()> {
+        let 已触发事件 = serde_json::to_string(&会话.已触发事件)
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        连接.execute(
+            "INSERT INTO 探索会话状态
+             (用户id, 大陆id, x坐标, y坐标, 初始能源, 剩余能源, 已探索位图, 开始时间, 触发剧情节点数, 已触发事件)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+             ON CONFLICT(用户id) DO UPDATE SET 大陆id=excluded.大陆id,
+             x坐标=excluded.x坐标,y坐标=excluded.y坐标,初始能源=excluded.初始能源,
+             剩余能源=excluded.剩余能源,已探索位图=excluded.已探索位图,
+             开始时间=excluded.开始时间,触发剧情节点数=excluded.触发剧情节点数,
+             已触发事件=excluded.已触发事件",
+            params![会话.用户id as i64, 会话.大陆id, 会话.x坐标, 会话.y坐标,
+                会话.初始能源 as f64, 会话.剩余能源 as f64, &会话.已探索位图,
+                会话.开始时间, 会话.触发剧情节点数, 已触发事件],
+        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn 查询探索会话(连接: &Connection, 用户id: u64) -> 结果<Option<持久化探索会话>> {
+        let mut 语句 = 连接.prepare(
+            "SELECT 大陆id,x坐标,y坐标,初始能源,剩余能源,已探索位图,开始时间,触发剧情节点数,已触发事件 FROM 探索会话状态 WHERE 用户id=?1"
+        ).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let 结果 = 语句.query_row(params![用户id as i64], |行| {
+            let 事件字符串: String = 行.get(8)?;
+            Ok(持久化探索会话 { 用户id, 大陆id: 行.get(0)?, x坐标: 行.get(1)?, y坐标: 行.get(2)?,
+                初始能源: 行.get::<_, f64>(3)? as f32, 剩余能源: 行.get::<_, f64>(4)? as f32,
+                已探索位图: 行.get(5)?, 开始时间: 行.get(6)?, 触发剧情节点数: 行.get(7)?,
+                已触发事件: serde_json::from_str(&事件字符串).unwrap_or_default() })
+        });
+        match 结果 { Ok(v) => Ok(Some(v)), Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(错误类型::数据库错误(e.to_string())) }
+    }
+
+    pub fn 结算探索会话(连接: &mut Connection, 会话: &持久化探索会话, 额外扣除能源: f32) -> 结果<()> {
+        let 事务 = 连接.transaction().map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let 时间戳 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        事务.execute("UPDATE 探索进度 SET 已探索位图=?1,最后探索时间=?2 WHERE 用户id=?3 AND 大陆id=?4",
+            params![&会话.已探索位图, 时间戳, 会话.用户id as i64, 会话.大陆id])
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        let 净返还 = 会话.剩余能源 - 额外扣除能源;
+        事务.execute("INSERT INTO 玩家资源 (用户id,能源总量) VALUES (?1,?2) ON CONFLICT(用户id) DO UPDATE SET 能源总量=能源总量+?2",
+            params![会话.用户id as i64, 净返还 as f64]).map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        事务.execute("DELETE FROM 探索会话状态 WHERE 用户id=?1", params![会话.用户id as i64])
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        事务.commit().map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        Ok(())
     }
 
     // ── 探索进度 ──────────────────────────────────────────────────

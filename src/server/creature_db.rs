@@ -333,33 +333,26 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
                 let 参数列表: Vec<效果参数定义> = if 参数定义字符串.is_empty() {
                     Vec::new()
                 } else {
-                    match toml::from_str::<toml::Value>(&参数定义字符串) {
-                        Ok(toml::Value::Table(表)) => {
-                            if let Some(toml::Value::Array(数组)) = 表.values().next() {
-                                数组.iter().filter_map(|v| {
-                                    let 名称 = v.get("名称")
-                                        .and_then(|n| n.as_str())
-                                        .map(|s| s.to_string())?;
-                                    let 类型 = v.get("类型")
-                                        .and_then(|t| t.as_str())
-                                        .map(|s| s.to_string())
-                                        .unwrap_or_else(|| "字符串".to_string());
-                                    let 默认值 = v.get("默认值").cloned();
-                                    let 参数说明 = v.get("说明")
-                                        .and_then(|t| t.as_str())
-                                        .map(|s| s.to_string())
-                                        .unwrap_or_default();
-                                    Some(效果参数定义 { 名称, 类型, 默认值, 说明: 参数说明 })
-                                }).collect()
-                            } else {
-                                log::warn!("效果 {} 参数定义格式错误（缺少数组）", 效果类型);
-                                Vec::new()
+                    let 规范化参数定义 = 参数定义字符串.lines().map(|行| {
+                        let 去空格 = 行.trim_start();
+                        if 去空格 == "[[参数]]" {
+                            return 行.replacen("[[参数]]", "[[\"参数\"]]", 1);
+                        }
+                        for 键 in ["名称", "类型", "默认值", "说明"] {
+                            let 前缀 = format!("{} =", 键);
+                            if 去空格.starts_with(&前缀) {
+                                return 行.replacen(键, &format!("\"{}\"", 键), 1);
                             }
                         }
-                        Ok(_) => {
-                            log::warn!("效果 {} 参数定义格式错误", 效果类型);
-                            Vec::new()
-                        }
+                        行.to_string()
+                    }).collect::<Vec<_>>().join("\n");
+                    #[derive(serde::Deserialize)]
+                    struct 参数定义文档 {
+                        #[serde(default)]
+                        参数: Vec<效果参数定义>,
+                    }
+                    match toml::from_str::<参数定义文档>(&规范化参数定义) {
+                        Ok(文档) => 文档.参数,
                         Err(e) => {
                             log::warn!("效果 {} 参数定义 TOML 解析失败: {}", 效果类型, e);
                             Vec::new()

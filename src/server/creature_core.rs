@@ -249,6 +249,26 @@ impl 生灵处理器 {
         }
     }
 
+    pub async fn 处理战后捕获请求(&self, 用户id: u64, 战斗id: u64, 接受: bool) -> 捕获生灵响应 {
+        match self.数据库.处理战后捕获(用户id, 战斗id, 接受) {
+            Ok(Some(mut 实例)) => {
+                let 默认名 = {
+                    let 缓存 = self.数据缓存.read().await;
+                    缓存.查询生灵模板完整(实例.模板编号, "幼", "基础")
+                        .or_else(|| 缓存.查询生灵模板(实例.模板编号))
+                        .map(|模板| 模板.名称.clone())
+                };
+                if let Some(名称) = 默认名 {
+                    let _ = self.数据库.更新生灵昵称(实例.实例id, &名称);
+                    实例.昵称 = Some(名称);
+                }
+                捕获生灵响应 { 成功: true, 消息: "捕获成功".to_string(), 生灵实例: Some(实例) }
+            }
+            Ok(None) => 捕获生灵响应 { 成功: true, 消息: "已放弃捕获".to_string(), 生灵实例: None },
+            Err(e) => 捕获生灵响应 { 成功: false, 消息: e.to_string(), 生灵实例: None },
+        }
+    }
+
     /// 处理选择初始生灵请求
     pub async fn 处理选择初始生灵(&self, 用户id: u64, 模板编号: u32) -> 捕获生灵响应 {
         // 只允许选择四个初始生灵

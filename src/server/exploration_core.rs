@@ -8,16 +8,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::common::types::{
     事件类型, 剧情对话响应, 地形类型, 探索位置, 探索移动响应, 探索移动请求, 探索结算, 救援响应,
+    探索状态响应, 探索格子视图,
     旅行响应, 旅行目标类型, 旅行请求, 派出探测舱响应, 派出探测舱请求, 玩家资源响应, 移动方向, 结果,
     退出探索响应, 错误类型,
 };
 use crate::server::db::数据库;
-use crate::server::exploration_db::探索数据库;
+use crate::server::exploration_db::{探索数据库, 持久化探索会话};
 use crate::server::star_region_db::星域缓存;
 
 // ── 探索会话 ──────────────────────────────────────────────────────
 
 /// 探索会话状态
+#[derive(Clone)]
 pub struct 探索会话 {
     pub 用户id: u64,
     pub 大陆id: u32,
@@ -55,6 +57,25 @@ impl 探索会话 {
             触发剧情节点数: 0,
             已触发事件: HashSet::new(),
         }
+    }
+
+    fn 持久化快照(&self) -> 持久化探索会话 {
+        let mut 已触发事件: Vec<u32> = self.已触发事件.iter().copied().collect();
+        已触发事件.sort_unstable();
+        持久化探索会话 { 用户id: self.用户id, 大陆id: self.大陆id,
+            x坐标: self.当前位置.x坐标, y坐标: self.当前位置.y坐标,
+            初始能源: self.初始能源, 剩余能源: self.剩余能源,
+            已探索位图: self.已探索位图.clone(), 开始时间: self.开始时间,
+            触发剧情节点数: self.触发剧情节点数, 已触发事件 }
+    }
+
+    fn 从持久化(状态: 持久化探索会话) -> Self {
+        Self { 用户id: 状态.用户id, 大陆id: 状态.大陆id,
+            当前位置: 探索位置 { 大陆id: 状态.大陆id, x坐标: 状态.x坐标, y坐标: 状态.y坐标 },
+            初始能源: 状态.初始能源, 剩余能源: 状态.剩余能源,
+            已探索位图: 状态.已探索位图, 开始时间: 状态.开始时间,
+            触发剧情节点数: 状态.触发剧情节点数,
+            已触发事件: 状态.已触发事件.into_iter().collect() }
     }
 
     /// 计算位图索引
@@ -206,6 +227,21 @@ impl 探索处理器 {
         }
     }
 
+    fn 保存会话(&self, 会话: &探索会话) -> 结果<()> {
+        let 连接 = self.数据库.获取连接().map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        探索数据库::保存探索会话(&连接, &会话.持久化快照())
+    }
+
+    fn 确保会话已恢复(&self, 用户id: u64) -> 结果<()> {
+        let 连接 = self.数据库.获取连接().map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+        match 探索数据库::查询探索会话(&连接, 用户id)? {
+            Some(状态) if !self.活跃会话.contains_key(&用户id) => { self.活跃会话.insert(用户id, 探索会话::从持久化(状态)); }
+            None => { self.活跃会话.remove(&用户id); }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// 开始探索会话
     pub async fn 开始探索(
         &self, 用户id: u64, 大陆id: u32, 初始能源: f32
@@ -232,6 +268,7 @@ impl 探索处理器 {
                 vec![0u8; 位图大小]
             }
         };
+        drop(连接);
 
         // 获取大陆的第一个格子作为初始位置（简化处理）
         let 初始位置 = 探索位置 {
@@ -243,7 +280,10 @@ impl 探索处理器 {
         // 创建探索会话
         let 会话 = 探索会话::新建(用户id, 大陆id, 初始位置, 初始能源, 已探索位图);
 
-        // 插入活跃会话
+        let mut 会话 = 会话;
+        let (大陆宽度, 大陆高度) = self.获取大陆尺寸(大陆id).await?;
+        会话.揭开迷雾(0, 0, 大陆宽度, 大陆高度);
+        self.保存会话(&会话)?;
         self.活跃会话.insert(用户id, 会话);
 
         info!("用户 {} 开始探索大陆 {}", 用户id, 大陆id);
@@ -252,9 +292,13 @@ impl 探索处理器 {
 
     /// 结束探索会话
     pub async fn 结束探索(&self, 用户id: u64) -> 结果<探索结算> {
-        // 获取并移除会话
-        let 会话 = match self.活跃会话.remove(&用户id) {
-            Some((_, 会话)) => 会话,
+        self.结束探索并扣费(用户id, 0.0).await
+    }
+
+    async fn 结束探索并扣费(&self, 用户id: u64, 额外扣除能源: f32) -> 结果<探索结算> {
+        self.确保会话已恢复(用户id)?;
+        let 会话 = match self.活跃会话.get(&用户id) {
+            Some(会话) => 会话.clone(),
             None => {
                 return Err(错误类型::服务器错误(
                     "没有活跃的探索会话".to_string(),
@@ -263,11 +307,12 @@ impl 探索处理器 {
         };
 
         // 保存探索进度到数据库
-        let 连接 = self
+        let mut 连接 = self
             .数据库
             .获取连接()
             .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
-        探索数据库::批量更新探索位图(&连接, 用户id, 会话.大陆id, &会话.已探索位图)?;
+        探索数据库::结算探索会话(&mut 连接, &会话.持久化快照(), 额外扣除能源)?;
+        self.活跃会话.remove(&用户id);
 
         // 计算探索结算
         let 结算 = 探索结算 {
@@ -287,6 +332,7 @@ impl 探索处理器 {
         用户id: u64,
         请求: &探索移动请求,
     ) -> 结果<探索移动响应> {
+        self.确保会话已恢复(用户id)?;
         // 获取会话（可变借用）
         let mut 会话 = match self.活跃会话.get_mut(&用户id) {
             Some(会话) => 会话,
@@ -398,6 +444,20 @@ impl 探索处理器 {
                         }
                         事件类型::拾取 => {
                             info!("触发拾取事件 {}，位置 ({}, {})", 事件id, 新x, 新y);
+                            let 奖励能源 = 事件.事件数据.get("奖励能源").and_then(|v| v.as_integer()).unwrap_or(0) as f32;
+                            let 奖励经验 = 事件.事件数据.get("奖励经验").and_then(|v| v.as_integer()).unwrap_or(0) as u64;
+                            if let Ok(连接) = self.数据库.获取连接() {
+                                if 奖励能源 > 0.0 { 探索数据库::增加能源(&连接, 用户id, 奖励能源)?; }
+                                if 奖励经验 > 0 {
+                                    if let Ok(Some(队伍)) = crate::server::battle_db::战斗数据库::查询携行队伍(&连接, 用户id) {
+                                        if let Some(实例id) = 队伍.first() {
+                                            连接.execute("UPDATE 生灵 SET 经验值=经验值+?1 WHERE id=?2 AND 用户id=?3",
+                                                rusqlite::params![奖励经验 as i64, *实例id as i64, 用户id as i64])
+                                                .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+                                        }
+                                    }
+                                }
+                            }
                             反馈消息 = Self::构造事件提示(&事件.事件类型, &事件.事件数据);
                         }
                         事件类型::剧情节点 => {
@@ -424,6 +484,7 @@ impl 探索处理器 {
             }
         }
 
+        self.保存会话(&会话)?;
         info!("用户 {} 移动到 ({}, {})", 用户id, 新x, 新y);
 
         Ok(探索移动响应 {
@@ -434,6 +495,32 @@ impl 探索处理器 {
             已揭开格子,
             触发事件,
         })
+    }
+
+    pub async fn 处理探索状态请求(&self, 用户id: u64) -> 结果<探索状态响应> {
+        self.确保会话已恢复(用户id)?;
+        let 待捕获 = self.数据库.查询待捕获生灵(用户id)?;
+        let 会话 = match self.活跃会话.get(&用户id) {
+            Some(会话) => 会话,
+            None => return Ok(探索状态响应 { 成功: true, 消息: "当前没有进行中的探索".to_string(),
+                探索中: false, 大陆id: None, 大陆名称: None, 宽度: 0, 高度: 0,
+                当前位置: None, 初始能源: 0.0, 剩余能源: 0.0, 格子列表: vec![],
+                待捕获战斗id: 待捕获.map(|v| v.0), 待捕获模板编号: 待捕获.map(|v| v.1) }),
+        };
+        let 星域缓存 = self.星域缓存.read().await;
+        let 大陆 = 星域缓存.大陆表.get(&会话.大陆id)
+            .ok_or_else(|| 错误类型::服务器错误("探索大陆数据不存在".to_string()))?;
+        let 格子列表 = 星域缓存.格子表.get(&会话.大陆id).into_iter().flatten().map(|格子| {
+            let 已探索 = 会话.是否已探索(格子.x坐标, 格子.y坐标, 大陆.宽度, 大陆.高度);
+            let 事件类型 = if 已探索 { 格子.事件id.and_then(|id| 星域缓存.事件表.get(&id)).map(|e| e.事件类型.clone()) } else { None };
+            探索格子视图 { 格子id: 格子.格子id, x坐标: 格子.x坐标, y坐标: 格子.y坐标,
+                地形类型: 格子.地形类型.clone(), 可通行: Self::地形是否可通行(&格子.地形类型), 已探索,
+                事件类型, 事件已触发: 格子.事件id.map(|id| 会话.已触发事件.contains(&id)).unwrap_or(false) }
+        }).collect();
+        Ok(探索状态响应 { 成功: true, 消息: "探索状态已同步".to_string(), 探索中: true,
+            大陆id: Some(会话.大陆id), 大陆名称: Some(大陆.名称.clone()), 宽度: 大陆.宽度, 高度: 大陆.高度,
+            当前位置: Some(会话.当前位置.clone()), 初始能源: 会话.初始能源, 剩余能源: 会话.剩余能源,
+            格子列表, 待捕获战斗id: 待捕获.map(|v| v.0), 待捕获模板编号: 待捕获.map(|v| v.1) })
     }
 
     /// 处理旅行请求
@@ -600,6 +687,7 @@ impl 探索处理器 {
             });
         }
 
+        self.确保会话已恢复(用户id)?;
         if self.活跃会话.contains_key(&用户id) {
             return Ok(派出探测舱响应 {
                 成功: false,
@@ -651,6 +739,7 @@ impl 探索处理器 {
     /// 处理救援请求
     pub async fn 处理救援请求(&self, 用户id: u64) -> 结果<救援响应> {
         info!("用户 {} 请求救援", 用户id);
+        self.确保会话已恢复(用户id)?;
 
         // 1. 检查是否有活跃的探索会话
         if !self.活跃会话.contains_key(&用户id) {
@@ -666,15 +755,8 @@ impl 探索处理器 {
         let 返程能源 = self.计算返程能源(用户id).await?;
         let 扣除能源 = 返程能源 * 1.1;
 
-        // 3. 强制扣除能源（允许负值，使用强制扣减能源方法）
-        let 连接 = self
-            .数据库
-            .获取连接()
-            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
-        探索数据库::强制扣减能源(&连接, 用户id, 扣除能源)?;
-
-        // 4. 结束探索会话（将玩家传送回空间站）
-        let _结算 = self.结束探索(用户id).await?;
+        // 3. 返还未用预算、扣除救援费并结束会话。
+        let _结算 = self.结束探索并扣费(用户id, 扣除能源).await?;
 
         // 5. 返回救援响应
         let 剩余能源 = self.查询玩家能源(用户id).await?;
@@ -892,6 +974,11 @@ mod tests {
             (结算.消耗能源 - 1.0).abs() < 0.001,
             "结算应记录本次移动消耗"
         );
+        {
+            let 连接 = 处理器.数据库.获取连接().unwrap();
+            let 玩家余额 = 探索数据库::查询能源总量(&连接, 用户id).unwrap();
+            assert!((玩家余额 - 99.0).abs() < 0.001, "退出后应退回未消耗的探索能源");
+        }
     }
 
     #[tokio::test]
@@ -915,7 +1002,7 @@ mod tests {
     #[tokio::test]
     async fn test_移动到不可通行水域时失败() {
         let 处理器 = 探索处理器::新建(
-            Arc::new(RwLock::new(crate::server::star_region_db::星域缓存::加载("data/不存在的星域.db").unwrap())),
+            Arc::new(RwLock::new(crate::server::star_region_db::星域缓存::测试原型缓存())),
             Arc::new(数据库::内存数据库().expect("内存数据库初始化应成功")),
         );
         let 用户id = 7u64;
@@ -959,7 +1046,7 @@ mod tests {
     #[tokio::test]
     async fn test_补给站事件不会重复触发() {
         let 处理器 = 探索处理器::新建(
-            Arc::new(RwLock::new(crate::server::star_region_db::星域缓存::加载("data/不存在的星域.db").unwrap())),
+            Arc::new(RwLock::new(crate::server::star_region_db::星域缓存::测试原型缓存())),
             Arc::new(数据库::内存数据库().expect("内存数据库初始化应成功")),
         );
         let 用户id = 8u64;

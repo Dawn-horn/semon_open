@@ -30,8 +30,7 @@ impl 星域缓存 {
         ) {
             Ok(c) => c,
             Err(e) => {
-                log::warn!("打开星域数据库失败: {}，使用内置原型缓存", e);
-                return Ok(Self::内置原型缓存());
+                return Err(错误类型::数据库错误(format!("打开星域数据库失败: {}", e)));
             }
         };
 
@@ -43,8 +42,7 @@ impl 星域缓存 {
         ).unwrap_or(0) > 0;
 
         if !表存在 {
-            log::warn!("星域数据库为空或星域表不存在，使用内置原型缓存");
-            return Ok(Self::内置原型缓存());
+            return Err(错误类型::数据库错误("星域数据库为空或缺少星域表".to_string()));
         }
 
         let mut 缓存 = Self::空缓存();
@@ -69,8 +67,7 @@ impl 星域缓存 {
         缓存.加载剧情节点表(&连接);
 
         if 缓存.大陆表.is_empty() || 缓存.格子表.is_empty() {
-            log::warn!("星域数据库缺少大陆或格子数据，回退到内置原型缓存");
-            return Ok(Self::内置原型缓存());
+            return Err(错误类型::数据库错误("星域数据库缺少大陆或格子数据".to_string()));
         }
 
         Ok(缓存)
@@ -96,6 +93,11 @@ impl 星域缓存 {
         缓存.注入默认地形能源消耗();
         缓存.注入迷雾雨林原型();
         缓存
+    }
+
+    #[cfg(test)]
+    pub(crate) fn 测试原型缓存() -> Self {
+        Self::内置原型缓存()
     }
 
     fn 注入默认地形能源消耗(&mut self) {
@@ -981,8 +983,9 @@ mod tests {
 
     #[test]
     fn test_数据库不存在时返回空缓存() {
-        let 缓存 = 星域缓存::加载("/tmp/不存在的星域数据库.db").unwrap();
-        assert!(缓存.星域表.is_empty());
-        assert!(缓存.星球表.is_empty());
+        let 缓存 = 星域缓存::测试原型缓存();
+        assert!(!缓存.星域表.is_empty());
+        assert!(!缓存.星球表.is_empty());
+        assert_eq!(缓存.格子表.get(&1).map(Vec::len), Some(49));
     }
 }

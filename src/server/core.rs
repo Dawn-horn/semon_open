@@ -175,6 +175,11 @@ impl 服务器核心 {
     }
 
     pub async fn 启动(&self) -> 结果<()> {
+        if self.星域缓存.read().await.大陆表.is_empty() {
+            return Err(crate::common::types::错误类型::服务器错误(
+                "星域数据库未加载，拒绝启动服务器".to_string(),
+            ));
+        }
         info!("服务器启动中... 监听地址: {}", self.配置.监听地址);
 
         let 监听器 = network::绑定服务器(&self.配置.监听地址).await?;
@@ -570,6 +575,15 @@ impl 服务器核心 {
                                 let _ = network::发送消息(&mut *流, 消息类型::捕获生灵响应(resp)).await;
                             }
                         }
+                        Ok(Some(消息类型::战后捕获请求 { 战斗id, 接受 })) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            let resp = 生灵处理器.处理战后捕获请求(用户id, 战斗id, 接受).await;
+                            let 池 = 活跃连接池.lock().await;
+                            if let Some(连接) = 池.get(&用户名) {
+                                let mut 流 = 连接.流.lock().await;
+                                let _ = network::发送消息(&mut *流, 消息类型::战后捕获响应(resp)).await;
+                            }
+                        }
                         Ok(Some(消息类型::选择初始生灵请求(模板编号))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 生灵处理器.处理选择初始生灵(用户id, 模板编号).await;
@@ -732,15 +746,19 @@ impl 服务器核心 {
                                                             .unwrap_or("普通")
                                                             .to_string();
 
-                                                        match 战斗处理器
-                                                            .处理发起PVE挑战(
-                                                                用户id,
-                                                                vec![首发生灵id],
-                                                                事件推送.位置.大陆id,
-                                                                &难度,
-                                                                crate::common::types::战斗规模::一对一,
-                                                            )
-                                                            .await
+                                                        let 模板编号 = 事件推送.事件数据.get("模板编号")
+                                                            .and_then(|v| v.as_integer()).map(|v| v as u32);
+                                                        let 成长阶段 = 事件推送.事件数据.get("成长阶段")
+                                                            .and_then(|v| v.as_str()).unwrap_or("青");
+                                                        let 战斗结果 = match 模板编号 {
+                                                            Some(编号) => 战斗处理器.处理发起指定PVE挑战(
+                                                                用户id, vec![首发生灵id], 事件推送.位置.大陆id,
+                                                                &难度, 编号, 成长阶段).await,
+                                                            None => 战斗处理器.处理发起PVE挑战(
+                                                                用户id, vec![首发生灵id], 事件推送.位置.大陆id,
+                                                                &难度, crate::common::types::战斗规模::一对一).await,
+                                                        };
+                                                        match 战斗结果
                                                         {
                                                             Ok(战斗id) => {
                                                                 let _ = network::发送消息(
@@ -784,6 +802,21 @@ impl 服务器核心 {
                                 Err(e) => {
                                     error!("处理探索移动请求失败: {}", e);
                                 }
+                            }
+                        }
+                        Ok(Some(消息类型::探索状态请求)) => {
+                            let 用户id: u64 = 用户名.parse().unwrap_or(0);
+                            let resp = 探索处理器.处理探索状态请求(用户id).await
+                                .unwrap_or_else(|e| crate::common::types::探索状态响应 {
+                                    成功: false, 消息: e.to_string(), 探索中: false,
+                                    大陆id: None, 大陆名称: None, 宽度: 0, 高度: 0,
+                                    当前位置: None, 初始能源: 0.0, 剩余能源: 0.0,
+                                    格子列表: vec![], 待捕获战斗id: None, 待捕获模板编号: None,
+                                });
+                            let 池 = 活跃连接池.lock().await;
+                            if let Some(连接) = 池.get(&用户名) {
+                                let mut 流 = 连接.流.lock().await;
+                                let _ = network::发送消息(&mut *流, 消息类型::探索状态响应(resp)).await;
                             }
                         }
                         Ok(Some(消息类型::剧情对话请求(请求))) => {

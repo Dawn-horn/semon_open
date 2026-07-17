@@ -113,10 +113,12 @@ pub enum GUI指令 {
     调整常用技巧 { 实例id: u64, 技巧列表: Vec<u32> },
     // PVE 战斗相关
     发起PVE挑战(crate::common::types::发起PVE挑战请求),
+    战后捕获 { 战斗id: u64, 接受: bool },
     // 探索相关
     旅行(crate::common::types::旅行请求),
     派出探测舱(crate::common::types::派出探测舱请求),
     探索移动(crate::common::types::探索移动请求),
+    请求探索状态,
     救援,
     请求玩家资源,
     退出探索,
@@ -166,6 +168,7 @@ pub enum 网络事件 {
     发起PVE挑战结果(crate::common::types::发起PVE挑战响应),
     PVE战斗状态更新(crate::common::types::PVE回合结算结果),
     PVE战斗结束(crate::common::types::PVE战斗结束推送),
+    战后捕获结果(crate::common::types::捕获生灵响应),
     // 战斗实况同步
     战斗实况同步(crate::common::types::战斗实况快照),
     // 探索相关
@@ -173,6 +176,7 @@ pub enum 网络事件 {
     派出探测舱结果(crate::common::types::派出探测舱响应),
     探索移动结果(crate::common::types::探索移动响应),
     探索事件触发(crate::common::types::探索事件触发推送),
+    探索状态已更新(crate::common::types::探索状态响应),
     剧情对话结果(crate::common::types::剧情对话响应),
     救援结果(crate::common::types::救援响应),
     玩家资源已更新(crate::common::types::玩家资源响应),
@@ -278,8 +282,10 @@ pub async fn 运行网络任务(
             Some(GUI指令::发起挑战(_)) | Some(GUI指令::响应挑战(_)) | Some(GUI指令::提交出招(_))
             | Some(GUI指令::放弃战斗 { .. }) | Some(GUI指令::设置携行队伍(_)) | Some(GUI指令::搜索玩家(_))
             | Some(GUI指令::调整常用技巧 { .. }) | Some(GUI指令::发起PVE挑战(_))
+            | Some(GUI指令::战后捕获 { .. })
             | Some(GUI指令::旅行(_)) | Some(GUI指令::派出探测舱(_)) | Some(GUI指令::探索移动(_))
-            | Some(GUI指令::救援) | Some(GUI指令::请求玩家资源) | Some(GUI指令::退出探索) => {
+            | Some(GUI指令::请求探索状态) | Some(GUI指令::救援)
+            | Some(GUI指令::请求玩家资源) | Some(GUI指令::退出探索) => {
                 continue; // 未登录时忽略
             }
             Some(GUI指令::退出) => {
@@ -588,6 +594,9 @@ async fn 已连接循环(
                         有活跃战斗 = true;
                         let _ = 发送消息(流, 消息类型::发起PVE挑战请求(请求)).await;
                     }
+                    Some(GUI指令::战后捕获 { 战斗id, 接受 }) => {
+                        let _ = 发送消息(流, 消息类型::战后捕获请求 { 战斗id, 接受 }).await;
+                    }
                     Some(GUI指令::旅行(请求)) => {
                         let _ = 发送消息(流, 消息类型::旅行请求(请求)).await;
                     }
@@ -596,6 +605,9 @@ async fn 已连接循环(
                     }
                     Some(GUI指令::探索移动(请求)) => {
                         let _ = 发送消息(流, 消息类型::探索移动请求(请求)).await;
+                    }
+                    Some(GUI指令::请求探索状态) => {
+                        let _ = 发送消息(流, 消息类型::探索状态请求).await;
                     }
                     Some(GUI指令::救援) => {
                         let _ = 发送消息(流, 消息类型::救援请求).await;
@@ -717,6 +729,10 @@ fn 处理服务器消息(
             let _ = 事件发送端.send(网络事件::PVE战斗结束(推送));
             true
         }
+        消息类型::战后捕获响应(resp) => {
+            let _ = 事件发送端.send(网络事件::战后捕获结果(resp));
+            true
+        }
         消息类型::战斗实况同步(快照) => {
             let _ = 事件发送端.send(网络事件::战斗实况同步(快照));
             true
@@ -735,6 +751,10 @@ fn 处理服务器消息(
         }
         消息类型::探索事件触发推送(推送) => {
             let _ = 事件发送端.send(网络事件::探索事件触发(推送));
+            true
+        }
+        消息类型::探索状态响应(resp) => {
+            let _ = 事件发送端.send(网络事件::探索状态已更新(resp));
             true
         }
         消息类型::剧情对话响应(resp) => {

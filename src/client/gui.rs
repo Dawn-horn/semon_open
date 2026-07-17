@@ -89,6 +89,7 @@ pub struct 客户端应用 {
     // PVE 挑战相关
     pve难度: String,
     pve规模: crate::common::types::战斗规模,
+    待捕获战斗: Option<(u64, u32)>,
 
     // 探索相关
     探索目标大陆id: u32,
@@ -98,6 +99,7 @@ pub struct 客户端应用 {
     探索当前位置: Option<探索位置>,
     探索剩余能源: Option<f32>,
     探索已揭开格子数: usize,
+    探索地图状态: Option<crate::common::types::探索状态响应>,
     探索中: bool,
     探索消息: Option<String>,
 }
@@ -322,6 +324,7 @@ impl 客户端应用 {
             战斗消息: None,
             pve难度: "普通".to_string(),
             pve规模: crate::common::types::战斗规模::一对一,
+            待捕获战斗: None,
             探索目标大陆id: 1,
             探索能源预算: 100.0,
             旅行目标id: 1,
@@ -329,6 +332,7 @@ impl 客户端应用 {
             探索当前位置: None,
             探索剩余能源: None,
             探索已揭开格子数: 0,
+            探索地图状态: None,
             探索中: false,
             探索消息: None,
         }
@@ -367,6 +371,7 @@ impl 客户端应用 {
                             let mut 配置 = 加载配置().客户端;
                             配置.已保存账号 = self.已保存账号.clone();
                             let _ = 保存客户端配置(&配置);
+                            let _ = self.gui指令发送端.send(GUI指令::请求探索状态);
                         }                        网络事件::登录失败 { 原因 } => {
                             self.登录状态 = 登录状态::登录失败;
                             self.错误消息 = Some(原因);
@@ -544,6 +549,9 @@ impl 客户端应用 {
                             self.实况快照 = Some(快照);
                         }
                         网络事件::PVE战斗结束(推送) => {
+                            if let Some(模板编号) = 推送.可捕获模板编号 {
+                                self.待捕获战斗 = Some((推送.战斗id, 模板编号));
+                            }
                             let 我方id = self.用户信息.as_ref().map(|u| u.id).unwrap_or(0);
                             self.战斗结束弹窗 = Some(crate::common::types::战斗结束推送 {
                                 战斗id: 推送.战斗id,
@@ -556,6 +564,12 @@ impl 客户端应用 {
                                 推送.获得能源,
                             ));
                             self.战斗状态 = None;
+                            let _ = self.gui指令发送端.send(GUI指令::请求探索状态);
+                        }
+                        网络事件::战后捕获结果(resp) => {
+                            self.待捕获战斗 = None;
+                            self.战斗消息 = Some(resp.消息.clone());
+                            if let Some(实例) = resp.生灵实例 { self.生灵列表.push(实例); }
                         }
                         网络事件::玩家资源已更新(resp) => {
                             self.探索剩余能源 = Some(resp.能源总量);
@@ -580,6 +594,7 @@ impl 客户端应用 {
                                 });
                                 self.探索已揭开格子数 = 0;
                                 self.探索消息 = Some(format!("{}，可开始移动", resp.消息));
+                                let _ = self.gui指令发送端.send(GUI指令::请求探索状态);
                             } else {
                                 self.探索消息 = Some(format!("派出失败：{}", resp.消息));
                             }
@@ -599,9 +614,23 @@ impl 客户端应用 {
                                     resp.消耗能源,
                                     resp.已揭开格子.len()
                                 ));
+                                let _ = self.gui指令发送端.send(GUI指令::请求探索状态);
                             } else {
                                 self.探索消息 = Some(format!("移动失败：{}", resp.消息));
                             }
+                        }
+                        网络事件::探索状态已更新(resp) => {
+                            self.探索中 = resp.探索中;
+                            self.探索当前位置 = resp.当前位置.clone();
+                            if resp.探索中 {
+                                self.探索剩余能源 = Some(resp.剩余能源);
+                                self.探索已揭开格子数 = resp.格子列表.iter().filter(|格| 格.已探索).count();
+                                self.探索目标大陆id = resp.大陆id.unwrap_or(self.探索目标大陆id);
+                            }
+                            if let (Some(战斗id), Some(模板编号)) = (resp.待捕获战斗id, resp.待捕获模板编号) {
+                                self.待捕获战斗 = Some((战斗id, 模板编号));
+                            }
+                            self.探索地图状态 = Some(resp);
                         }
                         网络事件::探索事件触发(推送) => {
                             self.探索消息 = Some(format!(
@@ -620,6 +649,7 @@ impl 客户端应用 {
                             if resp.成功 {
                                 self.探索中 = false;
                                 self.探索当前位置 = None;
+                                self.探索地图状态 = None;
                             }
                             self.探索消息 = Some(format!(
                                 "{}，扣除 {:.1}，剩余能源 {:.1}",
@@ -630,6 +660,7 @@ impl 客户端应用 {
                             if resp.成功 {
                                 self.探索中 = false;
                                 self.探索当前位置 = None;
+                                self.探索地图状态 = None;
                             }
                             self.探索消息 = Some(match resp.结算 {
                                 Some(结算) => format!(
@@ -910,6 +941,24 @@ impl eframe::App for 客户端应用 {
 
         // 战斗结束弹窗（任务 7.9）
         self.渲染战斗结束弹窗(ctx);
+        if let Some((战斗id, 模板编号)) = self.待捕获战斗 {
+            let 名称 = self.获取生灵名称(模板编号);
+            egui::Window::new("遭遇结束").collapsible(false).resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                    ui.label(format!("是否捕获 {}？", 名称));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("捕获").clicked() {
+                            let _ = self.gui指令发送端.send(GUI指令::战后捕获 { 战斗id, 接受: true });
+                            self.待捕获战斗 = None;
+                        }
+                        if ui.button("放弃").clicked() {
+                            let _ = self.gui指令发送端.send(GUI指令::战后捕获 { 战斗id, 接受: false });
+                            self.待捕获战斗 = None;
+                        }
+                    });
+                });
+        }
     }
 }
 
@@ -1629,6 +1678,8 @@ impl 客户端应用 {
             ui.add_space(8.0);
 
             ui.heading("移动控制");
+            self.渲染探索地图(ui);
+            ui.add_space(8.0);
             if let Some(位置) = &self.探索当前位置 {
                 ui.label(format!(
                     "当前位置：大陆 {} / ({}, {})",
@@ -1672,6 +1723,38 @@ impl 客户端应用 {
                     self.当前页面 = 页面类型::主页;
                 }
             });
+        });
+    }
+
+    fn 渲染探索地图(&self, ui: &mut egui::Ui) {
+        let Some(状态) = &self.探索地图状态 else { return; };
+        if !状态.探索中 || 状态.宽度 == 0 || 状态.高度 == 0 { return; }
+        if let Some(名称) = &状态.大陆名称 {
+            ui.label(format!("{}  ·  剩余预算 {:.1}/{:.1}", 名称, 状态.剩余能源, 状态.初始能源));
+        }
+        egui::Grid::new("探索地图网格").num_columns(状态.宽度 as usize).spacing([3.0, 3.0]).show(ui, |ui| {
+            for y in 0..状态.高度 as i32 {
+                for x in 0..状态.宽度 as i32 {
+                    let 格子 = 状态.格子列表.iter().find(|格| 格.x坐标 == x && 格.y坐标 == y);
+                    let 是当前位置 = 状态.当前位置.as_ref().map(|p| p.x坐标 == x && p.y坐标 == y).unwrap_or(false);
+                    let (文字, 颜色) = match 格子 {
+                        _ if 是当前位置 => ("●", egui::Color32::from_rgb(245, 204, 84)),
+                        Some(格) if !格.已探索 => ("?", egui::Color32::from_gray(62)),
+                        Some(格) if !格.可通行 => ("×", egui::Color32::from_rgb(72, 112, 142)),
+                        Some(格) if 格.事件类型.is_some() && !格.事件已触发 => ("!", egui::Color32::from_rgb(220, 112, 68)),
+                        Some(格) => match 格.地形类型 {
+                            crate::common::types::地形类型::森林 => ("▥", egui::Color32::from_rgb(72, 132, 84)),
+                            crate::common::types::地形类型::平原 => ("·", egui::Color32::from_rgb(104, 150, 96)),
+                            crate::common::types::地形类型::沙漠 => ("·", egui::Color32::from_rgb(176, 150, 92)),
+                            _ => ("·", egui::Color32::from_gray(100)),
+                        },
+                        None => (" ", egui::Color32::from_gray(35)),
+                    };
+                    ui.add_enabled(false, egui::Button::new(egui::RichText::new(文字).color(egui::Color32::WHITE).size(18.0))
+                        .fill(颜色).min_size(egui::vec2(34.0, 34.0)));
+                }
+                ui.end_row();
+            }
         });
     }
 
@@ -2200,6 +2283,7 @@ mod tests {
             战斗消息: None,
             pve难度: "普通".to_string(),
             pve规模: crate::common::types::战斗规模::一对一,
+            待捕获战斗: None,
             探索目标大陆id: 1,
             探索能源预算: 100.0,
             旅行目标id: 1,
@@ -2207,6 +2291,7 @@ mod tests {
             探索当前位置: None,
             探索剩余能源: None,
             探索已揭开格子数: 0,
+            探索地图状态: None,
             探索中: false,
             探索消息: None,
         }

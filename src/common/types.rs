@@ -86,6 +86,8 @@ pub enum 消息类型 {
     发起PVE挑战响应(发起PVE挑战响应),
     PVE战斗状态推送(PVE回合结算结果),
     PVE战斗结束推送(PVE战斗结束推送),
+    战后捕获请求 { 战斗id: u64, 接受: bool },
+    战后捕获响应(捕获生灵响应),
     // T-18: 探索相关消息
     // ── 旅行 ────────────────────────────────────────────────────────
     旅行请求(旅行请求),
@@ -96,6 +98,8 @@ pub enum 消息类型 {
     探索移动请求(探索移动请求),
     探索移动响应(探索移动响应),
     探索事件触发推送(探索事件触发推送),
+    探索状态请求,
+    探索状态响应(探索状态响应),
     // ── 剧情对话 ────────────────────────────────────────────────────
     剧情对话请求(剧情对话请求),
     剧情对话响应(剧情对话响应),
@@ -158,6 +162,36 @@ pub struct 探索移动响应 {
     pub 消耗能源: f32,
     pub 已揭开格子: Vec<u32>,
     pub 触发事件: Option<探索事件触发推送>,
+}
+
+/// 当前探索会话的完整快照，用于首次进入和断线恢复。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索状态响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 探索中: bool,
+    pub 大陆id: Option<u32>,
+    pub 大陆名称: Option<String>,
+    pub 宽度: u32,
+    pub 高度: u32,
+    pub 当前位置: Option<探索位置>,
+    pub 初始能源: f32,
+    pub 剩余能源: f32,
+    pub 格子列表: Vec<探索格子视图>,
+    pub 待捕获战斗id: Option<u64>,
+    pub 待捕获模板编号: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索格子视图 {
+    pub 格子id: u32,
+    pub x坐标: i32,
+    pub y坐标: i32,
+    pub 地形类型: 地形类型,
+    pub 可通行: bool,
+    pub 已探索: bool,
+    pub 事件类型: Option<事件类型>,
+    pub 事件已触发: bool,
 }
 
 /// 探索事件触发推送
@@ -719,6 +753,7 @@ pub struct PVE战斗结束推送 {
     pub 获得经验值: u64,       // 获得经验
     pub 获得能源: f32,         // 获得能源
     pub 掉落物品: Vec<u32>,    // 掉落物品 ID 列表（暂为空）
+    pub 可捕获模板编号: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
