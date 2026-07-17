@@ -1,13 +1,13 @@
 //! 生灵数据缓存（只读静态数据）与生灵实例数据库操作
 
-use std::collections::{HashMap, HashSet};
-use rusqlite::{Connection, Row, params};
 use rand::Rng;
+use rusqlite::{Connection, Row, params};
+use std::collections::{HashMap, HashSet};
 
+use crate::common::toml_compat::兼容解析;
 use crate::common::types::{
-    错误类型, 结果, 属相, 成长阶段, 成长速度, 技巧类型, 精准度,
-    技巧解锁条目, 技巧, 作用, 生灵模板, 生灵实例, 损伤状态类型,
-    效果模板定义, 效果参数定义,
+    作用, 属相, 成长速度, 成长阶段, 技巧, 技巧类型, 技巧解锁条目, 损伤状态类型, 效果参数定义,
+    效果模板定义, 生灵实例, 生灵模板, 精准度, 结果, 错误类型,
 };
 
 // ── 生灵数据缓存 ──────────────────────────────────────────────────
@@ -78,7 +78,7 @@ impl 生灵数据缓存 {
                         let 作用 = if 作用字符串.is_empty() {
                             作用 { 效果列表: vec![] }
                         } else {
-                            match toml::from_str::<作用>(&作用字符串) {
+                            match 兼容解析::<作用>(&作用字符串) {
                                 Ok(a) => a,
                                 Err(e) => {
                                     log::warn!("解析技巧 {} 作用失败: {}", id, e);
@@ -153,7 +153,7 @@ impl 生灵数据缓存 {
                             vec![]
                         } else {
                             // 解析 TOML 数组格式的技巧列表
-                            match toml::from_str::<toml::Value>(&技巧列表字符串) {
+                            match 兼容解析::<toml::Value>(&技巧列表字符串) {
                                 Ok(toml::Value::Table(表)) => {
                                     if let Some(toml::Value::Array(数组)) = 表.values().next() {
                                         数组.iter().filter_map(|v| {
@@ -333,25 +333,12 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
                 let 参数列表: Vec<效果参数定义> = if 参数定义字符串.is_empty() {
                     Vec::new()
                 } else {
-                    let 规范化参数定义 = 参数定义字符串.lines().map(|行| {
-                        let 去空格 = 行.trim_start();
-                        if 去空格 == "[[参数]]" {
-                            return 行.replacen("[[参数]]", "[[\"参数\"]]", 1);
-                        }
-                        for 键 in ["名称", "类型", "默认值", "说明"] {
-                            let 前缀 = format!("{} =", 键);
-                            if 去空格.starts_with(&前缀) {
-                                return 行.replacen(键, &format!("\"{}\"", 键), 1);
-                            }
-                        }
-                        行.to_string()
-                    }).collect::<Vec<_>>().join("\n");
                     #[derive(serde::Deserialize)]
                     struct 参数定义文档 {
                         #[serde(default)]
                         参数: Vec<效果参数定义>,
                     }
-                    match toml::from_str::<参数定义文档>(&规范化参数定义) {
+                    match 兼容解析::<参数定义文档>(&参数定义字符串) {
                         Ok(文档) => 文档.参数,
                         Err(e) => {
                             log::warn!("效果 {} 参数定义 TOML 解析失败: {}", 效果类型, e);
@@ -368,8 +355,13 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
                     参数定义: 参数列表,
                     说明,
                 };
-                log::debug!("加载效果模板 #{} {} (时点={}, 参数数={})", 
-                    编号, 效果类型, 模板.时点, 模板.参数定义.len());
+                log::debug!(
+                    "加载效果模板 #{} {} (时点={}, 参数数={})",
+                    编号,
+                    效果类型,
+                    模板.时点,
+                    模板.参数定义.len()
+                );
                 缓存.insert(效果类型, 模板);
             }
             Err(e) => {

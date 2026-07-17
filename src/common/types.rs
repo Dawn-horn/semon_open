@@ -198,7 +198,8 @@ pub struct 探索格子视图 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 探索事件触发推送 {
     pub 事件类型: 事件类型,
-    pub 事件数据: toml::Value,
+    /// 网络层使用字符串，避免 toml::Value 的 deserialize_any 与 bincode 不兼容。
+    pub 事件数据: String,
     pub 位置: 探索位置,
 }
 
@@ -1788,6 +1789,28 @@ mod tests {
             prop_assert_eq!(节点.关联事件id, decoded.关联事件id);
             prop_assert_eq!(节点.前置节点id列表, decoded.前置节点id列表);
             prop_assert_eq!(节点.前置选择条件, decoded.前置选择条件);
+        }
+    }
+
+    #[test]
+    fn test_探索事件推送_bincode_round_trip() {
+        let 推送 = 消息类型::探索事件触发推送(探索事件触发推送 {
+            事件类型: 事件类型::遭遇战,
+            事件数据: "\"模板编号\" = 79\n\"难度\" = \"简单\"".to_string(),
+            位置: 探索位置 {
+                大陆id: 1,
+                x坐标: 2,
+                y坐标: 1,
+            },
+        });
+        let 数据 = bincode::serialize(&推送).unwrap();
+        let 还原: 消息类型 = bincode::deserialize(&数据).unwrap();
+        match 还原 {
+            消息类型::探索事件触发推送(还原推送) => {
+                assert_eq!(还原推送.位置.x坐标, 2);
+                assert!(还原推送.事件数据.contains("79"));
+            }
+            _ => panic!("消息类型不匹配"),
         }
     }
 }

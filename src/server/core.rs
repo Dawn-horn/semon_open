@@ -129,7 +129,7 @@ impl 服务器核心 {
         let 克制矩阵_arc = Arc::new(
             克制矩阵::从文件解析("config/属相.txt").unwrap_or_else(|e| {
                 log::warn!("加载克制矩阵失败: {}，使用默认矩阵", e);
-                克制矩阵::从字符串解析(&默认克制矩阵字符串()).expect("默认矩阵解析失败")
+                克制矩阵::新建()
             })
         );
 
@@ -726,73 +726,77 @@ impl 服务器核心 {
                                         let _ = network::发送消息(&mut *流, 消息类型::探索移动响应(resp)).await;
 
                                         if 移动成功 {
-                                            if let Some(事件推送) = 触发事件 {
+                                            if let Some(事件推送) = 触发事件.as_ref() {
                                                 let _ = network::发送消息(
                                                     &mut *流,
-                                                    消息类型::探索事件触发推送(事件推送.clone())
+                                                    消息类型::探索事件触发推送(事件推送.clone()),
                                                 ).await;
+                                            }
+                                        }
+                                    }
 
-                                                if matches!(事件推送.事件类型, crate::common::types::事件类型::遭遇战) {
-                                                    let 参战生灵 = match 数据库.连接().and_then(|conn| 战斗数据库::查询携行队伍(&conn, 用户id)) {
-                                                        Ok(Some(列表)) => 列表,
-                                                        _ => vec![],
+                                    // 创建战斗时会通过连接池推送初始状态，必须先释放上面的流锁。
+                                    if 移动成功 {
+                                        if let Some(事件推送) = 触发事件 {
+                                            if matches!(事件推送.事件类型, crate::common::types::事件类型::遭遇战) {
+                                                let 事件数据 = crate::common::toml_compat::兼容解析::<toml::Value>(
+                                                    &事件推送.事件数据,
+                                                ).unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
+                                                let 参战生灵 = match 数据库.连接().and_then(|conn| 战斗数据库::查询携行队伍(&conn, 用户id)) {
+                                                    Ok(Some(列表)) => 列表,
+                                                    _ => vec![],
+                                                };
+
+                                                let 战斗响应 = if let Some(&首发生灵id) = 参战生灵.first() {
+                                                    let 难度 = 事件数据
+                                                        .get("难度")
+                                                        .and_then(|v| v.as_str())
+                                                        .unwrap_or("普通")
+                                                        .to_string();
+
+                                                    let 模板编号 = 事件数据.get("模板编号")
+                                                        .and_then(|v| v.as_integer()).map(|v| v as u32);
+                                                    let 成长阶段 = 事件数据.get("成长阶段")
+                                                        .and_then(|v| v.as_str()).unwrap_or("青");
+                                                    let 战斗结果 = match 模板编号 {
+                                                        Some(编号) => 战斗处理器.处理发起指定PVE挑战(
+                                                            用户id, vec![首发生灵id], 事件推送.位置.大陆id,
+                                                            &难度, 编号, 成长阶段).await,
+                                                        None => 战斗处理器.处理发起PVE挑战(
+                                                            用户id, vec![首发生灵id], 事件推送.位置.大陆id,
+                                                            &难度, crate::common::types::战斗规模::一对一).await,
                                                     };
-
-                                                    if let Some(&首发生灵id) = 参战生灵.first() {
-                                                        let 难度 = 事件推送
-                                                            .事件数据
-                                                            .get("难度")
-                                                            .and_then(|v| v.as_str())
-                                                            .unwrap_or("普通")
-                                                            .to_string();
-
-                                                        let 模板编号 = 事件推送.事件数据.get("模板编号")
-                                                            .and_then(|v| v.as_integer()).map(|v| v as u32);
-                                                        let 成长阶段 = 事件推送.事件数据.get("成长阶段")
-                                                            .and_then(|v| v.as_str()).unwrap_or("青");
-                                                        let 战斗结果 = match 模板编号 {
-                                                            Some(编号) => 战斗处理器.处理发起指定PVE挑战(
-                                                                用户id, vec![首发生灵id], 事件推送.位置.大陆id,
-                                                                &难度, 编号, 成长阶段).await,
-                                                            None => 战斗处理器.处理发起PVE挑战(
-                                                                用户id, vec![首发生灵id], 事件推送.位置.大陆id,
-                                                                &难度, crate::common::types::战斗规模::一对一).await,
-                                                        };
-                                                        match 战斗结果
-                                                        {
-                                                            Ok(战斗id) => {
-                                                                let _ = network::发送消息(
-                                                                    &mut *流,
-                                                                    消息类型::发起PVE挑战响应(发起PVE挑战响应 {
-                                                                        成功: true,
-                                                                        消息: "遭遇战开始".to_string(),
-                                                                        战斗id: Some(战斗id),
-                                                                    }),
-                                                                )
-                                                                .await;
-                                                            }
-                                                            Err(e) => {
-                                                                let _ = network::发送消息(
-                                                                    &mut *流,
-                                                                    消息类型::发起PVE挑战响应(发起PVE挑战响应 {
-                                                                        成功: false,
-                                                                        消息: format!("遭遇战触发失败：{}", e),
-                                                                        战斗id: None,
-                                                                    }),
-                                                                )
-                                                                .await;
-                                                            }
-                                                        }
-                                                    } else {
-                                                        let _ = network::发送消息(
-                                                            &mut *流,
-                                                            消息类型::发起PVE挑战响应(发起PVE挑战响应 {
+                                                    match 战斗结果 {
+                                                        Ok(战斗id) => 发起PVE挑战响应 {
+                                                            成功: true,
+                                                            消息: "遭遇战开始".to_string(),
+                                                            战斗id: Some(战斗id),
+                                                        },
+                                                        Err(e) => 发起PVE挑战响应 {
+                                                            成功: false,
+                                                            消息: format!("遭遇战触发失败：{}", e),
+                                                            战斗id: None,
+                                                        },
+                                                    }
+                                                } else {
+                                                    发起PVE挑战响应 {
                                                                 成功: false,
                                                                 消息: "携行队伍为空，无法进入遭遇战".to_string(),
                                                                 战斗id: None,
-                                                            }),
-                                                        )
-                                                        .await;
+                                                    }
+                                                };
+
+                                                let 流句柄 = {
+                                                    let 池 = 活跃连接池.lock().await;
+                                                    池.get(&用户名).map(|连接| 连接.流.clone())
+                                                };
+                                                if let Some(流句柄) = 流句柄 {
+                                                    let mut 流 = 流句柄.lock().await;
+                                                    if let Err(e) = network::发送消息(
+                                                        &mut *流,
+                                                        消息类型::发起PVE挑战响应(战斗响应),
+                                                    ).await {
+                                                        error!("发送遭遇战响应失败: {}", e);
                                                     }
                                                 }
                                             }
@@ -1023,21 +1027,6 @@ impl 服务器核心 {
         let 表 = self.会话表.lock().await;
         表.get(令牌).cloned()
     }
-}
-
-fn 默认克制矩阵字符串() -> String {
-    // 生成全1.0的默认矩阵
-    let 属相名 = ["水","木","火","土","金","气","雷","冰","蛊","岩","毒","斗"];
-    let mut s = String::new();
-    s.push('\t');
-    s.push_str(&属相名.join("\t"));
-    s.push('\n');
-    for &行名 in &属相名 {
-        s.push_str(行名);
-        for _ in 0..12 { s.push_str("\t1"); }
-        s.push('\n');
-    }
-    s
 }
 
 fn 服务端校验昵称(昵称: &str) -> Option<&'static str> {

@@ -763,6 +763,7 @@ impl eframe::App for 客户端应用 {
 
         // 轮询网络消息
         self.轮询网络消息(ctx);
+        ctx.request_repaint_after(Duration::from_millis(100));
 
         // 熔断冷却期间每秒触发重绘，确保倒计时更新
         if self.熔断冷却剩余.is_some() {
@@ -1678,87 +1679,140 @@ impl 客户端应用 {
             ui.add_space(8.0);
 
             ui.heading("移动控制");
-            self.渲染探索地图(ui);
-            ui.add_space(8.0);
-            if let Some(位置) = &self.探索当前位置 {
-                ui.label(format!(
-                    "当前位置：大陆 {} / ({}, {})",
-                    位置.大陆id, 位置.x坐标, 位置.y坐标
-                ));
-                ui.label(format!("本次已揭开：{} 格", self.探索已揭开格子数));
-            } else {
-                ui.label("当前没有活跃探索位置");
-            }
+            ui.horizontal_top(|ui| {
+                self.渲染探索地图(ui);
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    if let Some(位置) = &self.探索当前位置 {
+                        ui.label(format!(
+                            "大陆 {} / ({}, {})",
+                            位置.大陆id, 位置.x坐标, 位置.y坐标
+                        ));
+                        ui.label(format!("已揭开 {} 格", self.探索已揭开格子数));
+                    } else {
+                        ui.label("当前没有活跃探索位置");
+                    }
 
-            ui.add_space(6.0);
-            egui::Grid::new("探索方向按钮")
-                .num_columns(3)
-                .spacing([8.0, 8.0])
-                .show(ui, |ui| {
-                    self.探索方向按钮(ui, "西北", 移动方向::西北);
-                    self.探索方向按钮(ui, "北", 移动方向::北);
-                    self.探索方向按钮(ui, "东北", 移动方向::东北);
-                    ui.end_row();
+                    ui.add_space(8.0);
+                    egui::Grid::new("探索方向按钮")
+                        .num_columns(3)
+                        .spacing([6.0, 6.0])
+                        .show(ui, |ui| {
+                            self.探索方向按钮(ui, "西北", 移动方向::西北);
+                            self.探索方向按钮(ui, "北", 移动方向::北);
+                            self.探索方向按钮(ui, "东北", 移动方向::东北);
+                            ui.end_row();
 
-                    self.探索方向按钮(ui, "西", 移动方向::西);
-                    ui.add_enabled(false, egui::Button::new("当前位置").min_size(egui::vec2(64.0, 28.0)));
-                    self.探索方向按钮(ui, "东", 移动方向::东);
-                    ui.end_row();
+                            self.探索方向按钮(ui, "西", 移动方向::西);
+                            ui.add_enabled(
+                                false,
+                                egui::Button::new("当前位置").min_size(egui::vec2(64.0, 28.0)),
+                            );
+                            self.探索方向按钮(ui, "东", 移动方向::东);
+                            ui.end_row();
 
-                    self.探索方向按钮(ui, "西南", 移动方向::西南);
-                    self.探索方向按钮(ui, "南", 移动方向::南);
-                    self.探索方向按钮(ui, "东南", 移动方向::东南);
-                    ui.end_row();
+                            self.探索方向按钮(ui, "西南", 移动方向::西南);
+                            self.探索方向按钮(ui, "南", 移动方向::南);
+                            self.探索方向按钮(ui, "东南", 移动方向::东南);
+                            ui.end_row();
+                        });
+
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(self.探索中, egui::Button::new("救援返回"))
+                            .clicked()
+                        {
+                            let _ = self.gui指令发送端.send(GUI指令::救援);
+                        }
+                        if ui
+                            .add_enabled(self.探索中, egui::Button::new("退出探索"))
+                            .clicked()
+                        {
+                            let _ = self.gui指令发送端.send(GUI指令::退出探索);
+                        }
+                    });
+                    if ui.button("返回主页").clicked() {
+                        self.当前页面 = 页面类型::主页;
+                    }
                 });
-
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui.add_enabled(self.探索中, egui::Button::new("救援返回")).clicked() {
-                    let _ = self.gui指令发送端.send(GUI指令::救援);
-                }
-                if ui.add_enabled(self.探索中, egui::Button::new("退出探索")).clicked() {
-                    let _ = self.gui指令发送端.send(GUI指令::退出探索);
-                }
-                if ui.button("返回主页").clicked() {
-                    self.当前页面 = 页面类型::主页;
-                }
             });
         });
     }
 
     fn 渲染探索地图(&self, ui: &mut egui::Ui) {
-        let Some(状态) = &self.探索地图状态 else { return; };
-        if !状态.探索中 || 状态.宽度 == 0 || 状态.高度 == 0 { return; }
-        if let Some(名称) = &状态.大陆名称 {
-            ui.label(format!("{}  ·  剩余预算 {:.1}/{:.1}", 名称, 状态.剩余能源, 状态.初始能源));
+        let Some(状态) = &self.探索地图状态 else {
+            return;
+        };
+        if !状态.探索中 || 状态.宽度 == 0 || 状态.高度 == 0 {
+            return;
         }
-        egui::Grid::new("探索地图网格").num_columns(状态.宽度 as usize).spacing([3.0, 3.0]).show(ui, |ui| {
-            for y in 0..状态.高度 as i32 {
-                for x in 0..状态.宽度 as i32 {
-                    let 格子 = 状态.格子列表.iter().find(|格| 格.x坐标 == x && 格.y坐标 == y);
-                    let 是当前位置 = 状态.当前位置.as_ref().map(|p| p.x坐标 == x && p.y坐标 == y).unwrap_or(false);
-                    let (文字, 颜色) = match 格子 {
-                        _ if 是当前位置 => ("●", egui::Color32::from_rgb(245, 204, 84)),
-                        Some(格) if !格.已探索 => ("?", egui::Color32::from_gray(62)),
-                        Some(格) if !格.可通行 => ("×", egui::Color32::from_rgb(72, 112, 142)),
-                        Some(格) if 格.事件类型.is_some() && !格.事件已触发 => ("!", egui::Color32::from_rgb(220, 112, 68)),
-                        Some(格) => match 格.地形类型 {
-                            crate::common::types::地形类型::森林 => ("▥", egui::Color32::from_rgb(72, 132, 84)),
-                            crate::common::types::地形类型::平原 => ("·", egui::Color32::from_rgb(104, 150, 96)),
-                            crate::common::types::地形类型::沙漠 => ("·", egui::Color32::from_rgb(176, 150, 92)),
-                            _ => ("·", egui::Color32::from_gray(100)),
-                        },
-                        None => (" ", egui::Color32::from_gray(35)),
-                    };
-                    ui.add_enabled(false, egui::Button::new(egui::RichText::new(文字).color(egui::Color32::WHITE).size(18.0))
-                        .fill(颜色).min_size(egui::vec2(34.0, 34.0)));
+        if let Some(名称) = &状态.大陆名称 {
+            ui.label(format!(
+                "{}  ·  剩余预算 {:.1}/{:.1}",
+                名称, 状态.剩余能源, 状态.初始能源
+            ));
+        }
+        egui::Grid::new("探索地图网格")
+            .num_columns(状态.宽度 as usize)
+            .spacing([3.0, 3.0])
+            .show(ui, |ui| {
+                for y in 0..状态.高度 as i32 {
+                    for x in 0..状态.宽度 as i32 {
+                        let 格子 = 状态
+                            .格子列表
+                            .iter()
+                            .find(|格| 格.x坐标 == x && 格.y坐标 == y);
+                        let 是当前位置 = 状态
+                            .当前位置
+                            .as_ref()
+                            .map(|p| p.x坐标 == x && p.y坐标 == y)
+                            .unwrap_or(false);
+                        let (文字, 颜色) = match 格子 {
+                            _ if 是当前位置 => ("●", egui::Color32::from_rgb(245, 204, 84)),
+                            Some(格) if !格.已探索 => ("?", egui::Color32::from_gray(62)),
+                            Some(格) if !格.可通行 => {
+                                ("×", egui::Color32::from_rgb(72, 112, 142))
+                            }
+                            Some(格) if 格.事件类型.is_some() && !格.事件已触发 => {
+                                ("!", egui::Color32::from_rgb(220, 112, 68))
+                            }
+                            Some(格) => match 格.地形类型 {
+                                crate::common::types::地形类型::森林 => {
+                                    ("▥", egui::Color32::from_rgb(72, 132, 84))
+                                }
+                                crate::common::types::地形类型::平原 => {
+                                    ("·", egui::Color32::from_rgb(104, 150, 96))
+                                }
+                                crate::common::types::地形类型::沙漠 => {
+                                    ("·", egui::Color32::from_rgb(176, 150, 92))
+                                }
+                                _ => ("·", egui::Color32::from_gray(100)),
+                            },
+                            None => (" ", egui::Color32::from_gray(35)),
+                        };
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(
+                                egui::RichText::new(文字)
+                                    .color(egui::Color32::WHITE)
+                                    .size(18.0),
+                            )
+                            .fill(颜色)
+                            .min_size(egui::vec2(34.0, 34.0)),
+                        );
+                    }
+                    ui.end_row();
                 }
-                ui.end_row();
-            }
-        });
+            });
     }
 
-    fn 探索方向按钮(&mut self, ui: &mut egui::Ui, 文本: &str, 方向: crate::common::types::移动方向) {
+    fn 探索方向按钮(
+        &mut self,
+        ui: &mut egui::Ui,
+        文本: &str,
+        方向: crate::common::types::移动方向,
+    ) {
         if ui
             .add_enabled(
                 self.探索中,

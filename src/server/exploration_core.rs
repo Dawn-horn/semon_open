@@ -467,7 +467,9 @@ impl 探索处理器 {
                         }
                         事件类型::补给站 => {
                             info!("触发补给站事件 {}，位置 ({}, {})", 事件id, 新x, 新y);
-                            if let Some(恢复体力) = 事件.事件数据.get("恢复体力").and_then(|v| v.as_integer()) {
+                            if let Some(恢复体力) =
+                                事件.事件数据.get("恢复体力").and_then(|v| v.as_integer())
+                            {
                                 会话.剩余能源 += 恢复体力 as f32;
                             }
                             反馈消息 = Self::构造事件提示(&事件.事件类型, &事件.事件数据);
@@ -477,7 +479,7 @@ impl 探索处理器 {
                     会话.已触发事件.insert(事件id);
                     触发事件 = Some(crate::common::types::探索事件触发推送 {
                         事件类型: 事件.事件类型.clone(),
-                        事件数据: 事件.事件数据.clone(),
+                        事件数据: toml::to_string(&事件.事件数据).unwrap_or_default(),
                         位置: 会话.当前位置.clone(),
                     });
                 }

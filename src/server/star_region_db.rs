@@ -1,8 +1,9 @@
 //! 星域数据缓存（只读静态数据）
 
-use std::collections::HashMap;
 use rusqlite::Connection;
+use std::collections::HashMap;
 
+use crate::common::toml_compat::兼容解析;
 use crate::common::types::*;
 
 // ── 星域缓存 ──────────────────────────────────────────────────────
@@ -12,37 +13,42 @@ pub struct 星域缓存 {
     pub 星域表: HashMap<u32, 星域>,
     pub 星球表: HashMap<u32, 星球>,
     pub 大陆表: HashMap<u32, 大陆>,
-    pub 格子表: HashMap<u32, Vec<格子>>,           // 键=大陆id，值=该大陆所有格子
-    pub 格子索引: HashMap<(u32, i32, i32), 格子>,  // 键=(大陆id, x, y)
+    pub 格子表: HashMap<u32, Vec<格子>>, // 键=大陆id，值=该大陆所有格子
+    pub 格子索引: HashMap<(u32, i32, i32), 格子>, // 键=(大陆id, x, y)
     pub 事件表: HashMap<u32, 事件>,
     pub 事件链表: HashMap<u32, 事件链>,
     pub 事件链节点表: HashMap<u32, Vec<事件链节点>>, // 键=事件链id
-    pub 剧情节点表: HashMap<u32, Vec<剧情节点>>,    // 键=大陆id（或星球id）
+    pub 剧情节点表: HashMap<u32, Vec<剧情节点>>,     // 键=大陆id（或星球id）
     pub 地形能源消耗表: HashMap<地形类型, f32>,
 }
 
 impl 星域缓存 {
     /// 以只读模式打开 data/星域.db，加载全部数据到内存
     pub fn 加载(路径: &str) -> 结果<Self> {
-        let 连接 = match Connection::open_with_flags(
-            路径,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        ) {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(错误类型::数据库错误(format!("打开星域数据库失败: {}", e)));
-            }
-        };
+        let 连接 =
+            match Connection::open_with_flags(路径, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                Ok(c) => c,
+                Err(e) => {
+                    return Err(错误类型::数据库错误(
+                        format!("打开星域数据库失败: {}", e),
+                    ));
+                }
+            };
 
         // 检查数据库是否为空（星域表不存在或无数据）
-        let 表存在: bool = 连接.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='星域'",
-            [],
-            |行| 行.get::<_, i64>(0),
-        ).unwrap_or(0) > 0;
+        let 表存在: bool = 连接
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='星域'",
+                [],
+                |行| 行.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            > 0;
 
         if !表存在 {
-            return Err(错误类型::数据库错误("星域数据库为空或缺少星域表".to_string()));
+            return Err(错误类型::数据库错误(
+                "星域数据库为空或缺少星域表".to_string(),
+            ));
         }
 
         let mut 缓存 = Self::空缓存();
@@ -219,7 +225,7 @@ impl 星域缓存 {
             事件id: 1001,
             所属大陆id: 大陆ID,
             事件类型: 事件类型::遭遇战,
-            事件数据: toml::from_str(r#"
+            事件数据: 兼容解析(r#"
 名称 = "苔角鹿"
 难度 = "简单"
 描述 = "一只拦在遗迹石道前的草木兽。"
@@ -230,7 +236,7 @@ impl 星域缓存 {
             事件id: 1002,
             所属大陆id: 大陆ID,
             事件类型: 事件类型::遭遇战,
-            事件数据: toml::from_str(r#"
+            事件数据: 兼容解析(r#"
 名称 = "溪爪狸"
 难度 = "普通"
 描述 = "在桥头附近游荡的敏捷水兽。"
@@ -241,7 +247,7 @@ impl 星域缓存 {
             事件id: 1003,
             所属大陆id: 大陆ID,
             事件类型: 事件类型::遭遇战,
-            事件数据: toml::from_str(r#"
+            事件数据: 兼容解析(r#"
 名称 = "古根兽"
 难度 = "普通"
 描述 = "守在遗迹深处的根须巨兽。"
@@ -252,7 +258,7 @@ impl 星域缓存 {
             事件id: 1101,
             所属大陆id: 大陆ID,
             事件类型: 事件类型::拾取,
-            事件数据: toml::from_str(r#"
+            事件数据: 兼容解析(r#"
 名称 = "遗迹宝箱"
 奖励文本 = "获得体力恢复道具 x1 与古木碎片 x2"
 "#).unwrap_or(toml::Value::Table(toml::map::Map::new())),
@@ -262,7 +268,7 @@ impl 星域缓存 {
             事件id: 1201,
             所属大陆id: 大陆ID,
             事件类型: 事件类型::补给站,
-            事件数据: toml::from_str(r#"
+            事件数据: 兼容解析(r#"
 名称 = "雨林篝火"
 恢复体力 = 6
 描述 = "短暂休整，降低接下来遭遇压力。"
@@ -273,7 +279,7 @@ impl 星域缓存 {
             事件id: 1301,
             所属大陆id: 大陆ID,
             事件类型: 事件类型::剧情节点,
-            事件数据: toml::from_str(r#"
+            事件数据: 兼容解析(r#"
 名称 = "古代遗迹线索"
 目标 = "寻找古代遗迹的线索"
 描述 = "残柱上的刻痕记录着某种旧时代的迁徙路径。"
@@ -478,7 +484,7 @@ impl 星域缓存 {
                             continue;
                         }
                     };
-                    let 数据 = match toml::from_str::<toml::Value>(&事件数据字符串) {
+                    let 数据 = match 兼容解析::<toml::Value>(&事件数据字符串) {
                         Ok(v) => v,
                         Err(e) => {
                             log::warn!("事件 {} 事件数据TOML解析失败: {}，跳过", 事件id, e);
@@ -599,12 +605,9 @@ impl 星域缓存 {
             match 行结果 {
                 Ok((节点id, 所属星球id, 所属大陆id, 节点名称, 触发条件字符串,
                     对话序列字符串, 后续效果字符串, 前置节点id列表字符串, 是否主线整数)) => {
-                    let 触发条件 = match toml::from_str::<触发条件>(&触发条件字符串) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            log::warn!("剧情节点 {} 触发条件解析失败: {}，跳过", 节点id, e);
-                            continue;
-                        }
+                    let Some(触发条件) = 解析触发条件(&触发条件字符串) else {
+                        log::warn!("剧情节点 {} 触发条件解析失败，跳过", 节点id);
+                        continue;
                     };
                     let 对话序列 = 解析对话序列(&对话序列字符串, 节点id);
                     let 后续效果 = 解析后续效果(&后续效果字符串, 节点id);
@@ -672,12 +675,35 @@ pub fn 解析星球解锁条件(s: &str) -> Option<星球解锁条件> {
     if s.is_empty() {
         return Some(星球解锁条件 { 前置星球: vec![] });
     }
-    match toml::from_str::<星球解锁条件>(s) {
+    match 兼容解析::<星球解锁条件>(s) {
         Ok(条件) => Some(条件),
         Err(e) => {
             log::warn!("解析星球解锁条件失败: {}", e);
             None
         }
+    }
+}
+
+fn 解析触发条件(s: &str) -> Option<触发条件> {
+    if let Ok(条件) = 兼容解析::<触发条件>(s) {
+        return Some(条件);
+    }
+    #[derive(serde::Deserialize)]
+    struct 旧触发条件 {
+        #[serde(rename = "类型")]
+        类型名: String,
+        格子id: Option<u32>,
+        事件链条件: Option<String>,
+        格子数: Option<u32>,
+        模板编号: Option<u32>,
+    }
+    let 旧格式 = 兼容解析::<旧触发条件>(s).ok()?;
+    match 旧格式.类型名.as_str() {
+        "踩到指定格子" => 旧格式.格子id.map(触发条件::踩到指定格子),
+        "满足事件链条件" => 旧格式.事件链条件.map(触发条件::满足事件链条件),
+        "累计探索格子数" => 旧格式.格子数.map(触发条件::累计探索格子数),
+        "持有特定生灵" => 旧格式.模板编号.map(触发条件::持有特定生灵),
+        _ => None,
     }
 }
 
@@ -702,7 +728,7 @@ pub fn 解析toml值(s: &str) -> toml::Value {
     if s.is_empty() {
         return toml::Value::Table(toml::map::Map::new());
     }
-    match toml::from_str::<toml::Value>(s) {
+    match 兼容解析::<toml::Value>(s) {
         Ok(v) => v,
         Err(e) => {
             log::warn!("解析TOML值失败: {}", e);
@@ -721,7 +747,7 @@ fn 解析对话序列(s: &str, 节点id: u32) -> Vec<对话条目> {
     #[derive(serde::Deserialize)]
     struct 对话条目原始 { 说话者: String, 文本: String }
 
-    match toml::from_str::<对话序列容器>(s) {
+    match 兼容解析::<对话序列容器>(s) {
         Ok(容器) => 容器.对话.into_iter().map(|d| 对话条目 { 说话者: d.说话者, 文本: d.文本 }).collect(),
         Err(e) => {
             log::warn!("剧情节点 {} 对话序列解析失败: {}", 节点id, e);
@@ -746,7 +772,7 @@ fn 解析后续效果(s: &str, 节点id: u32) -> Vec<后续效果> {
         大陆id: Option<u32>,
     }
 
-    match toml::from_str::<效果列表容器>(s) {
+    match 兼容解析::<效果列表容器>(s) {
         Ok(容器) => 容器.效果.into_iter().filter_map(|e| {
             match e.效果类型.as_str() {
                 "解锁新星球" => e.星球id.map(后续效果::解锁新星球),
@@ -946,6 +972,12 @@ mod tests {
         // TOML 中文键需要引号
         let 条件 = 解析星球解锁条件("\"前置星球\" = [1, 2, 3]").unwrap();
         assert_eq!(条件.前置星球, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn test_旧格式剧情触发条件可以解析() {
+        let 条件 = 解析触发条件("类型 = \"踩到指定格子\"\n格子id = 48");
+        assert!(matches!(条件, Some(触发条件::踩到指定格子(48))));
     }
 
     #[test]
