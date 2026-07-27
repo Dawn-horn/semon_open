@@ -4,10 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["server", "client"]
+default = ["server", "client", "tls"]
 server = []
 client = ["dep:bevy", "dep:bevy_egui", "dep:egui", "dep:fundsp"]
 hybrid = ["server", "client"]
+tls = ["dep:tokio-rustls", "dep:rustls", "dep:rcgen", "dep:rustls-pemfile"]
 
 [dependencies]
 tokio = { version = "1.37", features = ["full"] }
@@ -33,6 +34,12 @@ dashmap = "6"
 rand = "0.8"
 rayon = "1.10"
 chrono = "0.4"
+
+# TLS 传输层加密（可选，通过 tls feature 控制）
+tokio-rustls = { version = "0.26", optional = true }
+rustls = { version = "0.23", optional = true }
+rcgen = { version = "0.14", optional = true }
+rustls-pemfile = { version = "2", optional = true }
 
 # Game Engine (replaces eframe)
 bevy = { version = "0.15", optional = true, default-features = true }

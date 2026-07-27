@@ -150,6 +150,8 @@ pub struct 应用配置 {
     pub 服务器: 服务器节配置,
     #[serde(rename = "客户端", default)]
     pub 客户端: 客户端节配置,
+    #[serde(rename = "TLS", default)]
+    pub tls: crate::common::tls::Tls配置,
 }
 
 impl Default for 应用配置 {
@@ -158,6 +160,7 @@ impl Default for 应用配置 {
             网络: 网络配置::default(),
             服务器: 服务器节配置::default(),
             客户端: 客户端节配置::default(),
+            tls: crate::common::tls::Tls配置::default(),
         }
     }
 }

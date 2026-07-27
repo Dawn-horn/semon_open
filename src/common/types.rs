@@ -1,18 +1,47 @@
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
 
+// ── 协议版本（结构化，替代自由字符串） ──────────────────────────
+
+/// 结构化协议版本号，用于客户端/服务端版本协商（#A4）。
+/// 主版本不兼容时拒绝连接，次版本兼容时仅警告。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 协议版本 {
+    pub 主版本: u32,
+    pub 次版本: u32,
+}
+
+impl 协议版本 {
+    pub const 当前版本: Self = Self { 主版本: 1, 次版本: 0 };
+
+    /// 从字符串解析版本号（支持 "1.0"、"v1.2"、"0.1.0" 等格式）
+    pub fn 从字符串解析(版本号: &str) -> Self {
+        let 清理后 = 版本号.trim_start_matches('v');
+        let 部分: Vec<&str> = 清理后.split('.').collect();
+        let 主版本 = 部分.first().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let 次版本 = 部分.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        Self { 主版本, 次版本 }
+    }
+}
+
+impl std::fmt::Display for 协议版本 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "v{}.{}", self.主版本, self.次版本)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 登录信息 {
     pub 邮箱: String,
     pub 密码: String,
-    pub 客户端版本: String,
+    pub 客户端版本: 协议版本,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 注册信息 {
     pub 邮箱: String,
     pub 密码: String,
-    pub 客户端版本: String,
+    pub 客户端版本: 协议版本,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,6 +59,22 @@ pub struct 登录响应 {
     pub 服务器时间: u64,
     /// 登录后返回用户的携行队伍列表（生灵实例 ID）
     pub 携行队伍: Vec<u64>,
+    /// 重连令牌（#7）：断线重连时凭此令牌跳过高开销的 Argon2 验证
+    pub 重连令牌: Option<String>,
+}
+
+/// 重连请求（#7）：使用重连令牌跳过高开销密码哈希
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 重连请求 {
+    pub 用户id: u64,
+    pub 重连令牌: String,
+}
+
+/// 重连响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 重连响应 {
+    pub 成功: bool,
+    pub 消息: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +90,8 @@ pub enum 消息类型 {
     登录响应(登录响应),
     注册请求(注册信息),
     注册响应(注册响应),
+    重连请求(重连请求),   // #7: 使用令牌跳过高开销 Argon2
+    重连响应(重连响应),
     心跳(u64),
     用户信息请求,
     用户信息响应(用户信息),
@@ -163,6 +210,7 @@ pub struct 探索移动响应 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 探索事件触发推送 {
     pub 事件类型: 事件类型,
+    /// 已知权衡（#5）：网络传输时 toml::Value 被转换为 TOML 字符串再做 bincode 序列化。
     pub 事件数据: toml::Value,
     pub 位置: 探索位置,
 }
@@ -354,6 +402,9 @@ pub struct 技巧解锁条目 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 效果引用 {
     pub 效果类型: String,
+    /// 已知权衡（#5）：`toml::Value` 在 bincode 序列化时先被转为 TOML 字符串
+    /// 再被 bincode 二次序列化（struct→bincode→TOML string→bincode），
+    /// 存在冗余开销。因数据库层依赖 toml::Value 的灵活 schema，暂不替换。
     pub 参数: toml::Value,
 }
 
@@ -362,6 +413,7 @@ pub struct 效果引用 {
 pub struct 持续效果 {
     pub 效果类型: String,
     pub 剩余回合数: u32,
+    /// 已知权衡（#5）：同 `效果引用.参数`，toml::Value 存在双重序列化开销。
     pub 参数: toml::Value,
 }
 
@@ -525,7 +577,11 @@ pub struct 技巧结算结果 {
     pub 中断先出手: bool,
 }
 
-/// 回合结算结果（推送给双方客户端）
+/// 回合结算结果（推送给双方客户端，PVP 和 PVE 共用）
+///
+/// #6 统一 PVP/PVE 类型：原先独立的 `PVE回合结算结果` 已合并为类型别名。
+/// PVP 中 `实况快照列表` 用于客户端逐帧动画回放，
+/// `npc行动理由` 仅在 PVE 中填充（简单/普通难度显示 NPC 决策）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 回合结算结果 {
     pub 战斗id: u64,
@@ -537,6 +593,8 @@ pub struct 回合结算结果 {
     pub 双方快照: (战斗生灵快照, 战斗生灵快照),
     /// 每个时点的实时快照（客户端可逐帧播放动画）
     pub 实况快照列表: Vec<战斗实况快照>,
+    /// PVE 中 NPC 的决策理由（简单/普通难度显示），PVP 中为 None
+    pub npc行动理由: Option<String>,
 }
 
 /// 战斗中每个时点的实时状态快照（推送给客户端做动画）
@@ -587,12 +645,25 @@ pub enum 战斗结束原因 {
     逃跑 { 逃跑方用户id: u64 },       // 玩家从 PVE 战斗中逃跑
 }
 
+/// 战斗结束推送（PVP 和 PVE 共用，PVE 专用字段为 Option）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 战斗结束推送 {
     pub 战斗id: u64,
     pub 结束原因: 战斗结束原因,
+    /// PVP 中的胜利方用户 id，PVE 中为 None
     pub 胜利方用户id: Option<u64>,
+    /// PVE 中玩家是否获胜，PVP 中为 None
+    pub 玩家胜利: Option<bool>,
+    /// PVE 中获得经验值，PVP 中为 None
+    pub 获得经验值: Option<u64>,
+    /// PVE 中获得能源，PVP 中为 None
+    pub 获得能源: Option<f32>,
+    /// PVE 中掉落物品 ID 列表，PVP 中为 None
+    pub 掉落物品: Option<Vec<u32>>,
 }
+
+/// PVE 战斗结束推送（已统一为 `战斗结束推送` 的类型别名）
+pub type PVE战斗结束推送 = 战斗结束推送;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum 战斗规模 {
@@ -699,29 +770,10 @@ pub struct 发起PVE挑战响应 {
     pub 战斗id: Option<u64>, // 成功时返回战斗 ID
 }
 
-/// PVE 回合结算结果
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PVE回合结算结果 {
-    pub 战斗id: u64,
-    pub 回合数: u32,
-    pub 先手方实例id: u64,
-    pub 先手结算: 技巧结算结果,
-    pub 后手结算: Option<技巧结算结果>,
-    pub 回合结束状态: Vec<回合结束状态事件>,
-    pub 双方快照: (战斗生灵快照, 战斗生灵快照),
-    pub npc行动理由: Option<String>, // NPC 的决策理由（简单/普通难度显示）
-}
-
-/// PVE 战斗结束推送
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PVE战斗结束推送 {
-    pub 战斗id: u64,
-    pub 结束原因: 战斗结束原因,
-    pub 玩家胜利: bool,        // 玩家是否获胜
-    pub 获得经验值: u64,       // 获得经验
-    pub 获得能源: f32,         // 获得能源
-    pub 掉落物品: Vec<u32>,    // 掉落物品 ID 列表（暂为空）
-}
+/// PVE 回合结算结果（已统一为 `回合结算结果` 的类型别名，见 #6）
+///
+/// `npc行动理由` 字段仅在 PVE 中填充简单/普通难度 NPC 的决策理由。
+pub type PVE回合结算结果 = 回合结算结果;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct 搜索玩家请求 {
@@ -1379,6 +1431,7 @@ mod tests {
                 战斗id, 回合数, 先手方实例id, 先手结算, 后手结算, 回合结束状态,
                 双方快照: (快照甲, 快照乙),
                 实况快照列表: Vec::new(),
+                npc行动理由: None,
             }
         })
     }

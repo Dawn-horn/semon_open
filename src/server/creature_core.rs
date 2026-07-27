@@ -13,6 +13,7 @@ use crate::common::types::{
 };
 use crate::server::creature_db::生灵数据缓存;
 use crate::server::db::数据库;
+use log::warn;
 
 
 // ── 熔断器 ────────────────────────────────────────────────────────
@@ -228,7 +229,9 @@ impl 生灵处理器 {
                 };
                 实例.昵称 = 默认名.clone();
                 if let Some(名称) = &默认名 {
-                    let _ = self.数据库.更新生灵昵称(实例.实例id, 名称);
+                    if let Err(e) = self.数据库.更新生灵昵称(实例.实例id, 名称) {
+                        warn!("更新生灵昵称失败（实例id={}）: {}", 实例.实例id, e);
+                    }
                 }
                 捕获生灵响应 {
                     成功: true,
@@ -295,7 +298,9 @@ impl 生灵处理器 {
                     log::warn!("更新初始生灵状态失败: {}", e);
                 }
                 if let Some(名称) = &默认名 {
-                    let _ = self.数据库.更新生灵昵称(实例.实例id, 名称);
+                    if let Err(e) = self.数据库.更新生灵昵称(实例.实例id, 名称) {
+                        warn!("更新生灵昵称失败（实例id={}）: {}", 实例.实例id, e);
+                    }
                 }
                 捕获生灵响应 {
                     成功: true,

@@ -18,6 +18,7 @@ use crate::common::用户信息;
 use crate::common::types::{生灵实例, 技巧, 作用, 技巧类型, 精准度, 属相, 成长阶段, 探索位置};
 use crate::common::config::{客户端节配置, 已保存账号, 加密密码, 解密密码, 加载配置, 保存客户端配置};
 use crate::client::network_task::{GUI指令, 网络事件, 运行网络任务};
+use crate::client::audio::{SfxEvent, BgmEvent, SfxId, BgmId};
 
 // 应用程序状态 (Bevy Resource)
 #[derive(Resource)]
@@ -25,7 +26,7 @@ pub struct 客户端应用 {
     // 登录相关
     邮箱: String,
     密码: String,
-    客户端版本: String,
+    客户端版本: crate::common::协议版本,
 
     // 状态
     登录状态: 登录状态,
@@ -107,6 +108,12 @@ pub struct 客户端应用 {
     探索已揭开格子数: usize,
     探索中: bool,
     探索消息: Option<String>,
+
+    // 音频状态追踪
+    待发送音效: Vec<SfxId>,
+    待发送Bgm: Vec<BgmId>,
+    战斗Bgm活跃: bool,
+    上次回合数: u32,
 }
 
 #[derive(PartialEq, Debug, Clone)]
@@ -281,7 +288,7 @@ impl 客户端应用 {
         Self {
             邮箱: 预填邮箱,
             密码: 预填密码,
-            客户端版本: env!("CARGO_PKG_VERSION").to_string(),
+            客户端版本: crate::common::协议版本::从字符串解析(env!("CARGO_PKG_VERSION")),
             登录状态: 登录状态::未登录,
             错误消息: None,
             会话令牌: None,
@@ -338,6 +345,10 @@ impl 客户端应用 {
             探索已揭开格子数: 0,
             探索中: false,
             探索消息: None,
+            待发送音效: Vec::new(),
+            待发送Bgm: Vec::new(),
+            战斗Bgm活跃: false,
+            上次回合数: 0,
         }
     }
 
@@ -481,6 +492,11 @@ impl 客户端应用 {
                             self.当前战斗id = Some(结算.回合数 as u64);
                             self.战斗状态 = Some(结算);
                             self.战斗消息 = None;
+                            // BGM：首次进入战斗切换战斗BGM
+                            if !self.战斗Bgm活跃 {
+                                self.战斗Bgm活跃 = true;
+                                self.待发送Bgm.push(BgmId::战斗);
+                            }
                             if self.当前页面 != 页面类型::战斗中 {
                                 self.当前页面 = 页面类型::战斗中;
                             }
@@ -488,6 +504,9 @@ impl 客户端应用 {
                         网络事件::战斗结束(推送) => {
                             self.战斗结束弹窗 = Some(推送);
                             self.战斗状态 = None;
+                            // BGM：退出战斗切回大厅BGM
+                            self.战斗Bgm活跃 = false;
+                            self.待发送Bgm.push(BgmId::大厅);
                         }
                         网络事件::搜索玩家结果(resp) => {
                             self.搜索玩家结果 = resp.结果列表;
@@ -531,6 +550,11 @@ impl 客户端应用 {
                         }
                         网络事件::PVE战斗状态更新(结算) => {
                             self.当前战斗id = Some(结算.战斗id);
+                            // BGM：首次进入战斗切换战斗BGM
+                            if !self.战斗Bgm活跃 {
+                                self.战斗Bgm活跃 = true;
+                                self.待发送Bgm.push(BgmId::战斗);
+                            }
                             self.战斗状态 = Some(crate::common::types::回合结算结果 {
                                 战斗id: 结算.战斗id,
                                 回合数: 结算.回合数,
@@ -540,6 +564,7 @@ impl 客户端应用 {
                                 回合结束状态: 结算.回合结束状态,
                                 双方快照: 结算.双方快照,
                                 实况快照列表: Vec::new(),  // PVE不使用逐帧同步
+                                npc行动理由: None,
                             });
                             self.战斗消息 = None;
                             if self.当前页面 != 页面类型::战斗中 {
@@ -548,19 +573,55 @@ impl 客户端应用 {
                         }
                         网络事件::战斗实况同步(快照) => {
                             // 实时更新最新战斗快照（用于动画/HP条实时变化）
+                            // 检测回合变化 → 换场音效
+                            if 快照.回合数 != self.上次回合数 {
+                                self.上次回合数 = 快照.回合数;
+                                if self.上次回合数 > 0 {
+                                    self.待发送音效.push(SfxId::换场);
+                                }
+                            }
+                            // 检测实况事件 → 命中/技能/超常发挥音效
+                            for 事件文本 in &快照.事件 {
+                                if 事件文本.contains("命中") {
+                                    self.待发送音效.push(SfxId::命中);
+                                }
+                                if 事件文本.contains("超常发挥") {
+                                    self.待发送音效.push(SfxId::超常发挥);
+                                }
+                                if 事件文本.contains("火") {
+                                    self.待发送音效.push(SfxId::技能火);
+                                }
+                                if 事件文本.contains("冰") {
+                                    self.待发送音效.push(SfxId::技能冰);
+                                }
+                                if 事件文本.contains("雷") {
+                                    self.待发送音效.push(SfxId::技能雷);
+                                }
+                                if 事件文本.contains("受伤") || 事件文本.contains("伤害") {
+                                    self.待发送音效.push(SfxId::受伤);
+                                }
+                            }
                             self.实况快照 = Some(快照);
                         }
                         网络事件::PVE战斗结束(推送) => {
+                            // BGM：退出战斗切回大厅BGM
+                            self.战斗Bgm活跃 = false;
+                            self.待发送Bgm.push(BgmId::大厅);
                             let 我方id = self.用户信息.as_ref().map(|u| u.id).unwrap_or(0);
+                            let 玩家赢了 = 推送.玩家胜利.unwrap_or(false);
                             self.战斗结束弹窗 = Some(crate::common::types::战斗结束推送 {
                                 战斗id: 推送.战斗id,
                                 结束原因: 推送.结束原因,
-                                胜利方用户id: if 推送.玩家胜利 { Some(我方id) } else { Some(u64::MAX) },
+                                胜利方用户id: if 玩家赢了 { Some(我方id) } else { Some(u64::MAX) },
+                                玩家胜利: Some(玩家赢了),
+                                获得经验值: 推送.获得经验值,
+                                获得能源: 推送.获得能源,
+                                掉落物品: 推送.掉落物品,
                             });
                             self.战斗消息 = Some(format!(
                                 "PVE 结算：获得经验 {}，获得能源 {:.1}",
-                                推送.获得经验值,
-                                推送.获得能源,
+                                推送.获得经验值.unwrap_or(0),
+                                推送.获得能源.unwrap_or(0.0),
                             ));
                             self.战斗状态 = None;
                         }
@@ -787,7 +848,12 @@ fn 加载字体系统(mut contexts: EguiContexts) {
 /// 每帧执行：轮询网络消息 → 渲染菜单栏 → 按页面类型分发 → 弹窗层。
 /// 所有页面渲染函数保持不变（仍接收 `&mut egui::Ui`）。
 #[cfg(feature = "client")]
-fn ui更新系统(mut contexts: EguiContexts, mut app: ResMut<客户端应用>) {
+fn ui更新系统(
+    mut contexts: EguiContexts,
+    mut app: ResMut<客户端应用>,
+    mut sfx_writer: EventWriter<SfxEvent>,
+    mut bgm_writer: EventWriter<BgmEvent>,
+) {
     let ctx = contexts.ctx_mut();
 
     // 禁用 label 文本选中
@@ -795,6 +861,14 @@ fn ui更新系统(mut contexts: EguiContexts, mut app: ResMut<客户端应用>) 
 
     // 轮询网络消息
     app.轮询网络消息(ctx);
+
+    // 发射排队中的音频事件
+    for sfx_id in app.待发送音效.drain(..) {
+        sfx_writer.send(SfxEvent(sfx_id));
+    }
+    for bgm_id in app.待发送Bgm.drain(..) {
+        bgm_writer.send(BgmEvent(bgm_id));
+    }
 
     // 熔断冷却期间每秒触发重绘，确保倒计时更新
     if app.熔断冷却剩余.is_some() {
@@ -2213,7 +2287,7 @@ mod tests {
         客户端应用 {
             邮箱: "test@example.com".to_string(),
             密码: "test_pass".to_string(),
-            客户端版本: "0.1.0".to_string(),
+            客户端版本: crate::common::协议版本::从字符串解析("0.1.0"),
             登录状态: 登录状态::未登录,
             错误消息: None,
             会话令牌: None,
@@ -2270,6 +2344,10 @@ mod tests {
             探索已揭开格子数: 0,
             探索中: false,
             探索消息: None,
+            待发送音效: Vec::new(),
+            待发送Bgm: Vec::new(),
+            战斗Bgm活跃: false,
+            上次回合数: 0,
         }
     }
 
