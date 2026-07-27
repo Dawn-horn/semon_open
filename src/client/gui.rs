@@ -1,6 +1,10 @@
 #[cfg(feature = "client")]
 use bevy::prelude::*;
 #[cfg(feature = "client")]
+use bevy::render::{RenderPlugin, settings::{WgpuSettings, Backends}};
+#[cfg(feature = "client")]
+use bevy::window::PresentMode;
+#[cfg(feature = "client")]
 use bevy_egui::{EguiPlugin, EguiContexts};
 #[cfg(feature = "client")]
 use egui::{CentralPanel, TextEdit, Color32};
@@ -741,12 +745,20 @@ pub fn 客户端启动(配置: &客户端节配置) {
 
     App::new()
         // ── Bevy 核心插件 ──
+        // 强制 Vulkan 后端 + Fifo 呈现模式，绕过 DX12 swapchain 状态转换 bug
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Semon 客户端".into(),
                 resolution: (800.0, 600.0).into(),
+                present_mode: PresentMode::Fifo,
                 ..default()
             }),
+            ..default()
+        }).set(RenderPlugin {
+            render_creation: WgpuSettings {
+                backends: Some(Backends::VULKAN),
+                ..default()
+            }.into(),
             ..default()
         }))
         // ── egui 集成 ──
