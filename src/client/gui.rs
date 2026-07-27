@@ -19,6 +19,7 @@ use crate::common::types::{生灵实例, 技巧, 作用, 技巧类型, 精准度
 use crate::common::config::{客户端节配置, 已保存账号, 加密密码, 解密密码, 加载配置, 保存客户端配置};
 use crate::client::network_task::{GUI指令, 网络事件, 运行网络任务};
 use crate::client::audio::{SfxEvent, BgmEvent, SfxId, BgmId};
+use crate::client::battle_anim::{战斗动画状态, 转场类型, 转场状态};
 
 // 应用程序状态 (Bevy Resource)
 #[derive(Resource)]
@@ -114,6 +115,7 @@ pub struct 客户端应用 {
     待发送Bgm: Vec<BgmId>,
     战斗Bgm活跃: bool,
     上次回合数: u32,
+    动画状态: 战斗动画状态,
 }
 
 #[derive(PartialEq, Debug, Clone)]
@@ -349,6 +351,7 @@ impl 客户端应用 {
             待发送Bgm: Vec::new(),
             战斗Bgm活跃: false,
             上次回合数: 0,
+            动画状态: 战斗动画状态::新建(),
         }
     }
 
@@ -490,6 +493,10 @@ impl 客户端应用 {
                         }
                         网络事件::战斗状态更新(结算) => {
                             self.当前战斗id = Some(结算.回合数 as u64);
+                            // ⚠️ 提取动画所需数据，避免 move 后 borrow
+                            let 先手id = 结算.先手方实例id;
+                            let 双方快照克隆 = 结算.双方快照.clone();
+                            let 实况列表克隆 = 结算.实况快照列表.clone();
                             self.战斗状态 = Some(结算);
                             self.战斗消息 = None;
                             // BGM：首次进入战斗切换战斗BGM
@@ -500,6 +507,40 @@ impl 客户端应用 {
                             if self.当前页面 != 页面类型::战斗中 {
                                 self.当前页面 = 页面类型::战斗中;
                             }
+                            // ── 动画：HP 目标 + 伤害数字 ──
+                            {
+                                // ⚠️ 归属判定需要用户信息，若为 None 则跳过动画
+                                let Some(ref 用户) = self.用户信息 else { return; };
+                                let (我方, 敌方) = &双方快照克隆;
+                                let 我方是甲方 = 先手id == 用户.id;
+                                let (我方hp, 敌方hp) = if 我方是甲方 {
+                                    (我方.当前生命值 as f32, 敌方.当前生命值 as f32)
+                                } else {
+                                    (敌方.当前生命值 as f32, 我方.当前生命值 as f32)
+                                };
+                                let 旧我方 = self.动画状态.上一帧我方hp;
+                                let 旧敌方 = self.动画状态.上一帧敌方hp;
+                                if 旧我方 > 0.0 && 旧我方 > 我方hp {
+                                    self.动画状态.生产伤害数字(
+                                        format!("-{}", (旧我方 - 我方hp) as u32),
+                                        egui::pos2(220.0, 280.0),
+                                        egui::Color32::RED,
+                                        0.8,
+                                        24.0,
+                                    );
+                                }
+                                if 旧敌方 > 0.0 && 旧敌方 > 敌方hp {
+                                    self.动画状态.生产伤害数字(
+                                        format!("-{}", (旧敌方 - 敌方hp) as u32),
+                                        egui::pos2(520.0, 280.0),
+                                        egui::Color32::RED,
+                                        0.8,
+                                        24.0,
+                                    );
+                                }
+                                self.动画状态.设定hp目标(我方hp, 敌方hp);
+                                self.动画状态.加载实况序列(实况列表克隆, 0.25);
+                            }
                         }
                         网络事件::战斗结束(推送) => {
                             self.战斗结束弹窗 = Some(推送);
@@ -507,6 +548,13 @@ impl 客户端应用 {
                             // BGM：退出战斗切回大厅BGM
                             self.战斗Bgm活跃 = false;
                             self.待发送Bgm.push(BgmId::大厅);
+                            // 触发 FadeOut 渐黑转场
+                            self.动画状态.转场状态 = Some(转场状态 {
+                                类型: 转场类型::FadeOut,
+                                进度: 0.0,
+                                开始时间: std::time::Instant::now(),
+                                持续秒: 0.5,
+                            });
                         }
                         网络事件::搜索玩家结果(resp) => {
                             self.搜索玩家结果 = resp.结果列表;
@@ -555,6 +603,10 @@ impl 客户端应用 {
                                 self.战斗Bgm活跃 = true;
                                 self.待发送Bgm.push(BgmId::战斗);
                             }
+                            // ⚠️ 动画所需数据在 move 前提取
+                            let 我方hp = 结算.双方快照.0.当前生命值 as f32;
+                            let 敌方hp = 结算.双方快照.1.当前生命值 as f32;
+                            let 实况列表克隆 = 结算.实况快照列表.clone();
                             self.战斗状态 = Some(crate::common::types::回合结算结果 {
                                 战斗id: 结算.战斗id,
                                 回合数: 结算.回合数,
@@ -569,6 +621,32 @@ impl 客户端应用 {
                             self.战斗消息 = None;
                             if self.当前页面 != 页面类型::战斗中 {
                                 self.当前页面 = 页面类型::战斗中;
+                            }
+                            // ── 动画：HP 目标 + 伤害数字（PVE 版） ──
+                            {
+                                let 旧我方 = self.动画状态.上一帧我方hp;
+                                let 旧敌方 = self.动画状态.上一帧敌方hp;
+                                if 旧我方 > 0.0 && 旧我方 > 我方hp {
+                                    self.动画状态.生产伤害数字(
+                                        format!("-{}", (旧我方 - 我方hp) as u32),
+                                        egui::pos2(220.0, 280.0),
+                                        egui::Color32::RED,
+                                        0.8,
+                                        24.0,
+                                    );
+                                }
+                                if 旧敌方 > 0.0 && 旧敌方 > 敌方hp {
+                                    self.动画状态.生产伤害数字(
+                                        format!("-{}", (旧敌方 - 敌方hp) as u32),
+                                        egui::pos2(520.0, 280.0),
+                                        egui::Color32::RED,
+                                        0.8,
+                                        24.0,
+                                    );
+                                }
+                                self.动画状态.设定hp目标(我方hp, 敌方hp);
+                                // PVE 实况快照列表恒为空，加载空序列无副作用
+                                self.动画状态.加载实况序列(实况列表克隆, 0.25);
                             }
                         }
                         网络事件::战斗实况同步(快照) => {
@@ -601,6 +679,33 @@ impl 客户端应用 {
                                     self.待发送音效.push(SfxId::受伤);
                                 }
                             }
+                            // ── 动画：根据实况快照更新 HP 及伤害数字 ──
+                            {
+                                let 甲方hp = 快照.甲方hp as f32;
+                                let 乙方hp = 快照.乙方hp as f32;
+                                let 旧甲方 = self.动画状态.上一帧我方hp;
+                                let 旧乙方 = self.动画状态.上一帧敌方hp;
+                                if 旧甲方 > 0.0 && 旧甲方 > 甲方hp {
+                                    self.动画状态.生产伤害数字(
+                                        format!("-{}", (旧甲方 - 甲方hp) as u32),
+                                        egui::pos2(220.0, 280.0),
+                                        egui::Color32::RED,
+                                        0.8,
+                                        24.0,
+                                    );
+                                }
+                                if 旧乙方 > 0.0 && 旧乙方 > 乙方hp {
+                                    self.动画状态.生产伤害数字(
+                                        format!("-{}", (旧乙方 - 乙方hp) as u32),
+                                        egui::pos2(520.0, 280.0),
+                                        egui::Color32::RED,
+                                        0.8,
+                                        24.0,
+                                    );
+                                }
+                                self.动画状态.设定hp目标(甲方hp, 乙方hp);
+                                self.动画状态.加载实况序列(vec![快照.clone()], 0.25);
+                            }
                             self.实况快照 = Some(快照);
                         }
                         网络事件::PVE战斗结束(推送) => {
@@ -617,6 +722,13 @@ impl 客户端应用 {
                                 获得经验值: 推送.获得经验值,
                                 获得能源: 推送.获得能源,
                                 掉落物品: 推送.掉落物品,
+                            });
+                            // 触发 FadeOut 渐黑转场
+                            self.动画状态.转场状态 = Some(转场状态 {
+                                类型: 转场类型::FadeOut,
+                                进度: 0.0,
+                                开始时间: std::time::Instant::now(),
+                                持续秒: 0.5,
                             });
                             self.战斗消息 = Some(format!(
                                 "PVE 结算：获得经验 {}，获得能源 {:.1}",
@@ -862,6 +974,44 @@ fn ui更新系统(
     // 轮询网络消息
     app.轮询网络消息(ctx);
 
+    // ── 每帧推进动画 ──
+    app.动画状态.清理过期伤害数字();
+    app.动画状态.尝试推进帧();
+
+    let 动画进行中 = !app.动画状态.伤害数字队列.is_empty()
+        || !app.动画状态.序列播完
+        || app.动画状态.转场状态.is_some();
+    if 动画进行中 {
+        ctx.request_repaint();
+    }
+
+    // ── Fade 转场触发 ──
+    // FadeIn：页面切换到战斗时自动触发
+    if matches!(app.当前页面, 页面类型::战斗中) && app.动画状态.转场状态.is_none() {
+        app.动画状态.转场状态 = Some(转场状态 {
+            类型: 转场类型::FadeIn,
+            进度: 0.0,
+            开始时间: std::time::Instant::now(),
+            持续秒: 0.5,
+        });
+    }
+
+    // Fade 遮罩渲染
+    if let Some(转场) = &app.动画状态.转场状态 {
+        let 流逝秒 = 转场.开始时间.elapsed().as_secs_f32();
+        let 进度 = (流逝秒 / 转场.持续秒).clamp(0.0, 1.0);
+        let alpha = match 转场.类型 {
+            转场类型::FadeIn => 1.0 - 进度,
+            转场类型::FadeOut => 进度,
+        };
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let rect = ctx.available_rect();
+        painter.rect_filled(rect, 0.0, egui::Color32::BLACK.linear_multiply(alpha));
+        if 进度 >= 1.0 {
+            app.动画状态.转场状态 = None;
+        }
+    }
+
     // 发射排队中的音频事件
     for sfx_id in app.待发送音效.drain(..) {
         sfx_writer.send(SfxEvent(sfx_id));
@@ -966,6 +1116,39 @@ fn ui更新系统(
                     页面类型::PVE挑战 => app.渲染PVE挑战页(ui),
                     页面类型::星域探索 => app.渲染星域探索页(ui),
                     页面类型::战斗中 => app.渲染战斗主界面(ui),
+                }
+
+                // ── 伤害数字叠加渲染 ──
+                if !app.动画状态.伤害数字队列.is_empty() {
+                    let painter = ui.painter();
+                    for 数字 in &app.动画状态.伤害数字队列 {
+                        let 存活比 = 数字.出生时间.elapsed().as_secs_f32() / 数字.存活秒;
+                        if 存活比 >= 1.0 { continue; }
+
+                        let 偏移y = -50.0 * simple_easing::cubic_out(存活比);
+                        let 当前alpha = 1.0 - 存活比;
+
+                        let 绘制位置 = egui::pos2(
+                            数字.位置.x,
+                            数字.位置.y + 偏移y,
+                        );
+
+                        // 描边效果：先画黑色大字，再画彩色小字叠加
+                        painter.text(
+                            绘制位置,
+                            egui::Align2::CENTER_BOTTOM,
+                            &数字.文本,
+                            egui::FontId::proportional(数字.字号 + 2.0),
+                            egui::Color32::from_black_alpha((当前alpha * 255.0) as u8),
+                        );
+                        painter.text(
+                            绘制位置,
+                            egui::Align2::CENTER_BOTTOM,
+                            &数字.文本,
+                            egui::FontId::proportional(数字.字号),
+                            数字.颜色.linear_multiply(当前alpha),
+                        );
+                    }
                 }
             }
         }
@@ -2049,9 +2232,33 @@ impl 客户端应用 {
                     ui.label(&敌方名);
                     ui.end_row();
 
-                    ui.label(format!("HP: {}/{}", 我方快照.当前生命值, 我方快照.最大生命值));
+                    {
+                        let 平滑我方hp = ui.ctx().animate_value_with_time(
+                            egui::Id::new("战斗我方hp"),
+                            self.动画状态.目标我方hp,
+                            0.5,
+                        );
+                        let 我方进度 = (平滑我方hp / 我方快照.最大生命值 as f32).clamp(0.0, 1.0);
+                        ui.add_sized(
+                            [200.0, 20.0],
+                            egui::ProgressBar::new(我方进度)
+                                .text(format!("HP: {:.0}/{}", 平滑我方hp, 我方快照.最大生命值)),
+                        );
+                    }
                     ui.label("");
-                    ui.label(format!("HP: {}/{}", 敌方快照.当前生命值, 敌方快照.最大生命值));
+                    {
+                        let 平滑敌方hp = ui.ctx().animate_value_with_time(
+                            egui::Id::new("战斗敌方hp"),
+                            self.动画状态.目标敌方hp,
+                            0.5,
+                        );
+                        let 敌方进度 = (平滑敌方hp / 敌方快照.最大生命值 as f32).clamp(0.0, 1.0);
+                        ui.add_sized(
+                            [200.0, 20.0],
+                            egui::ProgressBar::new(敌方进度)
+                                .text(format!("HP: {:.0}/{}", 平滑敌方hp, 敌方快照.最大生命值)),
+                        );
+                    }
                     ui.end_row();
 
                     ui.label(format!("怒气: {}", 我方快照.当前怒气值));
@@ -2088,6 +2295,25 @@ impl 客户端应用 {
                 ui.colored_label(Color32::from_rgb(220, 120, 0), 消息);
                 ui.add_space(4.0);
             }
+
+            // ── 实况序列逐帧播放 ──
+            if !self.动画状态.序列播完 {
+                if let Some(快照) = self.动画状态.当前快照() {
+                    ui.separator();
+                    ui.colored_label(
+                        Color32::from_rgb(100, 180, 255),
+                        format!("⚡ 回合 {} — {:?}  [{}/{}]",
+                            快照.回合数,
+                            快照.时点,
+                            self.动画状态.当前帧索引 + 1,
+                            self.动画状态.实况序列.len()),
+                    );
+                    for 事件 in &快照.事件 {
+                        ui.label(format!("  • {}", 事件));
+                    }
+                }
+            }
+            ui.add_space(4.0);
 
             // 技巧列表（任务 7.7）
             ui.label("选择技巧出招：");
@@ -2348,6 +2574,7 @@ mod tests {
             待发送Bgm: Vec::new(),
             战斗Bgm活跃: false,
             上次回合数: 0,
+            动画状态: 战斗动画状态::新建(),
         }
     }
 
