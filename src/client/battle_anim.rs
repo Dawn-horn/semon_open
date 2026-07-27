@@ -17,7 +17,7 @@
 //!
 //!  未来 (Bevy 完整能力):
 //!     添加 bevy_hanabi 粒子特效
-//!     添加 bevy_kira_audio 音效
+//!     添加程序化音频合成（Bevy 内置 AudioPlugin + fundsp DSP 库，零外部资产）✅ 已实施
 //!     添加 bevy_tweening 缓动
 //!     添加 bevy_spritesheet 精灵动画
 //! ```

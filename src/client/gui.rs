@@ -768,6 +768,10 @@ pub fn 客户端启动(配置: &客户端节配置) {
         // ── 系统调度 ──
         .add_systems(Startup, 加载字体系统)
         .add_systems(Update, ui更新系统)
+        // ── 音频（fundsp 程序化合成）──
+        .add_event::<crate::client::audio::SfxEvent>()
+        .add_event::<crate::client::audio::BgmEvent>()
+        .add_systems(Update, crate::client::audio::音频播放系统.after(ui更新系统))
         .run();
 }
 
