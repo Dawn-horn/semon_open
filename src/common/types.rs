@@ -289,7 +289,7 @@ pub enum 成长速度 {
 }
 
 // ── 成长阶段 ──────────────────────────────────────────────────────
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum 成长阶段 {
     蛋, 幼, 青, 熟, 巅,
 }
@@ -300,6 +300,7 @@ pub enum 技巧类型 {
     攻法物理,
     攻法能量,
     妙窍,
+    必杀,
 }
 
 // ── 精准度 ────────────────────────────────────────────────────────
@@ -487,6 +488,8 @@ pub struct 战斗生灵快照 {
     pub 持续效果列表: Vec<持续效果>,
     /// 连击计数表：键为技巧id，值为连续使用次数
     pub 连击计数表: HashMap<u32, u32>,
+    /// 已使用必杀技：每场战斗每只生灵限1次
+    pub 已使用必杀技: bool,
 }
 
 impl 战斗生灵快照 {
@@ -1004,35 +1007,32 @@ pub struct 战斗上下文<'a> {
 pub struct 效果注册表 {
     /// 时点 → [(优先级, 效果类型名称, Box<处理器>)]
     pub 处理器表: std::collections::HashMap<战斗时点, Vec<(i32, String, Box<dyn 效果处理器>)>>,
+    /// 名称 → (时点, 在该时点列表中的索引)，用于 O(1) 按名称查找
+    名称索引: std::collections::HashMap<String, (战斗时点, usize)>,
 }
 
 impl 效果注册表 {
     pub fn new() -> Self {
         效果注册表 {
             处理器表: std::collections::HashMap::new(),
+            名称索引: std::collections::HashMap::new(),
         }
     }
 
-    /// 按效果类型名称查找处理器引用（用于旧版效果列表调度）
+    /// 按效果类型名称查找处理器引用（O(1) 索引查找）
     pub fn 按名称查找(&self, 效果类型: &str) -> Option<&(i32, String, Box<dyn 效果处理器>)> {
-        for 处理器列表 in self.处理器表.values() {
-            for 条目 in 处理器列表 {
-                if 条目.1 == 效果类型 {
-                    return Some(条目);
-                }
-            }
-        }
-        None
+        let &(时点, 索引) = self.名称索引.get(效果类型)?;
+        self.处理器表.get(&时点)?.get(索引)
     }
 
     /// 注册一个效果处理器（每个处理器只关注一个主要时点）
     pub fn 注册(&mut self, 效果类型: &str, handler: Box<dyn 效果处理器>) {
         let 优先级 = handler.优先级();
         let 时点 = handler.关注时点();
-        self.处理器表
-            .entry(时点)
-            .or_default()
-            .push((优先级, 效果类型.to_string(), handler));
+        let 列表 = self.处理器表.entry(时点).or_default();
+        列表.push((优先级, 效果类型.to_string(), handler));
+        // 同步维护名称索引
+        self.名称索引.insert(效果类型.to_string(), (时点, 列表.len() - 1));
     }
 
     /// 在指定时点触发所有注册的处理器，按优先级排序执行。

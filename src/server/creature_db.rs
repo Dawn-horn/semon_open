@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, Row, params};
 use rand::Rng;
 
+use crate::common::creature::字符串转属相;
 use crate::common::types::{
     错误类型, 结果, 属相, 成长阶段, 成长速度, 技巧类型, 精准度,
     技巧解锁条目, 技巧, 作用, 生灵模板, 生灵实例, 损伤状态类型,
@@ -14,7 +15,7 @@ use crate::common::types::{
 
 /// 内存缓存：启动时从 data/生灵.db 加载
 pub struct 生灵数据缓存 {
-    pub 模板表: HashMap<(u32, String, String), 生灵模板>,
+    pub 模板表: HashMap<(u32, 成长阶段, String), 生灵模板>,
     pub 技巧表: HashMap<u32, 技巧>,
     pub 作用模板缓存: HashMap<String, 效果模板定义>,
 }
@@ -27,7 +28,7 @@ impl 生灵数据缓存 {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         ).map_err(|e| 错误类型::数据库错误(format!("打开生灵数据库失败: {}", e)))?;
 
-        let mut 模板表: HashMap<(u32, String, String), 生灵模板> = HashMap::new();
+        let mut 模板表: HashMap<(u32, 成长阶段, String), 生灵模板> = HashMap::new();
         let mut 技巧表: HashMap<u32, 技巧> = HashMap::new();
 
         // 加载技巧表
@@ -55,6 +56,7 @@ impl 生灵数据缓存 {
                             "攻法物理" => 技巧类型::攻法物理,
                             "攻法能量" => 技巧类型::攻法能量,
                             "妙窍" => 技巧类型::妙窍,
+                            "必杀" => 技巧类型::必杀,
                             other => {
                                 log::warn!("未知技巧类型: {}", other);
                                 continue;
@@ -179,7 +181,7 @@ impl 生灵数据缓存 {
                             .take(4)
                             .map(|条目| 条目.技巧id)
                             .collect();
-                        模板表.insert((编号, 成长阶段字符串.clone(), 形态.clone()), 生灵模板 {
+                        模板表.insert((编号, 成长阶段, 形态.clone()), 生灵模板 {
                             编号, 形态, 名称, 属相, 成长阶段, 成长度,
                             成长速度,
                             群类_物理, 群类_能量, 群类_物甲, 群类_能抗, 群类_敏捷, 群类_生存,
@@ -207,25 +209,25 @@ impl 生灵数据缓存 {
 
     /// 查询基础形态模板（默认取"基础"形态，若无则取该编号第一个）
     pub fn 查询生灵模板(&self, 编号: u32) -> Option<&生灵模板> {
-        ["熟", "青", "幼"].iter()
-            .find_map(|阶段| self.模板表.get(&(编号, 阶段.to_string(), "基础".to_string())))
+        [成长阶段::熟, 成长阶段::青, 成长阶段::幼].iter()
+            .find_map(|阶段| self.模板表.get(&(编号, *阶段, "基础".to_string())))
             .or_else(|| self.模板表.iter().find(|((n, _, _), _)| *n == 编号).map(|(_, v)| v))
     }
 
     /// 聚合技巧列表：从当前成长阶段向下查找，累加所有阶段的技巧（去重，取第一次出现）
     /// 例如 青 阶段 → 会聚合 青 + 幼 两个模板里所有的技巧解锁条目
     pub fn 聚合技巧列表(&self, 编号: u32, 当前阶段: &成长阶段) -> Vec<技巧解锁条目> {
-        let 阶段顺序: Vec<&str> = match 当前阶段 {
-            成长阶段::巅 => vec!["巅", "熟", "青", "幼"],
-            成长阶段::熟 => vec!["熟", "青", "幼"],
-            成长阶段::青 => vec!["青", "幼"],
-            成长阶段::幼 => vec!["幼"],
-            成长阶段::蛋 => vec!["幼"], // 蛋阶段使用幼模板的技巧
+        let 阶段顺序: Vec<&成长阶段> = match 当前阶段 {
+            成长阶段::巅 => vec![&成长阶段::巅, &成长阶段::熟, &成长阶段::青, &成长阶段::幼],
+            成长阶段::熟 => vec![&成长阶段::熟, &成长阶段::青, &成长阶段::幼],
+            成长阶段::青 => vec![&成长阶段::青, &成长阶段::幼],
+            成长阶段::幼 => vec![&成长阶段::幼],
+            成长阶段::蛋 => vec![&成长阶段::幼], // 蛋阶段使用幼模板的技巧
         };
         let mut 结果: Vec<技巧解锁条目> = Vec::new();
         let mut 已见: HashSet<u32> = HashSet::new();
-        for 阶段 in &阶段顺序 {
-            if let Some(模板) = self.模板表.get(&(编号, 阶段.to_string(), "基础".to_string())) {
+        for &阶段 in &阶段顺序 {
+            if let Some(模板) = self.模板表.get(&(编号, 阶段, "基础".to_string())) {
                 for 条目 in &模板.技巧列表 {
                     if 已见.insert(条目.技巧id) {
                         结果.push(条目.clone());
@@ -237,8 +239,8 @@ impl 生灵数据缓存 {
     }
 
     /// 查询指定编号、成长阶段和形态的模板
-    pub fn 查询生灵模板完整(&self, 编号: u32, 成长阶段: &str, 形态: &str) -> Option<&生灵模板> {
-        self.模板表.get(&(编号, 成长阶段.to_string(), 形态.to_string()))
+    pub fn 查询生灵模板完整(&self, 编号: u32, 成长阶段: &成长阶段, 形态: &str) -> Option<&生灵模板> {
+        self.模板表.get(&(编号, *成长阶段, 形态.to_string()))
     }
 
     pub fn 查询技巧(&self, id: u32) -> Option<&技巧> {
@@ -252,7 +254,7 @@ impl 生灵数据缓存 {
         }
         // 只从基础形态+熟阶段中随机，避免重复同一只
         let 候选: Vec<u32> = self.模板表.keys()
-            .filter(|(_, 阶段, 形态)| 阶段 == "熟" && 形态 == "基础")
+            .filter(|(_, 阶段, 形态)| *阶段 == 成长阶段::熟 && 形态 == "基础")
             .map(|(编号, _, _)| *编号)
             .collect();
         let 候选 = if 候选.is_empty() {
@@ -423,17 +425,6 @@ pub fn 确保生灵数据库存在(路径: &str) -> rusqlite::Result<()> {
 
 
 // ── 辅助函数 ──────────────────────────────────────────────────────
-
-fn 字符串转属相(s: &str) -> Option<属相> {
-    match s {
-        "水" => Some(属相::水), "木" => Some(属相::木), "火" => Some(属相::火),
-        "土" => Some(属相::土), "金" => Some(属相::金), "气" => Some(属相::气),
-        "雷" => Some(属相::雷), "冰" => Some(属相::冰), "蛊" => Some(属相::蛊),
-        "岩" => Some(属相::岩), "毒" => Some(属相::毒), "斗" => Some(属相::斗),
-        "普" => Some(属相::普),
-        _ => None,
-    }
-}
 
 pub fn 字符串转成长阶段(s: &str) -> Option<成长阶段> {
     match s {

@@ -7,12 +7,12 @@ pub const 属相顺序: [属相; 13] = [
 ];
 
 /// 将属相枚举转换为矩阵索引
-fn 属相转索引(a: &属相) -> usize {
+pub fn 属相转索引(a: &属相) -> usize {
     属相顺序.iter().position(|x| x == a).expect("属相不在顺序表中")
 }
 
 /// 将属相名字符串转换为属相枚举
-fn 字符串转属相(s: &str) -> Option<属相> {
+pub fn 字符串转属相(s: &str) -> Option<属相> {
     match s {
         "水" => Some(属相::水),
         "木" => Some(属相::木),
@@ -32,7 +32,7 @@ fn 字符串转属相(s: &str) -> Option<属相> {
 }
 
 /// 将属相枚举转换为名字字符串
-fn 属相转字符串(a: &属相) -> &'static str {
+pub fn 属相转字符串(a: &属相) -> &'static str {
     match a {
         属相::水 => "水",
         属相::木 => "木",
