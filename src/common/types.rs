@@ -1320,6 +1320,7 @@ mod tests {
                 能力等级表: HashMap::new(),
                 持续效果列表: vec![],
                 连击计数表: HashMap::new(),
+                已使用必杀技: false,
             }
         })
     }

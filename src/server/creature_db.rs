@@ -6,7 +6,7 @@ use rand::Rng;
 
 use crate::common::creature::字符串转属相;
 use crate::common::types::{
-    错误类型, 结果, 属相, 成长阶段, 成长速度, 技巧类型, 精准度,
+    错误类型, 结果, 成长阶段, 成长速度, 技巧类型, 精准度,
     技巧解锁条目, 技巧, 作用, 生灵模板, 生灵实例, 损伤状态类型,
     效果模板定义, 效果参数定义,
 };
@@ -227,7 +227,7 @@ impl 生灵数据缓存 {
         let mut 结果: Vec<技巧解锁条目> = Vec::new();
         let mut 已见: HashSet<u32> = HashSet::new();
         for &阶段 in &阶段顺序 {
-            if let Some(模板) = self.模板表.get(&(编号, 阶段, "基础".to_string())) {
+            if let Some(模板) = self.模板表.get(&(编号, *阶段, "基础".to_string())) {
                 for 条目 in &模板.技巧列表 {
                     if 已见.insert(条目.技巧id) {
                         结果.push(条目.clone());

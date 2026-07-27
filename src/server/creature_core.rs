@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use crate::common::types::{
     捕获生灵响应, 生灵列表响应, 生灵详情响应,
-    调整常用技巧响应,
+    调整常用技巧响应, 成长阶段,
 };
 use crate::server::creature_db::生灵数据缓存;
 use crate::server::db::数据库;

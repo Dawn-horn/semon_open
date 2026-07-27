@@ -533,7 +533,7 @@ pub enum Npc行动决策 {
 mod tests {
     use super::*;
     use crate::common::types::{
-        技巧解锁条目, 成长速度, 技巧类型, 精准度,
+        技巧解锁条目, 成长速度, 技巧类型, 精准度, 作用, 成长阶段 as 阶段,
     };
 
     fn 测试克制矩阵() -> Arc<克制矩阵> {
@@ -598,7 +598,7 @@ mod tests {
     async fn test_无合法技巧模板不会生成野生队伍() {
         let mut 模板表 = HashMap::new();
         模板表.insert(
-            (1, "幼".to_string(), "基础".to_string()),
+            (1, 阶段::幼, "基础".to_string()),
             测试模板(1, vec![技巧解锁条目 { 技巧id: 999, 解锁成长度: 0 }]),
         );
         let 处理器 = 测试处理器(生灵数据缓存 {
@@ -615,7 +615,7 @@ mod tests {
     async fn test_野生快照只保留真实存在的技巧() {
         let mut 模板表 = HashMap::new();
         模板表.insert(
-            (1, "幼".to_string(), "基础".to_string()),
+            (1, 阶段::幼, "基础".to_string()),
             测试模板(1, vec![
                 技巧解锁条目 { 技巧id: 1, 解锁成长度: 0 },
                 技巧解锁条目 { 技巧id: 999, 解锁成长度: 0 },
