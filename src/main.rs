@@ -8,10 +8,7 @@ use semon::server::{服务器核心, 服务器配置};
 use semon::common::config::加载配置;
 
 #[cfg(feature = "client")]
-use semon::client::客户端应用;
-
-#[cfg(feature = "client")]
-use semon::client::加载自定义字体;
+use semon::client::客户端启动;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -69,29 +66,12 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "client")]
 async fn run_client() -> Result<(), Box<dyn std::error::Error>> {
-    info!("启动客户端图形界面...");
+    info!("启动客户端 (Bevy + bevy_egui)...");
 
     let 应用配置 = 加载配置();
-    let 客户端配置 = 应用配置.客户端;
+    let 配置 = 应用配置.客户端;
 
-    // 使用原生选项运行 eframe 应用
-    let 选项 = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([800.0, 600.0])
-            .with_min_inner_size([400.0, 300.0]),
-        ..Default::default()
-    };
-
-    // 在创建应用时加载字体
-    eframe::run_native(
-        "Semon 客户端",
-        选项,
-        Box::new(|cc| {
-            // 加载自定义字体
-            加载自定义字体(&cc.egui_ctx);
-            Ok(Box::new(客户端应用::新建(客户端配置)))
-        }),
-    )?;
+    客户端启动(&配置);
 
     Ok(())
 }
@@ -102,11 +82,12 @@ async fn run_hybrid() -> Result<(), Box<dyn std::error::Error>> {
     
     // 服务器配置
     let 应用配置 = 加载配置();
+    let 配置 = 应用配置.服务器;
     let 服务器配置 = 服务器配置 {
         监听地址: 应用配置.网络.完整地址(),
-        最大连接数: 应用配置.服务器.最大连接数,
-        心跳间隔: time::Duration::from_secs(应用配置.服务器.心跳间隔秒数),
-        连接超时: time::Duration::from_secs(应用配置.服务器.连接超时秒数),
+        最大连接数: 配置.最大连接数,
+        心跳间隔: time::Duration::from_secs(配置.心跳间隔秒数),
+        连接超时: time::Duration::from_secs(配置.连接超时秒数),
     };
     
     // 启动服务器任务
@@ -128,10 +109,12 @@ async fn run_hybrid() -> Result<(), Box<dyn std::error::Error>> {
     info!("等待服务器启动...");
     time::sleep(time::Duration::from_secs(2)).await;
     
-    // 启动客户端
-    info!("启动客户端...");
-    if let Err(e) = run_client().await {
-        error!("客户端运行失败: {}", e);
+    // 启动客户端（Bevy App::run() 会阻塞直到窗口关闭）
+    info!("启动客户端 (Bevy)...");
+    #[cfg(feature = "client")]
+    {
+        let 客户端配置 = 应用配置.客户端;
+        客户端启动(&客户端配置);
     }
     
     // 客户端已关闭，终止服务器

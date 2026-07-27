@@ -1,7 +1,9 @@
 #[cfg(feature = "client")]
-use eframe::{self, egui, Frame};
+use bevy::prelude::*;
 #[cfg(feature = "client")]
-use egui::{CentralPanel, Context, TextEdit, Color32};
+use bevy_egui::{EguiPlugin, EguiContexts};
+#[cfg(feature = "client")]
+use egui::{CentralPanel, TextEdit, Color32};
 use tokio::sync::mpsc;
 use log::info;
 use std::time::Duration;
@@ -13,7 +15,8 @@ use crate::common::types::{生灵实例, 技巧, 作用, 技巧类型, 精准度
 use crate::common::config::{客户端节配置, 已保存账号, 加密密码, 解密密码, 加载配置, 保存客户端配置};
 use crate::client::network_task::{GUI指令, 网络事件, 运行网络任务};
 
-// 应用程序状态
+// 应用程序状态 (Bevy Resource)
+#[derive(Resource)]
 pub struct 客户端应用 {
     // 登录相关
     邮箱: String,
@@ -724,193 +727,235 @@ impl Default for 客户端应用 {
     }
 }
 
+// =============================================================================
+// Bevy 集成：客户端启动入口 + UI 更新系统
+// =============================================================================
+
+/// 启动 Bevy 客户端应用，替代原来的 `eframe::run_native()`。
+///
+/// 此函数创建 Bevy App 并注册所有插件和系统后阻塞运行，直到窗口关闭。
+/// 网络任务（Tokio）在 `客户端应用::新建()` 时自动启动。
 #[cfg(feature = "client")]
-impl eframe::App for 客户端应用 {
-    fn update(&mut self, ctx: &Context, _frame: &mut Frame) {
-        // 禁用 label 文本选中
-        ctx.style_mut(|s| s.interaction.selectable_labels = false);
+pub fn 客户端启动(配置: &客户端节配置) {
+    let 客户端配置 = 配置.clone();
 
-        // 轮询网络消息
-        self.轮询网络消息(ctx);
+    App::new()
+        // ── Bevy 核心插件 ──
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Semon 客户端".into(),
+                resolution: (800.0, 600.0).into(),
+                ..default()
+            }),
+            ..default()
+        }))
+        // ── egui 集成 ──
+        .add_plugins(EguiPlugin)
+        // ── 应用状态（替代 eframe::App）──
+        .insert_resource(客户端应用::新建(客户端配置))
+        // ── 系统调度 ──
+        .add_systems(Startup, 加载字体系统)
+        .add_systems(Update, ui更新系统)
+        .run();
+}
 
-        // 熔断冷却期间每秒触发重绘，确保倒计时更新
-        if self.熔断冷却剩余.is_some() {
-            ctx.request_repaint_after(Duration::from_secs(1));
-        }
+/// Bevy Startup System：在 Bevy 启动后加载自定义字体到 egui Context。
+#[cfg(feature = "client")]
+fn 加载字体系统(mut contexts: EguiContexts) {
+    let ctx = contexts.ctx_mut();
+    crate::client::fonts::加载自定义字体(ctx);
+}
 
-        // 顶部菜单栏
-        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("文件", |ui| {
-                    if ui.button("设置").clicked() {
-                        self.当前页面 = 页面类型::设置页;
-                        ui.close();
+/// Bevy Update System：替代原 `eframe::App::update()`。
+///
+/// 每帧执行：轮询网络消息 → 渲染菜单栏 → 按页面类型分发 → 弹窗层。
+/// 所有页面渲染函数保持不变（仍接收 `&mut egui::Ui`）。
+#[cfg(feature = "client")]
+fn ui更新系统(mut contexts: EguiContexts, mut app: ResMut<客户端应用>) {
+    let ctx = contexts.ctx_mut();
+
+    // 禁用 label 文本选中
+    ctx.style_mut(|s| s.interaction.selectable_labels = false);
+
+    // 轮询网络消息
+    app.轮询网络消息(ctx);
+
+    // 熔断冷却期间每秒触发重绘，确保倒计时更新
+    if app.熔断冷却剩余.is_some() {
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
+    // ── 顶部菜单栏 ──
+    egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
+        egui::menu::bar(ui, |ui| {
+            ui.menu_button("文件", |ui| {
+                if ui.button("设置").clicked() {
+                    app.当前页面 = 页面类型::设置页;
+                    ui.close_menu();
+                }
+                if ui.button("退出").clicked() {
+                    std::process::exit(0);
+                }
+            });
+
+            if let 登录状态::已登录 = app.登录状态 {
+                if !app.显示昵称弹窗 {
+                ui.menu_button("导航", |ui| {
+                    if ui.button("主页").clicked() {
+                        app.当前页面 = 页面类型::主页;
+                        ui.close_menu();
                     }
-                    if ui.button("退出").clicked() {
-                        std::process::exit(0);
+                    if ui.button("个人中心").clicked() {
+                        app.当前页面 = 页面类型::个人中心;
+                        ui.close_menu();
+                    }
+                    if ui.button("生灵").clicked() {
+                        let _ = app.gui指令发送端.send(GUI指令::请求生灵列表);
+                        app.当前页面 = 页面类型::生灵列表;
+                        ui.close_menu();
+                    }
+                    if ui.button("携行队伍").clicked() {
+                        let _ = app.gui指令发送端.send(GUI指令::请求生灵列表);
+                        app.当前页面 = 页面类型::携行队伍管理;
+                        ui.close_menu();
+                    }
+                    if ui.button("搜索玩家").clicked() {
+                        app.当前页面 = 页面类型::玩家搜索;
+                        ui.close_menu();
+                    }
+                    if ui.button("星域探索").clicked() {
+                        app.当前页面 = 页面类型::星域探索;
+                        ui.close_menu();
                     }
                 });
+                }
+            }
 
-                if let 登录状态::已登录 = self.登录状态 {
-                    if !self.显示昵称弹窗 {
-                    ui.menu_button("导航", |ui| {
-                        if ui.button("主页").clicked() {
-                            self.当前页面 = 页面类型::主页;
-                            ui.close();
-                        }
-                        if ui.button("个人中心").clicked() {
-                            self.当前页面 = 页面类型::个人中心;
-                            ui.close();
-                        }
-                        if ui.button("生灵").clicked() {
-                            let _ = self.gui指令发送端.send(GUI指令::请求生灵列表);
-                            self.当前页面 = 页面类型::生灵列表;
-                            ui.close();
-                        }
-                        if ui.button("携行队伍").clicked() {
-                            let _ = self.gui指令发送端.send(GUI指令::请求生灵列表);
-                            self.当前页面 = 页面类型::携行队伍管理;
-                            ui.close();
-                        }
-                        if ui.button("搜索玩家").clicked() {
-                            self.当前页面 = 页面类型::玩家搜索;
-                            ui.close();
-                        }
-                        if ui.button("星域探索").clicked() {
-                            self.当前页面 = 页面类型::星域探索;
-                            ui.close();
-                        }
-                    });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let 登录状态::已登录 = app.登录状态 {
+                    if let Some(用户信息) = &app.用户信息 {
+                        ui.label(format!("欢迎, {}", 用户信息.昵称));
                     }
                 }
+            });
+        });
+    });
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let 登录状态::已登录 = self.登录状态 {
-                        if let Some(用户信息) = &self.用户信息 {
-                            ui.label(format!("欢迎, {}", 用户信息.昵称));
-                        }
+    // ── 主内容区域 ──
+    CentralPanel::default().show(ctx, |ui| {
+        match app.登录状态 {
+            登录状态::未登录 | 登录状态::登录失败 => {
+                if app.当前页面 == 页面类型::注册页 {
+                    app.渲染注册页面(ui);
+                } else {
+                    app.渲染登录页面(ui);
+                }
+            }
+            登录状态::登录中 => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(50.0);
+                    ui.spinner();
+                    ui.label("登录中，请稍候...");
+                });
+            }
+            登录状态::已登录 => {
+                // 如果有活跃战斗但不在战斗页面，强制跳转到战斗页面
+                if app.战斗状态.is_some() && app.当前页面 != 页面类型::战斗中 {
+                    app.当前页面 = 页面类型::战斗中;
+                }
+                match app.当前页面.clone() {
+                    页面类型::主页 => app.渲染主页(ui),
+                    页面类型::个人中心 => app.渲染个人中心(ui),
+                    页面类型::设置页 => app.渲染设置页(ui),
+                    页面类型::登录页 => app.渲染主页(ui),
+                    页面类型::注册页 => app.渲染注册页面(ui),
+                    页面类型::生灵列表 => app.渲染生灵列表页(ui),
+                    页面类型::生灵详情(实例id) => app.渲染生灵详情页(ui, 实例id),
+                    页面类型::携行队伍管理 => app.渲染携行队伍管理页(ui),
+                    页面类型::玩家搜索 => app.渲染玩家搜索页(ui),
+                    页面类型::PVE挑战 => app.渲染PVE挑战页(ui),
+                    页面类型::星域探索 => app.渲染星域探索页(ui),
+                    页面类型::战斗中 => app.渲染战斗主界面(ui),
+                }
+            }
+        }
+    });
+
+    // ── 昵称设置弹窗 ──
+    if app.显示昵称弹窗 {
+        egui::Window::new("设置昵称")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(280.0);
+                ui.label("请设置你的昵称（1-20 个字符）：");
+                ui.add_space(8.0);
+                ui.add(TextEdit::singleline(&mut app.昵称输入).hint_text("输入昵称").desired_width(240.0));
+                let 校验结果 = 校验昵称(&app.昵称输入);
+                if let Some(错误) = &校验结果 {
+                    ui.add_space(4.0);
+                    ui.colored_label(Color32::RED, *错误);
+                } else if let Some(错误) = &app.昵称错误消息 {
+                    ui.add_space(4.0);
+                    ui.colored_label(Color32::RED, 错误);
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let 可提交 = 校验结果.is_none() && !app.昵称输入.is_empty() && app.昵称输入.chars().count() <= 20;
+                    if ui.add_enabled(可提交, egui::Button::new("确认")).clicked() {
+                        let _ = app.gui指令发送端.send(GUI指令::设置昵称(app.昵称输入.clone()));
                     }
                 });
             });
-        });
-
-        // 主内容区域
-        CentralPanel::default().show(ctx, |ui| {
-            match self.登录状态 {
-                登录状态::未登录 | 登录状态::登录失败 => {
-                    if self.当前页面 == 页面类型::注册页 {
-                        self.渲染注册页面(ui);
-                    } else {
-                        self.渲染登录页面(ui);
-                    }
-                }
-                登录状态::登录中 => {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(50.0);
-                        ui.spinner();
-                        ui.label("登录中，请稍候...");
-                    });
-                }
-                登录状态::已登录 => {
-                    // 如果有活跃战斗但不在战斗页面，强制跳转到战斗页面
-                    if self.战斗状态.is_some() && self.当前页面 != 页面类型::战斗中 {
-                        self.当前页面 = 页面类型::战斗中;
-                    }
-                    match self.当前页面.clone() {
-                        页面类型::主页 => self.渲染主页(ui),
-                        页面类型::个人中心 => self.渲染个人中心(ui),
-                        页面类型::设置页 => self.渲染设置页(ui),
-                        页面类型::登录页 => self.渲染主页(ui),
-                        页面类型::注册页 => self.渲染注册页面(ui),
-                        页面类型::生灵列表 => self.渲染生灵列表页(ui),
-                        页面类型::生灵详情(实例id) => self.渲染生灵详情页(ui, 实例id),
-                        页面类型::携行队伍管理 => self.渲染携行队伍管理页(ui),
-                        页面类型::玩家搜索 => self.渲染玩家搜索页(ui),
-                        页面类型::PVE挑战 => self.渲染PVE挑战页(ui),
-                        页面类型::星域探索 => self.渲染星域探索页(ui),
-                        页面类型::战斗中 => self.渲染战斗主界面(ui),
-                    }
-                }
-            }
-        });
-
-        // 昵称设置弹窗
-        if self.显示昵称弹窗 {
-            egui::Window::new("设置昵称")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.set_width(280.0);
-                    ui.label("请设置你的昵称（1-20 个字符）：");
-                    ui.add_space(8.0);
-                    ui.add(TextEdit::singleline(&mut self.昵称输入).hint_text("输入昵称").desired_width(240.0));
-                    // 实时校验昵称
-                    let 校验结果 = 校验昵称(&self.昵称输入);
-                    if let Some(错误) = &校验结果 {
-                        ui.add_space(4.0);
-                        ui.colored_label(Color32::RED, *错误);
-                    } else if let Some(错误) = &self.昵称错误消息 {
-                        ui.add_space(4.0);
-                        ui.colored_label(Color32::RED, 错误);
-                    }
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        let 可提交 = 校验结果.is_none() && !self.昵称输入.is_empty() && self.昵称输入.chars().count() <= 20;
-                        if ui.add_enabled(可提交, egui::Button::new("确认")).clicked() {
-                            let _ = self.gui指令发送端.send(GUI指令::设置昵称(self.昵称输入.clone()));
-                        }
-                    });
-                });
-        }
-
-        // 初始生灵选择弹窗
-        if self.显示初始生灵弹窗 {
-            egui::Window::new("选择你的初始生灵")
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.set_width(320.0);
-                    ui.label("欢迎来到生灵世界，请选择你的第一只生灵伙伴：");
-                    ui.add_space(12.0);
-
-                    let 选项 = [
-                        (1u32, "妙蛙种子", "木属相，擅长吸取和毒粉"),
-                        (2, "小火龙", "火属相，擅长火焰攻击和剑舞"),
-                        (3, "杰尼龟", "水属相，擅长水系攻击和防御"),
-                        (69, "皮卡丘", "雷属相，速度快，擅长电击"),
-                    ];
-
-                    let 已禁用 = self.初始生灵选择中;
-                    for (编号, 名称, 描述) in 选项 {
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if ui.add_enabled(!已禁用, egui::Button::new(名称).min_size(egui::vec2(80.0, 0.0))).clicked() {
-                                self.初始生灵选择中 = true;
-                                let _ = self.gui指令发送端.send(GUI指令::选择初始生灵(编号));
-                            }
-                            ui.label(描述);
-                        });
-                    }
-
-                    if self.初始生灵选择中 {
-                        ui.add_space(8.0);
-                        ui.label("正在获取生灵...");
-                    }
-                    if let Some(错误) = &self.生灵错误消息 {
-                        ui.add_space(4.0);
-                        ui.colored_label(Color32::RED, 错误.as_str());
-                    }
-                });
-        }
-
-        // 挑战邀请弹窗（任务 7.10）
-        self.渲染挑战邀请弹窗(ctx);
-
-        // 战斗结束弹窗（任务 7.9）
-        self.渲染战斗结束弹窗(ctx);
     }
+
+    // ── 初始生灵选择弹窗 ──
+    if app.显示初始生灵弹窗 {
+        egui::Window::new("选择你的初始生灵")
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_width(320.0);
+                ui.label("欢迎来到生灵世界，请选择你的第一只生灵伙伴：");
+                ui.add_space(12.0);
+
+                let 选项 = [
+                    (1u32, "妙蛙种子", "木属相，擅长吸取和毒粉"),
+                    (2, "小火龙", "火属相，擅长火焰攻击和剑舞"),
+                    (3, "杰尼龟", "水属相，擅长水系攻击和防御"),
+                    (69, "皮卡丘", "雷属相，速度快，擅长电击"),
+                ];
+
+                let 已禁用 = app.初始生灵选择中;
+                for (编号, 名称, 描述) in 选项 {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!已禁用, egui::Button::new(名称).min_size(egui::vec2(80.0, 0.0))).clicked() {
+                            app.初始生灵选择中 = true;
+                            let _ = app.gui指令发送端.send(GUI指令::选择初始生灵(编号));
+                        }
+                        ui.label(描述);
+                    });
+                }
+
+                if app.初始生灵选择中 {
+                    ui.add_space(8.0);
+                    ui.label("正在获取生灵...");
+                }
+                if let Some(错误) = &app.生灵错误消息 {
+                    ui.add_space(4.0);
+                    ui.colored_label(Color32::RED, 错误.as_str());
+                }
+            });
+    }
+
+    // 挑战邀请弹窗（任务 7.10）
+    app.渲染挑战邀请弹窗(ctx);
+
+    // 战斗结束弹窗（任务 7.9）
+    app.渲染战斗结束弹窗(ctx);
 }
 
 impl 客户端应用 {

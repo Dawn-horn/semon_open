@@ -6,7 +6,7 @@ edition = "2024"
 [features]
 default = ["server", "client"]
 server = []
-client = ["dep:eframe", "dep:egui"]
+client = ["dep:bevy", "dep:bevy_egui", "dep:egui"]
 hybrid = ["server", "client"]
 
 [dependencies]
@@ -34,9 +34,12 @@ rand = "0.8"
 rayon = "1.10"
 chrono = "0.4"
 
-# GUI
-eframe = { version = "0.33", optional = true }
-egui = { version = "0.33", optional = true }
+# Game Engine (replaces eframe)
+bevy = { version = "0.15", optional = true, default-features = true }
+bevy_egui = { version = "0.33", optional = true }
+egui = { version = "0.31", optional = true }
+
+# Data import
 calamine = "0.34.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
