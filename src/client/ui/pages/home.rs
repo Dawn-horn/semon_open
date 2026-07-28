@@ -15,6 +15,7 @@ pub fn on_enter_主页(
         opacity: 0.85,
         time_offset: 0.0,
         pulse_freq: 2.0,
+        time: 0.0,
     });
     let 蓝材质 = materials.add(霓虹材质 {
         辉光颜色: NEON_BLUE_LINEAR,
@@ -22,6 +23,7 @@ pub fn on_enter_主页(
         opacity: 0.85,
         time_offset: 1.0,
         pulse_freq: 3.0,
+        time: 0.0,
     });
     let 粉材质 = materials.add(霓虹材质 {
         辉光颜色: NEON_PINK_LINEAR,
@@ -29,6 +31,7 @@ pub fn on_enter_主页(
         opacity: 0.85,
         time_offset: 2.0,
         pulse_freq: 1.5,
+        time: 0.0,
     });
 
     commands

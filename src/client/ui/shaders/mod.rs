@@ -17,6 +17,8 @@ pub struct 霓虹材质 {
     pub time_offset: f32,
     #[uniform(0)]
     pub pulse_freq: f32,
+    #[uniform(0)]
+    pub time: f32,
 }
 
 impl UiMaterial for 霓虹材质 {
@@ -36,5 +38,18 @@ pub struct 霓虹材质Plugin;
 impl Plugin for 霓虹材质Plugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiMaterialPlugin::<霓虹材质>::default());
+        app.add_systems(Update, 时间同步系统);
+    }
+}
+
+/// 每帧将 `Time<Real>::elapsed_secs()` 写入所有霓虹材质实例的 `time` 字段，
+/// 使 WGSL shader 中的呼吸脉冲动画与真实时间同步。
+fn 时间同步系统(
+    time: Res<Time<Real>>,
+    mut materials: ResMut<Assets<霓虹材质>>,
+) {
+    let t = time.elapsed_secs();
+    for (_id, material) in materials.iter_mut() {
+        material.time = t;
     }
 }
