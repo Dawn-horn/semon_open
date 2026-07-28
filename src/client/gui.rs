@@ -914,6 +914,13 @@ impl Default for 客户端应用 {
 /// 网络任务（Tokio）在 `客户端应用::新建()` 时自动启动。
 #[cfg(feature = "client")]
 pub fn 客户端启动(配置: &客户端节配置) {
+    #[cfg(feature = "new-ui")]
+    {
+        crate::client::ui::启动新UI(配置);
+        return;
+    }
+    #[cfg(not(feature = "new-ui"))]
+    {
     let 客户端配置 = 配置.clone();
 
     App::new()
@@ -946,6 +953,7 @@ pub fn 客户端启动(配置: &客户端节配置) {
         .add_event::<crate::client::audio::BgmEvent>()
         .add_systems(Update, crate::client::audio::音频播放系统.after(ui更新系统))
         .run();
+    }
 }
 
 /// Bevy Startup System：在 Bevy 启动后加载自定义字体到 egui Context。

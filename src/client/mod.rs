@@ -6,6 +6,8 @@ mod fonts;
 mod battle_anim;
 #[cfg(feature = "client")]
 mod audio;
+#[cfg(feature = "new-ui")]
+pub mod ui;
 pub mod network_task;
 
 #[cfg(feature = "client")]

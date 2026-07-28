@@ -1,0 +1,48 @@
+use crate::client::gui::登录状态;
+use crate::client::network_task::{GUI指令, 网络事件};
+use bevy::prelude::*;
+use tokio::sync::mpsc;
+
+/// mpsc 通道句柄（从 `客户端应用::新建()` 逻辑移植）
+#[derive(Resource)]
+pub struct 网络通道 {
+    pub gui指令发送端: mpsc::UnboundedSender<GUI指令>,
+    pub 网络事件接收端: mpsc::UnboundedReceiver<网络事件>,
+}
+
+/// 全局会话状态
+#[derive(Resource)]
+pub struct 会话数据 {
+    pub 会话令牌: Option<String>,
+    pub 登录状态: 登录状态,
+    pub 熔断冷却剩余: Option<u64>,
+}
+
+/// 服务器连接配置
+#[derive(Resource)]
+pub struct 服务器配置 {
+    pub 地址: String,
+}
+
+/// 登录表单输入（Phase 1 预留字段，Phase 2+ egui overlay 读写）
+#[derive(Resource)]
+pub struct 登录输入数据 {
+    pub 邮箱: String,
+    pub 密码: String,
+    pub 记住登录: bool,
+}
+
+/// 登录页 UI 状态（错误消息等）
+#[derive(Resource)]
+pub struct 登录页面数据 {
+    pub 登录状态: 登录状态,
+    pub 错误消息: Option<String>,
+}
+
+/// Phase 1 占位动画状态（Phase 4 战斗页激活）
+#[derive(Resource)]
+pub struct 动画状态 {
+    pub 总帧数: u32,
+    pub 当前帧索引: u32,
+    pub 帧累计时间: f32,
+}
