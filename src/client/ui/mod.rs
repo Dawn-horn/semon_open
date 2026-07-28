@@ -1,4 +1,6 @@
+use bevy::asset::Assets;
 use bevy::prelude::*;
+use bevy::text::Font;
 use tokio::sync::mpsc;
 
 use crate::client::network_task::{GUI指令, 网络事件, 运行网络任务};
@@ -53,27 +55,38 @@ pub fn 启动新UI(配置: &客户端节配置) {
         (配置.默认用户名.clone(), String::new(), false)
     };
 
-    App::new()
-        // ── Bevy 核心插件（Vulkan 后端 + Fifo）──
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Semon 客户端".into(),
-                resolution: (800.0, 600.0).into(),
-                present_mode: bevy::window::PresentMode::Fifo,
-                ..default()
-            }),
+    let mut app = App::new();
+    // ── Bevy 核心插件（Vulkan 后端 + Fifo）──
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Semon 客户端".into(),
+            resolution: (800.0, 600.0).into(),
+            present_mode: bevy::window::PresentMode::Fifo,
             ..default()
-        }).set(bevy::render::RenderPlugin {
-            render_creation: bevy::render::settings::WgpuSettings {
-                backends: Some(bevy::render::settings::Backends::VULKAN),
-                ..default()
-            }.into(),
+        }),
+        ..default()
+    }).set(bevy::render::RenderPlugin {
+        render_creation: bevy::render::settings::WgpuSettings {
+            backends: Some(bevy::render::settings::Backends::VULKAN),
             ..default()
-        }))
-        // ── 霓虹 UiMaterial ──
-        .add_plugins(shaders::霓虹材质Plugin)
-        // ── 页面状态机 ──
-        .init_state::<UiPage>()
+        }.into(),
+        ..default()
+    }));
+    // ── 霓虹 UiMaterial ──
+    app.add_plugins(shaders::霓虹材质Plugin);
+
+    // ── 构建期同步加载字体（必须在 init_state 之前，因 OnEnter(主页) 立即触发）──
+    {
+        let 字体数据: &[u8] =
+            include_bytes!("../../../fonts/HarmonyOS_SansSC_Semibold.ttf");
+        let 字体 = Font::try_from_bytes(字体数据.to_vec())
+            .expect("无法解析嵌入字体 HarmonyOS_SansSC_Semibold.ttf");
+        let handle = app.world_mut().resource_mut::<Assets<Font>>().add(字体);
+        app.insert_resource(字体句柄 { 默认: handle });
+    }
+
+    // ── 页面状态机 ──
+    app.init_state::<UiPage>()
         // ── Resource 插入 ──
         .insert_resource(网络通道 {
             gui指令发送端: gui发送端,
@@ -102,7 +115,7 @@ pub fn 启动新UI(配置: &客户端节配置) {
             帧累计时间: 0.0,
         })
         // ── 页面 System 注册 ──
-        .add_systems(Startup, (初始化相机, 加载字体).chain())
+        .add_systems(Startup, 初始化相机)
         .add_systems(OnEnter(UiPage::登录页), pages::on_enter_登录页)
         .add_systems(OnExit(UiPage::登录页), pages::on_exit_登录页)
         .add_systems(OnEnter(UiPage::主页), pages::on_enter_主页)
@@ -134,13 +147,6 @@ pub fn 启动新UI(配置: &客户端节配置) {
 /// ═══════════════════════════════════════════
 fn 初始化相机(mut commands: Commands) {
     commands.spawn(Camera2d);
-}
-
-/// 加载 HarmonyOS_SansSC_Semibold.ttf → 写入 字体句柄 Resource，
-/// 之后所有 Bevy UI Text 系统均通过此 Resource 获取字体 Handle。
-fn 加载字体(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let handle: Handle<Font> = asset_server.load("fonts/HarmonyOS_SansSC_Semibold.ttf");
-    commands.insert_resource(字体句柄 { 默认: handle });
 }
 
 fn 网络桥接系统(
