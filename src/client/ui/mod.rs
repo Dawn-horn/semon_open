@@ -102,6 +102,7 @@ pub fn 启动新UI(配置: &客户端节配置) {
             帧累计时间: 0.0,
         })
         // ── 页面 System 注册 ──
+        .add_systems(Startup, 初始化相机)
         .add_systems(OnEnter(UiPage::登录页), pages::on_enter_登录页)
         .add_systems(OnExit(UiPage::登录页), pages::on_exit_登录页)
         .add_systems(OnEnter(UiPage::主页), pages::on_enter_主页)
@@ -124,6 +125,17 @@ pub fn 启动新UI(配置: &客户端节配置) {
 /// 消费 mpsc channel 中的 网络事件 → 写入 Resource。
 /// Phase 1 处理 5 种核心事件，其余打印日志后丢弃。
 /// ═══════════════════════════════════════════
+/// ═══════════════════════════════════════════
+/// Startup System：初始化 Camera2d
+///
+/// Bevy 内置 bevy_ui 渲染管线需要至少一个 Camera 将 UI 绘制到屏幕上。
+/// 若不添加此 Camera，所有 UI 元素虽存在但永不渲染，并持续输出
+/// WARN: "No camera found to render UI to"，最终导致窗口退出。
+/// ═══════════════════════════════════════════
+fn 初始化相机(mut commands: Commands) {
+    commands.spawn(Camera2d);
+}
+
 fn 网络桥接系统(
     mut 会话数据: ResMut<会话数据>,
     mut 登录页面数据: ResMut<登录页面数据>,

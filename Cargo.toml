@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["server", "client", "tls"]
+default = ["server", "client", "tls", "new-ui"]
 server = []
 client = ["dep:bevy", "dep:bevy_egui", "dep:egui", "dep:fundsp", "dep:simple-easing"]
 hybrid = ["server", "client"]
