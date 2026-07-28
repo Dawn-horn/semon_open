@@ -102,7 +102,7 @@ pub fn 启动新UI(配置: &客户端节配置) {
             帧累计时间: 0.0,
         })
         // ── 页面 System 注册 ──
-        .add_systems(Startup, 初始化相机)
+        .add_systems(Startup, (初始化相机, 加载字体).chain())
         .add_systems(OnEnter(UiPage::登录页), pages::on_enter_登录页)
         .add_systems(OnExit(UiPage::登录页), pages::on_exit_登录页)
         .add_systems(OnEnter(UiPage::主页), pages::on_enter_主页)
@@ -134,6 +134,13 @@ pub fn 启动新UI(配置: &客户端节配置) {
 /// ═══════════════════════════════════════════
 fn 初始化相机(mut commands: Commands) {
     commands.spawn(Camera2d);
+}
+
+/// 加载 HarmonyOS_SansSC_Semibold.ttf → 写入 字体句柄 Resource，
+/// 之后所有 Bevy UI Text 系统均通过此 Resource 获取字体 Handle。
+fn 加载字体(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let handle: Handle<Font> = asset_server.load("fonts/HarmonyOS_SansSC_Semibold.ttf");
+    commands.insert_resource(字体句柄 { 默认: handle });
 }
 
 fn 网络桥接系统(

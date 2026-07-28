@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use crate::client::ui::components::{主页根, 交互按钮};
+use crate::client::ui::resources::字体句柄;
 use crate::client::ui::shaders::霓虹材质;
 use crate::client::ui::theme::*;
 
@@ -7,7 +8,10 @@ use crate::client::ui::theme::*;
 pub fn on_enter_主页(
     mut commands: Commands,
     mut materials: ResMut<Assets<霓虹材质>>,
+    字体句柄: Res<字体句柄>,
 ) {
+    let 字体 = 字体句柄.默认.clone();
+
     // 预创建三种霓虹材质实例
     let 氰材质 = materials.add(霓虹材质 {
         辉光颜色: NEON_CYAN_LINEAR,
@@ -54,6 +58,7 @@ pub fn on_enter_主页(
             parent.spawn((
                 Text::new("Semon 客户端"),
                 TextFont {
+                    font: 字体.clone(),
                     font_size: FONT_H1,
                     ..default()
                 },
@@ -65,22 +70,19 @@ pub fn on_enter_主页(
             ));
 
             // ── 按钮 1: 前往设置页（霓虹 CYAN） ──
-            spawn_霓虹按钮(parent, 氰材质, "前往设置页", |parent| {
-                parent.spawn(交互按钮);
-            });
+            spawn_霓虹按钮(parent, 氰材质, "前往设置页", &字体, true);
 
             // ── 按钮 2: 前往登录页（霓虹 BLUE） ──
-            spawn_霓虹按钮(parent, 蓝材质, "前往登录页", |parent| {
-                parent.spawn(交互按钮);
-            });
+            spawn_霓虹按钮(parent, 蓝材质, "前往登录页", &字体, true);
 
             // ── 按钮 3: 无操作（霓虹 PINK） ──
-            spawn_霓虹按钮(parent, 粉材质, "无操作", |_| {});
+            spawn_霓虹按钮(parent, 粉材质, "无操作", &字体, false);
 
             // ── 版本信息 ──
             parent.spawn((
                 Text::new("v0.1.0"),
                 TextFont {
+                    font: 字体,
                     font_size: FONT_BODY,
                     ..default()
                 },
@@ -94,11 +96,13 @@ pub fn on_enter_主页(
 }
 
 /// 生成单个霓虹按钮
+/// `可交互`=true 时在按钮实体上插入 `交互按钮` 标记，使 主页_交互系统 可以识别点击。
 fn spawn_霓虹按钮(
     parent: &mut ChildBuilder,
     材质: Handle<霓虹材质>,
     文字: &str,
-    附加组件: impl Fn(&mut ChildBuilder),
+    字体: &Handle<Font>,
+    可交互: bool,
 ) {
     let mut entity = parent.spawn((
         Button,
@@ -112,16 +116,19 @@ fn spawn_霓虹按钮(
         },
         BorderRadius::all(Val::Px(BUTTON_RADIUS)),
     ));
+    if 可交互 {
+        entity.insert(交互按钮);
+    }
     entity.with_children(|inner| {
         inner.spawn((
             Text::new(文字),
             TextFont {
+                font: 字体.clone(),
                 font_size: FONT_H3,
                 ..default()
             },
             TextColor(TEXT_PRIMARY),
         ));
-        附加组件(inner);
     });
 }
 

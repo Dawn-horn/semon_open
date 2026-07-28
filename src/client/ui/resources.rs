@@ -46,3 +46,9 @@ pub struct 动画状态 {
     pub 当前帧索引: u32,
     pub 帧累计时间: f32,
 }
+
+/// 全局字体句柄 — 强制所有 Bevy UI Text 使用 HarmonyOS_SansSC_Semibold.ttf
+#[derive(Resource)]
+pub struct 字体句柄 {
+    pub 默认: Handle<Font>,
+}

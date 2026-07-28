@@ -1,9 +1,11 @@
 use bevy::prelude::*;
 use crate::client::ui::components::登录页根;
+use crate::client::ui::resources::字体句柄;
 use crate::client::ui::theme::*;
 
 /// State::登录页 进入时调用 — spawn 空骨架页面
-pub fn on_enter_登录页(mut commands: Commands) {
+pub fn on_enter_登录页(mut commands: Commands, 字体句柄: Res<字体句柄>) {
+    let 字体 = 字体句柄.默认.clone();
     commands
         .spawn((
             登录页根,
@@ -21,6 +23,7 @@ pub fn on_enter_登录页(mut commands: Commands) {
             parent.spawn((
                 Text::new("登录页"),
                 TextFont {
+                    font: 字体,
                     font_size: FONT_H1,
                     ..default()
                 },
