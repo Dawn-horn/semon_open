@@ -38,6 +38,6 @@ pub fn on_exit_登录页(
     q_login: Query<Entity, With<登录页根>>,
 ) {
     for entity in &q_login {
-        commands.entity(entity).despawn_descendants().despawn();
+        commands.entity(entity).despawn_children().despawn();
     }
 }

@@ -10,3 +10,6 @@
 
 # OS generated files
 Thumbs.db
+
+# Agent workspace memory (not part of the repo)
+/.workbuddy

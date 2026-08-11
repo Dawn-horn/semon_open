@@ -488,6 +488,7 @@ mod tests {
                 },
                 服务器: 服务器节配置::default(),
                 客户端: 客户端节配置::default(),
+                tls: crate::common::tls::Tls配置::default(),
             };
             let 期望地址 = 配置.网络.完整地址();
             // 服务器监听地址和客户端连接地址均应等于配置中的完整地址

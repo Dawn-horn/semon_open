@@ -854,6 +854,7 @@ mod tests {
                 会话令牌: if 成功 { Some(令牌.clone()) } else { None },
                 服务器时间: 时间戳,
                 携行队伍: vec![],
+                重连令牌: None,
             };
 
             if resp.成功 {

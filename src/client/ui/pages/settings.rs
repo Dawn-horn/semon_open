@@ -38,6 +38,6 @@ pub fn on_exit_设置页(
     q_settings: Query<Entity, With<设置页根>>,
 ) {
     for entity in &q_settings {
-        commands.entity(entity).despawn_descendants().despawn();
+        commands.entity(entity).despawn_children().despawn();
     }
 }

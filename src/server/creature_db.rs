@@ -157,7 +157,7 @@ impl 生灵数据缓存 {
                             // 解析 TOML 数组格式的技巧列表
                             match toml::from_str::<toml::Value>(&技巧列表字符串) {
                                 Ok(toml::Value::Table(表)) => {
-                                    if let Some(toml::Value::Array(数组)) = 表.values().next() {
+                                    if let Some(数组) = 表.get("条目").and_then(|v| v.as_array()) {
                                         数组.iter().filter_map(|v| {
                                             let 技巧id = v.get("技巧id").or_else(|| v.get("skill_id"))
                                                 .and_then(|v| v.as_integer()).map(|v| v as u32)?;
@@ -298,6 +298,33 @@ pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, 效果�
     }
 }
 
+/// 参数定义数据使用中文裸键（如 `[[参数]]`、`名称 = ...`），而 TOML 规范要求裸键仅含 ASCII。
+/// 解析前将非 ASCII 裸键统一加引号，兼容既有数据与测试，且与键序无关。
+fn 规范化参数定义toml(原始: &str) -> String {
+    let mut 结果 = String::with_capacity(原始.len() + 16);
+    for 行 in 原始.lines() {
+        let 修剪 = 行.trim_start();
+        if 修剪.starts_with("[[") && 修剪.ends_with("]]") {
+            // [[参数]] -> [["参数"]]
+            let 键 = &修剪[2..修剪.len() - 2];
+            结果.push_str(&format!("[[\"{}\"]]\n", 键));
+        } else if let Some(等号位) = 修剪.find('=') {
+            let 键 = 修剪[..等号位].trim();
+            let 值 = 修剪[等号位 + 1..].trim();
+            if 键.chars().any(|c| !c.is_ascii()) {
+                结果.push_str(&format!("\"{}\" = {}\n", 键, 值));
+            } else {
+                结果.push_str(行);
+                结果.push('\n');
+            }
+        } else {
+            结果.push_str(行);
+            结果.push('\n');
+        }
+    }
+    结果
+}
+
 /// 加载 v2 格式作用模板（每行一种效果，参数定义按 TOML [[参数]] 解析）
 fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模板定义> {
     let mut 语句 = match 连接.prepare(
@@ -335,9 +362,10 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
                 let 参数列表: Vec<效果参数定义> = if 参数定义字符串.is_empty() {
                     Vec::new()
                 } else {
-                    match toml::from_str::<toml::Value>(&参数定义字符串) {
+                    let 规范化字符串 = 规范化参数定义toml(&参数定义字符串);
+                    match toml::from_str::<toml::Value>(&规范化字符串) {
                         Ok(toml::Value::Table(表)) => {
-                            if let Some(toml::Value::Array(数组)) = 表.values().next() {
+                            if let Some(数组) = 表.get("参数").and_then(|v| v.as_array()) {
                                 数组.iter().filter_map(|v| {
                                     let 名称 = v.get("名称")
                                         .and_then(|n| n.as_str())

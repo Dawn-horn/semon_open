@@ -98,7 +98,7 @@ pub fn on_enter_主页(
 /// 生成单个霓虹按钮
 /// `可交互`=true 时在按钮实体上插入 `交互按钮` 标记，使 主页_交互系统 可以识别点击。
 fn spawn_霓虹按钮(
-    parent: &mut ChildBuilder,
+    parent: &mut ChildSpawnerCommands,
     材质: Handle<霓虹材质>,
     文字: &str,
     字体: &Handle<Font>,
@@ -112,9 +112,9 @@ fn spawn_霓虹按钮(
             height: Val::Px(BUTTON_HEIGHT),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(Val::Px(BUTTON_RADIUS)),
             ..default()
         },
-        BorderRadius::all(Val::Px(BUTTON_RADIUS)),
     ));
     if 可交互 {
         entity.insert(交互按钮);
@@ -173,6 +173,6 @@ pub fn on_exit_主页(
     q_home: Query<Entity, With<主页根>>,
 ) {
     for entity in &q_home {
-        commands.entity(entity).despawn_descendants().despawn();
+        commands.entity(entity).despawn_children().despawn();
     }
 }

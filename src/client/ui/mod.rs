@@ -60,7 +60,7 @@ pub fn 启动新UI(配置: &客户端节配置) {
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Semon 客户端".into(),
-            resolution: (800.0, 600.0).into(),
+            resolution: bevy::window::WindowResolution::new(800, 600),
             present_mode: bevy::window::PresentMode::Fifo,
             ..default()
         }),
@@ -126,8 +126,8 @@ pub fn 启动新UI(配置: &客户端节配置) {
         // ── 网络桥接（PreUpdate，先于所有 UI System）──
         .add_systems(PreUpdate, 网络桥接系统)
         // ── 音频（fundsp 程序化合成）──
-        .add_event::<SfxEvent>()
-        .add_event::<BgmEvent>()
+        .add_message::<SfxEvent>()
+        .add_message::<BgmEvent>()
         .add_systems(Update, 音频播放系统.after(pages::主页_交互系统))
         .run();
 }

@@ -22,7 +22,7 @@
 //!     添加 bevy_spritesheet 精灵动画
 //! ```
 
-use egui::{Color32, Pos2};
+use bevy_egui::egui::{self, Color32, Pos2};
 use rand::Rng;
 use std::time::Instant;
 

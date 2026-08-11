@@ -212,10 +212,10 @@ pub enum BgmId { 大厅, 战斗 }
 // Bevy Events
 // =============================================================================
 
-#[derive(Event)]
+#[derive(Message)]
 pub struct SfxEvent(pub SfxId);
 
-#[derive(Event)]
+#[derive(Message)]
 pub struct BgmEvent(pub BgmId);
 
 // =============================================================================
@@ -378,8 +378,8 @@ impl SfxId {
 pub fn 音频播放系统(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    mut sfx_events: EventReader<SfxEvent>,
-    mut bgm_events: EventReader<BgmEvent>,
+    mut sfx_events: MessageReader<SfxEvent>,
+    mut bgm_events: MessageReader<BgmEvent>,
     mut current_bgm: Local<Option<(BgmId, Entity)>>,
 ) {
     // ── SFX ──

@@ -7,7 +7,7 @@ use bevy::window::PresentMode;
 #[cfg(feature = "client")]
 use bevy_egui::{EguiPlugin, EguiContexts};
 #[cfg(feature = "client")]
-use egui::{CentralPanel, TextEdit, Color32};
+use bevy_egui::egui::{self, CentralPanel, TextEdit, Color32};
 use tokio::sync::mpsc;
 use log::info;
 use std::time::Duration;
@@ -929,7 +929,7 @@ pub fn 客户端启动(配置: &客户端节配置) {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Semon 客户端".into(),
-                resolution: (800.0, 600.0).into(),
+                resolution: bevy::window::WindowResolution::new(800, 600),
                 present_mode: PresentMode::Fifo,
                 ..default()
             }),
@@ -949,8 +949,8 @@ pub fn 客户端启动(配置: &客户端节配置) {
         .add_systems(Startup, 加载字体系统)
         .add_systems(Update, ui更新系统)
         // ── 音频（fundsp 程序化合成）──
-        .add_event::<crate::client::audio::SfxEvent>()
-        .add_event::<crate::client::audio::BgmEvent>()
+        .add_message::<crate::client::audio::SfxEvent>()
+        .add_message::<crate::client::audio::BgmEvent>()
         .add_systems(Update, crate::client::audio::音频播放系统.after(ui更新系统))
         .run();
     }
@@ -959,7 +959,7 @@ pub fn 客户端启动(配置: &客户端节配置) {
 /// Bevy Startup System：在 Bevy 启动后加载自定义字体到 egui Context。
 #[cfg(feature = "client")]
 fn 加载字体系统(mut contexts: EguiContexts) {
-    let ctx = contexts.ctx_mut();
+    let ctx = contexts.ctx_mut().expect("无法获取 egui 上下文");
     crate::client::fonts::加载自定义字体(ctx);
 }
 
@@ -971,10 +971,10 @@ fn 加载字体系统(mut contexts: EguiContexts) {
 fn ui更新系统(
     mut contexts: EguiContexts,
     mut app: ResMut<客户端应用>,
-    mut sfx_writer: EventWriter<SfxEvent>,
-    mut bgm_writer: EventWriter<BgmEvent>,
+    mut sfx_writer: MessageWriter<SfxEvent>,
+    mut bgm_writer: MessageWriter<BgmEvent>,
 ) {
-    let ctx = contexts.ctx_mut();
+    let ctx = contexts.ctx_mut().expect("无法获取 egui 上下文");
 
     // 禁用 label 文本选中
     ctx.style_mut(|s| s.interaction.selectable_labels = false);
@@ -1022,10 +1022,10 @@ fn ui更新系统(
 
     // 发射排队中的音频事件
     for sfx_id in app.待发送音效.drain(..) {
-        sfx_writer.send(SfxEvent(sfx_id));
+        sfx_writer.write(SfxEvent(sfx_id));
     }
     for bgm_id in app.待发送Bgm.drain(..) {
-        bgm_writer.send(BgmEvent(bgm_id));
+        bgm_writer.write(BgmEvent(bgm_id));
     }
 
     // 熔断冷却期间每秒触发重绘，确保倒计时更新

@@ -4,7 +4,7 @@
 //! 此函数由 `src/client/gui.rs::加载字体系统` 调用。
 
 use rust_embed::RustEmbed;
-use egui::FontDefinitions;
+use bevy_egui::egui::{self, FontDefinitions};
 
 #[derive(RustEmbed)]
 #[folder = "fonts/"]

@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
+use bevy::shader::ShaderRef;
 
 /// 霓虹描边材质 — 自定义 UiMaterial
 ///
