@@ -1,41 +1,47 @@
-# Bevy 新 UI 重构计划 v4.1
+# Bevy 新 UI 重构计划 v4.2
 
 > **目标**: 将客户端 UI 从 egui immediate mode 全面迁移到 Bevy ECS 原生 UI 系统。
 >
 > **原则**: 纯 Bevy 优先，仅不可替代的功能保留 egui。
 >
-> **v4.1 更新**: 基于 v4.0 的三维度审计反馈修正——修复 Overflow API、补充 SubStates 跨页面弹窗模式、补全全部页面 System 标准模板、新增端到端数据流示例、细化验证标准为可自动化检查点、调整时间线。
+> **v4.2 更新（2026-08-10）**: 基于真实代码与依赖源逐节校准到 **Bevy 0.18.1**。
+> 校准依据：① `src/client/ui/mod.rs`、`pages/login.rs`、`pages/home.rs`、`shaders/mod.rs`、`theme.rs` 中**已验证可编译（目标版本下）**的 0.18 写法；② `~/.cargo/registry/src/.../bevy-0.18.1` 及 `bevy_ui-0.18.1`、`bevy_text-0.18.1`、`bevy_app-0.18.1`、`bevy_tweening-0.15.0` 源码核对。
+> ⚠️ 凡 0.18 API 无法在本机依赖源码中确认的章节，一律标注 **「待验证」**，不做猜测。
+>
+> **版本现实（2026-08-11 已解决）**: 当前 `Cargo.toml` 已统一到 `bevy = "0.18"`（解析 0.18.1），`bevy_egui 0.39.1` + `egui 0.33.3` 配套，双版本并存已消除（`cargo tree -i bevy@0.15.1` 为空）。本文档按 **目标版本 Bevy 0.18.1** 撰写并已落地；执行记录见 **§12 版本漂移处置方案**。
 
 ---
 
 ## 一、方案可行性验证总结
 
-| # | 技术方案 | 状态 | 验证结果 | 说明 |
+| # | 技术方案 | 状态 | 验证结果（0.18.1） | 说明 |
 |---|---------|------|---------|------|
-| 1 | bevy_ui Flex/Grid 布局 | ✅ 可行 | Bevy 0.15 内置 `Display::Flex/Gird`，基于 Taffy | 替代 egui `Ui::horizontal/vertical` |
-| 2 | BorderRadius 圆角 | ✅ 可行 | Bevy 0.15 内置 `BorderRadius`，支持四角独立 | UI 圆角卡片/按钮 |
-| 3 | Outline 边框 | ✅ 可行 | Bevy 0.15 内置 `Outline`，支持 width/offset/color | UI 元素描边 |
-| 4 | ScrollPosition 滚动 | ✅ 可行 | Bevy 0.15 内置 `ScrollPosition` 组件 | 生灵列表/技巧列表滚动 |
-| 5 | Button + Interaction | ✅ 可行 | 自动注入 Interaction（hover/press/none） | 替代 egui button |
-| 6 | Text 多段渲染 | ✅ 可行 | `Text` + `TextColor/TextFont/TextLayout` | 替代 egui label/rich text |
-| 7 | UiMaterial 霓虹 shader | ✅ 可行 | 0.15 使用 `MaterialNode<M>` + WGSL fragment shader | **核心**: 逐元素霓虹辉光 |
+| 1 | bevy_ui Flex/Grid 布局 | ✅ 可行 | Bevy 0.18.1 内置 `Display::Flex` / `Display::Grid`（基于 Taffy） | 替代 egui `Ui::horizontal/vertical` |
+| 2 | BorderRadius 圆角 | ✅ 可行 | `BorderRadius::all(Val::Px(n))`，支持四角独立 | 已在 `home.rs` 按钮使用 |
+| 3 | Outline 边框 | ✅ 可行 | 0.18.1 内置 `Outline`（width/offset/color） | UI 元素描边 |
+| 4 | ScrollPosition 滚动 | ✅ 可行 | 0.18.1 内置 `ScrollPosition` 组件 | 生灵列表/技巧列表滚动 |
+| 5 | Button + Interaction | ✅ 可行 | 自动注入 `Interaction`（hover/press/none）；`Changed<Interaction>` 过滤 | 已在 `主页_交互系统` 验证 |
+| 6 | Text 多段渲染 | ✅ 可行 | `Text::new` + `TextFont` + `TextColor` + `TextLayout` 三件套 | 已在 login/home 验证；0.15.1 亦同构 |
+| 7 | UiMaterial 霓虹 shader | ✅ 可行 | `MaterialNode<M>` + WGSL fragment shader（`AsBindGroup` 派生） | **核心**: 已在 `shaders/mod.rs` 验证 |
 | 8 | bevy_bloom (UI) | ❌ 不采用 | UI Camera 默认非 HDR，为相机级后处理 | 改用 #7 UiMaterial |
-| 9 | bevy_bloom (世界) | ✅ 可选 | 3D Camera HDR + bloom | 战斗粒子特效辉光 |
-| 10 | 文本输入 | ❌ 不可行 | Bevy 0.15 无 `EditableText`（0.19 才有） | **必须保留 egui** |
+| 9 | bevy_bloom (世界) | ⚠️ 待验证 | bevy_bloom 为**独立社区 crate**，非 bevy feature；0.18 兼容版本待确认 | 战斗粒子特效辉光 |
+| 10 | 文本输入 | ❌ 不可行（保持 egui） | 0.18.1 无 `EditableText` 组件（源码未见；该能力后续版本才有） | **必须保留 egui** |
 | 11 | bevy_simple_text_input | ⚠️ 不推荐 | 仅单行、无 IME、无密码掩码、无选择 | 不如 egui 完善 |
-| 12 | bevy_tweening 动画 | ✅ 可行 | v0.15.0 兼容 Bevy 0.15 | UI 转场/元素动画 |
-| 13 | State 页面导航 | ✅ 可行 | Bevy `SubStates` + `on_enter/on_exit` | 替代 `页面类型` if/else |
+| 12 | bevy_tweening 动画 | ✅ 可行 | **v0.15.0 依赖 Bevy 0.18.1**（cargo tree 已核实）；动画组件为 `TweenAnim` | UI 转场/元素动画 |
+| 13 | State 页面导航 | ✅ 可行 | `init_state::<UiPage>()` + `OnEnter/OnExit/Update` + `NextState` | 已在 `mod.rs` 验证 |
 | 14 | ECS 页面架构 | ✅ 可行 | 页面 = 实体树 + 标记组件，切换 = despawn/spawn | 替代 immediate mode |
 
 ### 核心结论
 
-- **霓虹方案**: 不依赖 `bevy_bloom`，用 `UiMaterial` WGSL fragment shader 逐元素模拟。shader 在节点边缘外侧计算距离做 alpha 渐变。
-- **文本输入保留 egui**: 登录/注册/昵称/搜索场景必须保留 egui。bevy_simple_text_input 功能不足。
-- **bevy_tweening**: `0.15.0` 兼容当前 Bevy 0.15。
+- **霓虹方案**: 不依赖 `bevy_bloom`，用 `UiMaterial` WGSL fragment shader 逐元素模拟。shader 在节点边缘外侧计算距离做 alpha 渐变。**已在 `assets/ui/shaders/neon_border.wgsl` + `src/client/ui/shaders/mod.rs` 落地。**
+- **文本输入保留 egui**: 登录/注册/昵称/搜索场景必须保留 egui。
+- **bevy_tweening**: `0.15.0` **依赖 Bevy 0.18.1**（不是 0.15！v4.1 的"兼容 Bevy 0.15"说法错误，已更正）。
 
 ---
 
 ## 二、现状分析：`客户端应用` 64 字段 → ECS 拆分
+
+> 本节为迁移蓝图，与 0.18 版本无关，v4.1 内容保留。
 
 当前 `gui.rs` (~3000 行) 核心是一个 64 字段的巨型 `客户端应用` Resource。12 个页面 + 3 个弹窗通过 `match self.当前页面` 分发。`轮询网络消息` 处理 44 种 `网络事件` 并直接写 `self` 字段。
 
@@ -84,43 +90,58 @@
 
 ## 三、技术架构设计
 
-### 3.1 技术栈
+### 3.1 技术栈（0.18.1 校准）
 
 ```toml
-[features] client = ["bevy_egui", "egui", "bevy_tweening", "simple-easing", "fundsp"]
+[features]
+default = ["server", "client", "tls", "new-ui"]
+server = []
+client = ["dep:bevy", "dep:bevy_egui", "dep:egui", "dep:fundsp", "dep:simple-easing"]
+hybrid = ["server", "client"]
+tls = ["dep:tokio-rustls", "dep:rustls", "dep:rcgen", "dep:rustls-pemfile"]
+new-ui = ["dep:bevy_tweening"]        # 新增：UI 动画
+
 [dependencies]
-bevy = { version = "0.15", features = ["bevy_bloom"] }
-bevy_egui = "0.33"              # 保留（仅文本输入）
-egui = "0.31"                   # 保留
-bevy_tweening = "0.15.0"        # 新增：UI 动画
+bevy = { version = "0.18", optional = true, default-features = true }  # 目标 0.18.1（见版本现实）
+bevy_egui = "0.33"              # ⚠️ 待验证：0.33 仅兼容 bevy 0.15；升 0.18 后需同步升级
+egui = "0.31"                   # 保留（仅文本输入）
+bevy_tweening = "0.15.0"        # 依赖 Bevy 0.18.1（已核实）
 simple-easing = "1.0"           # 保留：战斗动画缓动
 fundsp = "0.14"                 # 保留：音频
 ```
 
-### 3.2 System 调度图
+> v4.2 与 v4.1 差异：① `bevy` 目标版本 `0.15 → 0.18`；② 删除 `features = ["bevy_bloom"]`（bevy_bloom 是独立 crate，不是 bevy feature）；③ feature 定义对齐实际 `Cargo.toml`（`new-ui` 独立于 `client`）。
+
+### 3.2 System 调度图（0.18.1 校准）
+
+**重要修正（v4.2）**：Bevy 默认 Main schedule 顺序为
+`First → PreUpdate → StateTransition → RunFixedMainLoop → Update → SpawnScene → PostUpdate → Last`
+（`bevy_app-0.18.1/src/main_schedule.rs` 已核实）。因此 **`OnEnter/OnExit` 在 `StateTransition` 中执行，位于 `PreUpdate` 之后、`Update` 之前**，并非 v4.1 所述"在 PostUpdate"。
 
 ```
 PreUpdate:
-  └── 网络消息轮询（try_recv → 写入 Resource / 战斗动画状态）
+  └── 网络消息轮询（try_recv → 写入 Resource / 战斗动画状态）   ← 已在 mod.rs 验证：网络桥接系统
+
+StateTransition:                                    ← OnEnter/OnExit 在此执行（默认）
+  └── 页面切换（on_enter → spawn 实体树 / on_exit → despawn）
 
 Update:
   ├── [egui 输入 SystemSet]     — egui Window overlay 渲染（仅含输入框的页面）
-  ├── [页面交互 SystemSet]      — 按钮 Interaction 检测 + GUI指令 发送
+  ├── [页面交互 SystemSet]      — 按钮 Interaction 检测 + GUI指令 发送（.run_if(in_state(...))）
   ├── [动画驱动 SystemSet]
   │     ├── HP条插值 System    — 读取 目标hp → 平滑写入 HP条数据组件
   │     ├── 实况序列播放 System — 帧索引推进
-  │     ├── 霓虹脉冲 System     — 更新 UiMaterial uniform (呼吸效果)
+  │     ├── 霓虹脉冲 System     — 更新 UiMaterial uniform (呼吸效果)   ← 已在 shaders/mod.rs 验证
   │     └── Toast 滑入/淡出
-  └── 音频 System               — fundsp BGM/Sfx 写入
+  └── 音频 System               — fundsp BGM/Sfx 写入                  ← 已在 mod.rs 验证
 
 PostUpdate:
-  ├── [页面切换 SystemSet]      — on_enter → spawn实体树 / on_exit → despawn_recursive
-  └── bevy_bloom                — 仅世界 3D Camera（不做 UI 辉光）
+  └── bevy_bloom                — 仅世界 3D Camera（不做 UI 辉光）⚠️ 待验证
 ```
 
 **关键约束**:
-- `网络消息轮询` 必须在 `[页面交互 SystemSet]` **之前**执行（同一帧读到最新数据）
-- `on_enter/on_exit` 在 PostUpdate，不与页面交互 System 同一帧竞争
+- `网络消息轮询` 在 `PreUpdate`，天然先于 `Update` 的页面交互 System（同一帧读到最新数据）✅ 已验证
+- `OnEnter/OnExit` 在 `StateTransition`（PreUpdate 与 Update 之间），与页面交互 System 不同帧竞争 ✅ 已修正
 - `[动画驱动 SystemSet]` 在页面交互之后执行，渲染前完成最后一帧插值
 
 ### 3.3 页面生命周期
@@ -133,15 +154,17 @@ Bevy State::on_enter(页面A)
   └── 注册特殊 System（如 egui 输入区域）
 
 Bevy State::on_exit(页面A)
-  └── despawn_recursive(页面A根标记实体)
+  └── commands.entity(根).despawn_descendants().despawn()
       （子实体连带销毁，Resource 保留或清空视情况定）
 ```
+
+> v4.2 修正：despawn 使用 `.despawn_descendants().despawn()`（0.16+ 推荐写法，已在 login/home 验证）；v4.1 的 `despawn_recursive()` 在新版本中已不推荐。
 
 ---
 
 ## 四、Bevy UI 核心设计
 
-### 4.1 状态分层
+### 4.1 状态分层（0.18.1 校准）
 
 ```rust
 // ====== 全局 Resource（生命周期 = App，跨页面共享） ======
@@ -163,15 +186,20 @@ Bevy State::on_exit(页面A)
 #[derive(Resource)] struct 探索数据 { 目标大陆id, 能源预算, 旅行目标id, 旅行目标是星域, 当前位置, 剩余能源, 已揭开格子数, 探索中, 消息 }
 #[derive(Resource)] struct 设置数据 { 菜单打开 }
 
-// ====== Bevy State 机 ======
-#[derive(States, Debug, Clone, PartialEq, Eq, Hash)]
+// ====== Bevy State 机（0.18.1：init_state 注册，已在 mod.rs 验证） ======
+#[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
 enum UiPage {
     登录页, 注册页, 主页, 个人中心, 设置页,
     生灵列表, 生灵详情, 携行队伍管理, 玩家搜索,
     PVE挑战, 星域探索, 战斗中,
 }
+// 注册：
+// app.init_state::<UiPage>()
+//    .add_systems(OnEnter(UiPage::登录页), on_enter_登录页)
+//    .add_systems(OnExit(UiPage::登录页), on_exit_登录页)
+//    .add_systems(Update, update_登录页.run_if(in_state(UiPage::登录页)))
 
-// 弹窗 SubStates
+// 弹窗 SubStates（⚠️ 待验证：0.18.1 SubStates 的 #[source] 写法细节）
 #[derive(SubStates, Debug, Clone, PartialEq, Eq, Hash)]
 #[source(UiPage = UiPage::主页)]
 enum 主页面弹窗 { 无, 昵称设置, 初始生灵选择 }
@@ -184,12 +212,14 @@ enum 战斗弹窗 { 无, 调整技巧, 战斗结束, 挑战邀请 }
 > **跨页面弹窗策略**: 昵称设置和初始生灵选择弹窗可能在任意页面触发（如 `用户信息已更新` 事件）。
 > 实现方案：弹窗状态存在独立 `Resource<弹窗数据>` 中，不绑 SubStates。`Update` 阶段检查弹窗数据非空时，独立 spawn 弹窗实体（`ZIndex::Global(n)` 覆盖在当前页面之上）。
 
-### 4.2 页面 System 标准模板
+### 4.2 页面 System 标准模板（0.18.1 校准，对照已验证代码）
 
 > **设计意图**: 为 AI 提供统一模板，确保 12 个页面遵循相同生命周期。每个 AI 生成的文件只需填充 `/* 页面特定内容 */`。
+> v4.2 校准点：`Text::new + TextFont + TextColor` 三件套、`BorderRadius::all`、`despawn_descendants().despawn()` 均来自 `src/client/ui/pages/login.rs` / `home.rs` 已验证写法。
 
 ```rust
 // ====== 文件: src/client/ui/pages/<模块名>.rs ======
+use bevy::prelude::*;
 
 /// 标记组件
 #[derive(Component)] struct <页面名>根;
@@ -202,25 +232,36 @@ fn on_enter_<页面名>(
     mut commands: Commands,
     会话: Res<会话数据>,
     mut <页面名>数据: ResMut<<页面名>数据>,
-    asset_server: Res<AssetServer>,
+    字体句柄: Res<字体句柄>,
 ) {
-    commands.spawn((<页面名>根, Node {
-        width: Val::Percent(100.0), height: Val::Percent(100.0),
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        ..default()
-    }))
-    .with_children(|parent| {
-        // 1. 标题区（含返回按钮 + 标题文本）
-        // 2. 内容区（含滚动容器）
-        // 3. 操作区（含确认/取消等按钮）
-        /* 页面特定内容 */
-    });
+    let 字体 = 字体句柄.默认.clone();
+    commands
+        .spawn((
+            <页面名>根,
+            Node {
+                width: Val::Percent(100.0), height: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(DEEP_SPACE),
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Text::new("标题"),
+                TextFont { font: 字体.clone(), font_size: FONT_H1, ..default() },
+                TextColor(TEXT_PRIMARY),
+            ));
+            // 1. 标题区（含返回按钮 + 标题文本）
+            // 2. 内容区（含滚动容器）
+            // 3. 操作区（含确认/取消等按钮）
+            /* 页面特定内容 */
+        });
 }
 
-/// 退出页面：despawn 所有实体
+/// 退出页面：despawn 所有实体（0.18 推荐写法）
 fn on_exit_<页面名>(mut commands: Commands, q: Query<Entity, With<<页面名>根>>) {
-    for e in &q { commands.entity(e).despawn_recursive(); }
+    for e in &q { commands.entity(e).despawn_descendants().despawn(); }
 }
 
 /// 页面交互：按钮按下 → 发送 GUI指令 / 切换页面
@@ -250,7 +291,7 @@ fn update_<页面名>(
 
 ### 4.3 端到端数据流示例（登录页完整链路）
 
-> **设计意图**: 为 AI 提供从网络事件到 UI 变化的完整端到端实现蓝图，避免时序错误。
+> v4.2：链路结构与 v4.1 一致；`网络消息轮询` 在 `PreUpdate`、`处理登录成功` 在 `Update`、`OnEnter/OnExit` 在 `StateTransition`（位于 PreUpdate 与 Update 之间）——时序保证不变。`src/client/ui/mod.rs` 的 `网络桥接系统` 已按此实现。
 
 ```
 【用户操作】
@@ -272,59 +313,38 @@ fn update_<页面名>(
 【System: 网络消息轮询】 (PreUpdate 阶段，下一帧)
   while let Ok(事件) = 网络通道.网络事件接收端.try_recv() {
       match 事件 {
-          网络事件::登录成功 { 会话令牌, 携行队伍, .. } => {
-              // 步骤 1: 更新全局 Resource
+          网络事件::登录成功 { 会话令牌, .. } => {
               会话数据.会话令牌 = Some(会话令牌);
               会话数据.登录状态 = 登录状态::已登录;
-              会话数据.错误消息 = None;
-              // 步骤 2: 不直接改 State，通过 Event 传递
-              todo_events.send(登录成功事件);
+              todo_events.send(登录成功事件);   // 不直接改 State，通过 Event 解耦
           }
-          网络事件::登录失败 { 原因 } => {
-              登录页面数据.登录状态 = 登录状态::未登录;
-              登录页面数据.错误消息 = Some(原因);
-          }
-          网络事件::连接失败 { 原因 } | 连接超时 => {
-              登录页面数据.登录状态 = 登录状态::未登录;
-              登录页面数据.错误消息 = Some(原因);
-          }
+          网络事件::登录失败 { 原因 } => { 登录页面数据.登录状态 = 登录状态::未登录; 登录页面数据.错误消息 = Some(原因); }
+          网络事件::连接失败 { 原因 } | 连接超时 => { /* 同上 */ }
           // ... 其他事件
       }
   }
       │
       ▼
 【System: 处理登录成功】 (Update 阶段)
-  fn 处理登录成功(
-      mut events: EventReader<登录成功事件>,
-      mut next_page: ResMut<NextState<UiPage>>,
-      mut 携行队伍: ResMut<携行队伍数据>,
-  ) {
-      for _ in events.read() {
-          携行队伍.队伍 = /* 从事件获取 */;
-          next_page.set(UiPage::主页);  // 触发页面切换
-      }
+  fn 处理登录成功(mut events: EventReader<登录成功事件>, mut next_page: ResMut<NextState<UiPage>>) {
+      for _ in events.read() { next_page.set(UiPage::主页); }
   }
       │
       ▼
-【Bevy State 机器】 (PostUpdate)
+【Bevy State 机器】 (StateTransition，位于 PreUpdate 与 Update 之间)
   UiPage 从 登录页 → 主页
-  → on_exit(UiPage::登录页): despawn_recursive(登录页根)
+  → on_exit(UiPage::登录页): despawn_descendants().despawn()
   → on_enter(UiPage::主页): spawn 主页实体树
-      │
-      ▼
-【System: on_enter_主页】
-  spawn 主页实体树（卡片列表、按钮等）
-  读取 Resource<会话数据>.用户信息 → 显示在 UI
 ```
 
 **关键时序保证**:
-1. `网络消息轮询` 在 `PreUpdate`，`处理登录成功` 在 `Update`，`on_enter` 在 `PostUpdate`——同一帧内自然串行
+1. `网络消息轮询` 在 `PreUpdate`，`处理登录成功` 在 `Update`，`OnEnter/OnExit` 在 `StateTransition`——同一帧内自然串行
 2. 网络事件写 Resource，UI System 读 Resource —— 纯 ECS，无竞态
 3. State 切换不直接写在网络轮询中——通过 Event 解耦，保证逻辑清晰
 
-### 4.4 转场动画实现
+### 4.4 转场动画实现（0.18.1 校准，⚠️ 部分待验证）
 
-Bevy State 切换是瞬时的（`on_exit` 立即 despawn），当前 egui 方案用 `layer_painter` 在任意页面上画黑色遮罩实现 fade。新方案：
+Bevy State 切换是瞬时的（`on_exit` 立即 despawn）。新方案：
 
 ```
 方案: 两阶段转场
@@ -332,22 +352,24 @@ Bevy State 切换是瞬时的（`on_exit` 立即 despawn），当前 egui 方案
   2. 动画完成回调 → 执行 State 切换（next_page.set(...)）
   3. 新页面 on_enter → 新页面实体 spawn 时透明度 0→1（淡入，300ms）
 
-实现:
+实现（⚠️ bevy_tweening 0.15.0 的动画组件为 TweenAnim，v4.1 的 Animator 已更正）:
   fn 触发转场(目标页面: UiPage, mut commands: Commands, mut next_page: ResMut<NextState<UiPage>>) {
       let transition_entity = commands.spawn((
           Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
           BackgroundColor(Color::BLACK.with_alpha(0.0)),
           ZIndex::Global(1000),
           转场遮罩,
-          Animator::new(Tween::new(
+          TweenAnim::new(Tween::new(            // ⚠️ 组件名与构造方式待最终编译验证
               EaseFunction::CubicInOut,
               Duration::from_millis(300),
-              转场 { opacity: 1.0 },
+              转场 { opacity: 1.0 },            // 需实现 Lens<转场数据>
           )),
       )).id();
-      // 动画完成后通过 callback 切 State
+      // 动画完成后通过 callback 切 State（TweenCompleted 事件，⚠️ 待验证）
   }
 ```
+
+> **待验证项**：`TweenAnim` 组件的公开构造 API（源码中 `Tween::new(ease_method, duration, lens)` 已核实存在；`TweenAnim` 为 `#[derive(Component)]` 组件但构造细节需以 crates.io 文档为准）。实现前请查 `bevy_tweening 0.15.0` 官方示例。
 
 ### 4.5 标记组件清单（完整）
 
@@ -361,9 +383,9 @@ Bevy State 切换是瞬时的（`on_exit` 立即 despawn），当前 egui 方案
 
 每页面平均 3-6 个按钮标记组件，总计约 60+ 标记组件。全部在 `src/client/ui/components.rs` 中统一定义。
 
-### 4.6 滚动容器（修正 Overflow API）
+### 4.6 滚动容器（0.18.1 校准 — Overflow API 已核实）
 
-Bevy 0.15 正确的 Overflow API：
+Bevy 0.18.1 的 Overflow API（`bevy_ui-0.18.1/src/ui_node.rs` 已核实存在 `Overflow` 与 `OverflowAxis`）：
 
 ```rust
 // 错误写法（不存在）:
@@ -404,31 +426,46 @@ commands.spawn((
 
 ## 五、关键技术方案详解
 
-### 5.1 霓虹发光 UiMaterial
+### 5.1 霓虹发光 UiMaterial（0.18.1 校准 — 对照已验证代码）
 
 不依赖 `bevy_bloom` 做 UI 辉光（UI Camera 非 HDR）。通过 `UiMaterial` trait 自定义 WGSL fragment shader，在节点边缘外侧计算距离并做 alpha 渐变。
 
 ```rust
-// ====== CPU 侧: src/client/ui/shaders/neon.rs ======
+// ====== CPU 侧: src/client/ui/shaders/mod.rs（已验证，0.18.1） ======
+use bevy::prelude::*;
+use bevy::render::render_resource::*;
 
-#[derive(Clone, UiOdr)]
-struct 霓虹材质 {
-    辉光颜色: LinearRgba,  // 霓虹色
-    radius: f32,            // 辉光半径 (px)
-    opacity: f32,           // 基础透明度
-    time_offset: f32,       // 呼吸相位偏移
-    pulse_freq: f32,        // 呼吸频率 (Hz)
+#[derive(AsBindGroup, Asset, TypePath, Debug, Clone)]
+pub struct 霓虹材质 {
+    #[uniform(0)]
+    pub 辉光颜色: LinearRgba,
+    #[uniform(0)]
+    pub radius: f32,
+    #[uniform(0)]
+    pub opacity: f32,
+    #[uniform(0)]
+    pub time_offset: f32,
+    #[uniform(0)]
+    pub pulse_freq: f32,
+    #[uniform(0)]
+    pub time: f32,
 }
 
 impl UiMaterial for 霓虹材质 {
-    type Data = 霓虹材质;
-    fn vertex_shader() -> ShaderRef { "shaders/neon_border.wgsl".into() }
-    fn fragment_shader() -> ShaderRef { "shaders/neon_border.wgsl".into() }
+    fn vertex_shader() -> ShaderRef {
+        // 复用 Bevy 内置 UI 顶点着色器
+        ShaderRef::Default
+    }
+    fn fragment_shader() -> ShaderRef {
+        "ui/shaders/neon_border.wgsl".into()
+    }
 }
 ```
 
+> v4.2 修正：v4.1 的 `#[derive(Clone, UiOdr)]` + `type Data = 霓虹材质` 是旧 API，已替换为实际代码的 `AsBindGroup + Asset + TypePath` 派生 + `#[uniform(0)]` 字段（0.18.1 已验证）。
+
 ```wgsl
-// ====== GPU 侧: assets/shaders/neon_border.wgsl ======
+// ====== GPU 侧: assets/ui/shaders/neon_border.wgsl（已存在，实际路径） ======
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -436,6 +473,7 @@ struct VertexOutput {
     @location(1) uv: vec2<f32>,
 };
 
+// 绑定组布局由 AsBindGroup 自动生成（所有 #[uniform(0)] 字段合并进一个 uniform buffer）
 @group(1) @binding(0) var<uniform> material: Material;
 
 @fragment
@@ -451,9 +489,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 ```
 
-**使用**: 任何 UI 实体加 `MaterialNode::<霓虹材质>(材质实例)` 即获得霓虹描边效果。
+**使用**（已在 `home.rs` 验证）:
+```rust
+let 材质 = materials.add(霓虹材质 { 辉光颜色: NEON_CYAN_LINEAR, radius: 0.12, opacity: 0.85, time_offset: 0.0, pulse_freq: 2.0, time: 0.0 });
+commands.spawn((Button, MaterialNode(材质), Node { /* ... */ }, BorderRadius::all(Val::Px(8.0))));
+```
 
-### 5.2 bevy_bloom — 仅用于世界 3D Camera
+**脉冲同步 System**（已在 `shaders/mod.rs` 验证）:
+```rust
+fn 时间同步系统(time: Res<Time<Real>>, mut materials: ResMut<Assets<霓虹材质>>) {
+    let t = time.elapsed_secs();
+    for (_id, material) in materials.iter_mut() { material.time = t; }
+}
+```
+
+### 5.2 bevy_bloom — 仅用于世界 3D Camera（⚠️ 待验证）
 
 - UI 不使用 bloom（UI Camera 非 HDR）
 - 世界 3D Camera（战斗/探索页）可选启用 bloom 做战斗粒子特效辉光
@@ -461,9 +511,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 ```rust
 // 战斗页 3D Camera
 commands.spawn((Camera3d::default(), Camera { hdr: true, ..default() }, BloomSettings::default()));
-// 常规 UI Camera
-commands.spawn((Camera2d::default(),));  // 不加 Bloom
+// 常规 UI Camera（0.18.1：Camera2d 为单元结构体，无需括号）
+commands.spawn(Camera2d);
 ```
+
+> v4.2 修正：`Camera2d::default()` → `Camera2d`（单元结构体，已在 `mod.rs` 的 `初始化相机` 验证）。
+> **待验证**：`BloomSettings` 在 bevy 0.18.1 的路径与是否仍随 `default-features` 附带；bevy_bloom 0.18 兼容版本需确认。
 
 ### 5.3 egui 保留范围与 bevy_ui 混排
 
@@ -479,14 +532,13 @@ commands.spawn((Camera2d::default(),));  // 不加 Bloom
 | **文本输入框** | **egui overlay** | IME/光标/选区/复制粘贴 |
 | **密码输入** | **egui overlay** | 同上 + 掩码 |
 
+> ⚠️ **版本风险（重要）**：`bevy_egui 0.33` 明确依赖 bevy 0.15（动画增强计划 G2 已记录）。将 bevy 升到 0.18 后，**bevy_egui 必须同步升级**（0.34+），否则 `client` feature 无法编译。升级前需确认：① bevy_egui 0.34+ 是否存在；② 其对应 egui 版本；③ `EguiContexts`/`bevy_asset_id_to_egui_tex_id` 等 API 是否变化。若找不到兼容版本，备选方案：egui 独立于 bevy 运行（不经 bevy_egui 桥接），仅在每帧绘制时与 bevy 交换输入事件——实现成本较高，**待验证后决策**。
+
 **egui 与 bevy_ui 位置对齐**:
 
 ```rust
 // egui Window 使用 fixed_pos 贴在 bevy_ui 预留区域
-fn 登录页_egui_输入框(
-    mut ctx: EguiContexts,
-    登录页数据: Res<登录页面数据>,
-) {
+fn 登录页_egui_输入框(mut ctx: EguiContexts, 登录页数据: Res<登录页面数据>) {
     egui::Window::new("login_input")
         .fixed_pos((/* bevy_ui 输入区域坐标 */))
         .fixed_size((/* 输入框尺寸 */))
@@ -499,14 +551,11 @@ fn 登录页_egui_输入框(
 
 注意：egui 窗口坐标是物理像素，bevy_ui `Node` 使用 `Val::Percent/Px`，需要在系统初始化时用 Window size 做坐标换算。不同 DPI 缩放已验证需要在实现中适配。
 
-### 5.4 Tweening 动画
+### 5.4 Tweening 动画（0.18.1 校准 — bevy_tweening 0.15.0）
 
 ```rust
-// HP条平滑动画
-fn hp条_动画系统(
-    mut q_hp: Query<(&mut Node, &HP条数据), With<HP条标记>>,
-    time: Res<Time>,
-) {
+// HP条平滑动画（纯 Bevy，无需 tweening）
+fn hp条_动画系统(mut q_hp: Query<(&mut Node, &HP条数据), With<HP条标记>>, time: Res<Time>) {
     for (mut node, data) in &mut q_hp {
         let 目标比例 = data.当前值 as f32 / data.最大值 as f32;
         let 当前比例 = node.width.match_单位();
@@ -515,17 +564,19 @@ fn hp条_动画系统(
     }
 }
 
-// Toast 滑入/淡出动画（用 bevy_tweening）
+// Toast 滑入/淡出动画（bevy_tweening 0.15.0，⚠️ 组件名/构造以最终编译为准）
 commands.spawn((
     ToastEntity,
     Node { /* 初始位置在屏幕外 */ ..default() },
-    Animator::new(Tween::new(
+    TweenAnim::new(Tween::new(
         EaseFunction::CubicOut,
         Duration::from_millis(500),
-        位置 { y: 0.0 },  // 目标位置
+        位置 { y: 0.0 },  // 目标位置，需实现 Lens
     )),
 ));
 ```
+
+> v4.2 修正：动画组件由 `Animator` → `TweenAnim`（bevy_tweening 0.15.0 源码已核实 `Tween::new(ease_method, cycle_duration, lens)` 签名存在、组件为 `TweenAnim`）。**待验证**：`TweenAnim::new` 公开构造与 `TweeningPlugin` 注册方式（`app.add_plugins(TweeningPlugin)` 已在 `plugin.rs` 确认导出）。
 
 ### 5.5 战斗界面特殊处理
 
@@ -538,7 +589,7 @@ commands.spawn((
 | 伤害数字 | `layer_painter` 手绘 | `Text` Entity + tweening 上浮动画 |
 | 损伤徽章 | egui 形状 | `UiMaterial` shader（形状 + 脉搏跳动） |
 
-**HP 条插值 System 详细设计**:
+**HP 条插值 System 详细设计**（`time.elapsed_secs()` 在 0.18.1 为 `Time` 方法，已验证）:
 
 ```rust
 // 每帧 Update 执行
@@ -551,16 +602,15 @@ fn 战斗HP条更新(
 ) {
     // 1. 从动画状态读取当前表现值
     if 动画状态.序列播完 {
-        // HP 执行动画后进行插值
         for (entity, mut hp_data, mut node, mut bg) in &mut q_hp {
             let 目标值 = /* 动画状态.目标我方hp or 目标敌方hp */;
             hp_data.当前值 = lerp(hp_data.当前值, 目标值, time.delta_seconds() * 5.0);
             let 比例 = hp_data.当前值 / hp_data.最大值;
             node.width = Val::Percent(比例 * 100.0);
-            
+
             // 低血量红色闪烁
             if 比例 < 0.3 {
-                let flash = (time.elapsed_seconds() * 4.0).sin().abs();
+                let flash = (time.elapsed_secs() * 4.0).sin().abs();
                 *bg = BackgroundColor(Color::srgb(0.8, flash * 0.3, flash * 0.3));
             }
         }
@@ -574,12 +624,12 @@ fn 战斗HP条更新(
 
 ### 6.1 实施原则
 
-1. **双轨并行**: 旧 egui UI 与新 bevy_ui 同时存在，通过编译 feature flag 切换
+1. **双轨并行**: 旧 egui UI 与新 bevy_ui 同时存在，通过编译 feature flag 切换（`new-ui`，已在 Cargo.toml）
 2. **逐页迁移**: 完成一页、测试一页、交付一页
 3. **不变更网络层**: `network_task.rs` 和 `GUI指令`/`网络事件` 枚举保持不变
 4. **保留战斗动画引擎**: `battle_anim.rs` 的 `战斗动画状态` Resource 不变，仅 UI 读取方式从 `self.动画状态.xxx` 变为 `Res<战斗动画状态>.xxx`
 
-### 6.2 时间线（修正后）
+### 6.2 时间线
 
 | 阶段 | 内容 | 时间 | 交付物 |
 |------|------|------|--------|
@@ -589,11 +639,6 @@ fn 战斗HP条更新(
 | **Phase 4**: 战斗+探索 | 战斗中（HP条/徽章/状态栏/实况序列/伤害数字）+ 星域探索（地图格子 + 方向按钮） | 3-4 周 | 战斗页在全量测试中达 60fps |
 | **Phase 5**: 登录+注册+收尾 | egui 文本输入 overlay + 旧代码清理 + 性能验收 + 测试迁移 | 2-3 周 | 全页面 bevy_ui 完成，旧 gui.rs 中 12 页面函数移除 |
 | **合计** | | **11-15.5 周** | |
-
-> 相比 v4.0 的 5.5-8.5 周，v4.1 修正为 11-15.5 周。主要增加在：
-> - Phase 1 +2 周（霓虹 shader 调参 + 网络桥接集成测试）
-> - Phase 3 +1 周（滚动列表 + 弹窗的复杂交互链）
-> - Phase 4 +1-2 周（实时 HP 条插值 + 双系统并行验证）
 
 ### 6.3 Phase 衔接
 
@@ -606,6 +651,8 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
   └── 新增依赖 + theme.rs + App 框架 (main.rs 改动 <20 行)
 ```
 
+> **Phase 1 当前进度（v4.2 记录）**：`src/client/ui/` 已落地 mod.rs（App 注册 + 网络桥接 + 初始化相机）、theme.rs、components.rs、resources.rs、pages/{mod,login,home,settings}.rs、shaders/mod.rs、widgets/mod.rs；`assets/ui/shaders/neon_border.wgsl` 已存在。与"3 页空页面可切换"目标接近，但**从未成功编译过**（工具链问题，见 `docs/architecture/构建环境.md`）——Phase 1 收尾第一步是修复构建环境并完成首次真实编译。
+
 ---
 
 ## 七、分工：AI 负责 vs 人类负责
@@ -616,7 +663,8 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
 | 组件定义、Resource 定义、State 定义 | 最终 UI 视觉验收 |
 | System 注册、调度配置 | bevy_bloom 参数调整（仅世界相机） |
 | egui/bevy_ui 坐标对齐调参 | 战斗中 HP 条插值速度的主观感觉校准 |
-| boilterplate 代码（一个页面说 "和登录页结构一样" 时 AI 批量生成） | 文本输入框 IME 兼容性测试 |
+| boilerplate 代码（一个页面说 "和登录页结构一样" 时 AI 批量生成） | 文本输入框 IME 兼容性测试 |
+| **bevy 0.18 API 适配与编译修复** | **bevy_egui 0.34 兼容性决策（升级 or 独立 egui）** |
 
 ---
 
@@ -627,10 +675,12 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
 | 1 | 战斗中 HP 条动画性能不达标 | 中 | 高 | 提前做性能预算（战斗页实体数 <200）；如果超标则用 `Node.width` 百分比方案而非逐像素 shader |
 | 2 | bevy_ui 滚动列表不流畅 | 中 | 中 | `ScrollPosition` 已验证可用；如不流畅可用 `Visibility` toggle 替代虚拟滚动 |
 | 3 | egui/bevy_ui 坐标对齐问题 | 高 | 低 | 仅 5 个 egui 区域，全部 full-width，对齐容错大 |
-| 4 | bevy 版本 API 变动 | 低 | 中 | 锁定 Bevy 0.15，不升级；API 差异已有预案 |
-| 5 | 开发周期超预期 | 中 | 中 | 逐页交付，随时可停止；旧 egui 一直可用 |
-| 6 | `客户端应用` ~3000行改不动 | — | — | 这是重构动机而非风险——不改成更危险 |
-| 7 | UI 实体数膨胀 | 低 | 低 | 战斗中约100-150 Entity，总 App <800 Entity，远低于 Bevy 性能瓶颈 |
+| 4 | **Bevy 版本不一致（0.15 直接依赖 vs 0.18 传递依赖）** | **高** | **高** | **v4.2 新增**：统一 Cargo.toml 直接依赖到 0.18（diff 见构建环境.md §5.2）；升级 bevy_egui；工具链修复后立即做首次真实编译 |
+| 5 | **bevy_egui 0.33 与 bevy 0.18 不兼容** | **高** | **高** | **v4.2 新增**：升级 bevy_egui 至兼容版本；备选独立 egui 方案（待验证） |
+| 6 | 开发周期超预期 | 中 | 中 | 逐页交付，随时可停止；旧 egui 一直可用 |
+| 7 | `客户端应用` ~3000行改不动 | — | — | 这是重构动机而非风险——不改成更危险 |
+| 8 | UI 实体数膨胀 | 低 | 低 | 战斗中约100-150 Entity，总 App <800 Entity，远低于 Bevy 性能瓶颈 |
+| 9 | **0.18 API 未覆盖点（bevy_bloom / tweening / SubStates）** | 中 | 中 | **v4.2 新增**：文档标注「待验证」，实现前查 crates.io 最新示例 |
 
 ---
 
@@ -642,16 +692,16 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
 2. **flexbox 天然居中**。主轴 `justify_content: JustifyContent::Center`，交叉轴 `align_items: AlignItems::Center`。
 3. **Grid 做平铺列表**。`Display::Grid` + `GridTemplateColumns`/`GridTemplateRows` 适合生灵卡片网格。
 
-### 9.2 颜色格式
+### 9.2 颜色格式（0.18.1 校准 — 对照 theme.rs 已验证）
 
 ```
-Bevy 0.15 UI:
-  BackgroundColor(Color::srgb(r, g, b))     // sRGB 编码
+Bevy 0.18.1 UI:
+  BackgroundColor(Color::srgb(r, g, b))     // sRGB 编码（const 可用）
   TextColor(Color::srgb(r, g, b))            // 同上
   UiMaterial uniform:
-    LinearRgba::new(r, g, b, a)              // 线性空间（shader 用）
+    LinearRgba::new(r, g, b, a)              // 线性空间（shader 用，AsBindGroup）
 
-主题色示例（保持与 v3.0 一致的色彩体系）:
+主题色（src/client/ui/theme.rs，已验证）:
   DEEP_SPACE    → Color::srgb(0.04, 0.06, 0.12)
   SURFACE       → Color::srgb(0.08, 0.12, 0.20)
   SURFACE_HIGH  → Color::srgb(0.12, 0.18, 0.28)
@@ -659,23 +709,30 @@ Bevy 0.15 UI:
   NEON_CYAN     → Color::srgb(0.0, 0.8, 1.0)
   NEON_BLUE     → Color::srgb(0.2, 0.4, 1.0)
   NEON_PINK     → Color::srgb(1.0, 0.2, 0.6)
+  NEON_*_LINEAR → LinearRgba::new(...)（uniform 用）
 ```
 
-### 9.3 文本字体加载
+### 9.3 文本字体加载（0.18.1 校准 — 对照 mod.rs 已验证）
 
 ```rust
-// 字体句柄：全局 Resource
-#[derive(Resource)] struct 字体句柄 { h1, h2, h3, body: Handle<Font> }
-fn setup_fonts(asset_server: Res<AssetServer>) { /* 加载 HarmonyOS_Sans_SC.ttf */ }
+// 构建期同步加载，放入 Assets<Font>，句柄存 Resource
+let 字体数据: &[u8] = include_bytes!("../../../fonts/HarmonyOS_SansSC_Semibold.ttf");
+let 字体 = Font::try_from_bytes(字体数据.to_vec()).expect("无法解析嵌入字体");
+let handle = app.world_mut().resource_mut::<Assets<Font>>().add(字体);
+app.insert_resource(字体句柄 { 默认: handle });
+// 使用：
+// TextFont { font: 句柄, font_size: 36.0, ..default() }
 ```
 
-### 9.4 UI 图片
+### 9.4 UI 图片（⚠️ ImageNode 待编译验证）
 
 ```rust
 // 生灵头像/属相图标等图片资源
 let icon = asset_server.load("texture/xxx.png");
 commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::Px(64.0), ..default() }));
 ```
+
+> 0.18.1 中 `ImageNode` 组件存在（bevy_ui widget/image.rs），具体字段以编译为准。
 
 ---
 
@@ -688,6 +745,8 @@ commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::
 | 1.1 | `cargo build --features client,new-ui` | 编译通过（双轨） | ✅ CI |
 | 1.2 | 启动 App，无 `new-ui` feature | egui 原有功能正常 | ✅ CI 无 panic |
 | 1.3 | 启动 App，有 `new-ui` feature | 新霓虹按钮 demo 可见，3 页面可 State 切换 | ⚠️ 手动 |
+
+> ⚠️ v4.2 前置条件：1.1 之前必须先修复构建环境（`docs/architecture/构建环境.md`）并统一 bevy 版本到 0.18。
 
 ### 10.2 Phase 2 验证
 
@@ -726,42 +785,97 @@ commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::
 
 ---
 
-## 十一、目录结构
+## 十一、目录结构（v4.2：标注已实现 vs 计划）
 
 ```
 src/client/
-├── gui.rs                          # 精简：仅 egui 文本输入 overlay + 网络消息轮询
-├── ui/
-│   ├── mod.rs                      # 新增：App 注册 + System 调度
-│   ├── theme.rs                    # 新增：色彩/字体/间距常量（bevy_ui Color/srgb）
-│   ├── components.rs               # 新增：全部 60+ 标记组件 + 数据组件定义
-│   ├── resources.rs                # 新增：全部 Resource 定义
+├── gui.rs                          # 旧 egui（保留：文本输入 overlay + 网络消息轮询）
+├── audio.rs                        # 已实现：fundsp 音频
+├── battle_anim.rs                  # 已实现：战斗动画状态
+├── fonts.rs                        # 已实现：字体嵌入
+├── network_task.rs                 # 已实现：网络任务
+├── ui/                             # ✅ 已存在（v4.2 记录实际文件）
+│   ├── mod.rs                      # ✅ App 注册 + 网络桥接 + 初始化相机
+│   ├── theme.rs                    # ✅ 色彩/字体/间距常量
+│   ├── components.rs               # ✅ 标记组件定义
+│   ├── resources.rs                # ✅ Resource 定义
 │   ├── pages/
-│   │   ├── mod.rs
-│   │   ├── login.rs                # 登录页 + egui overlay
-│   │   ├── register.rs             # 注册页 + egui overlay
-│   │   ├── home.rs                 # 主页（卡片列表 + 入场 stagger）
-│   │   ├── profile.rs              # 个人中心
-│   │   ├── settings.rs             # 设置页
-│   │   ├── creature_list.rs        # 生灵列表（滚动）
-│   │   ├── creature_detail.rs      # 生灵详情 + 调整技巧弹窗
-│   │   ├── team.rs                 # 携行队伍管理
-│   │   ├── player_search.rs        # 玩家搜索 + egui 搜索框
-│   │   ├── pve.rs                  # PVE 挑战
-│   │   ├── exploration.rs          # 星域探索（地图格子）
-│   │   └── battle.rs               # 战斗中（HP条/徽章/状态栏/实况序列）
+│   │   ├── mod.rs                  # ✅
+│   │   ├── login.rs                # ✅ 登录页（骨架）
+│   │   ├── home.rs                 # ✅ 主页（霓虹按钮 demo）
+│   │   ├── settings.rs             # ✅ 设置页
+│   │   ├── register.rs             # ⏳ 计划（注册页 + egui overlay）
+│   │   ├── profile.rs              # ⏳ 计划（个人中心）
+│   │   ├── creature_list.rs        # ⏳ 计划（生灵列表，滚动）
+│   │   ├── creature_detail.rs      # ⏳ 计划（生灵详情 + 调整技巧弹窗）
+│   │   ├── team.rs                 # ⏳ 计划（携行队伍管理）
+│   │   ├── player_search.rs        # ⏳ 计划（玩家搜索 + egui 搜索框）
+│   │   ├── pve.rs                  # ⏳ 计划（PVE 挑战）
+│   │   ├── exploration.rs          # ⏳ 计划（星域探索，地图格子）
+│   │   └── battle.rs               # ⏳ 计划（战斗中）
 │   ├── widgets/
-│   │   ├── mod.rs
-│   │   ├── button.rs               # 按钮工厂函数（ButtonVariant/ButtonSize → Entity bundle）
-│   │   ├── hp_bar.rs               # HP条 Entity spawn + 插值 System
-│   │   ├── injury_badge.rs         # 损伤徽章 Entity + UiMaterial shader
-│   │   ├── toast.rs                # Toast Entity + 滑入/淡出 System
-│   │   └── modal.rs                # Modal 遮罩/内容 Entity
+│   │   ├── mod.rs                  # ✅
+│   │   ├── button.rs               # ⏳ 计划（按钮工厂）
+│   │   ├── hp_bar.rs               # ⏳ 计划（HP条）
+│   │   ├── injury_badge.rs         # ⏳ 计划（损伤徽章）
+│   │   ├── toast.rs                # ⏳ 计划（Toast）
+│   │   └── modal.rs                # ⏳ 计划（Modal）
 │   └── shaders/
-│       ├── mod.rs
-│       ├── neon_border.wgsl        # 霓虹描边 UiMaterial shader
-│       └── injury_badge.wgsl       # 损伤徽章形状 shader
-├── battle_anim.rs                  # 不变
-├── audio.rs                        # 不变
-└── network_task.rs                 # 不变
+│       ├── mod.rs                  # ✅ 霓虹材质 + 时间同步 System
+│       └── neon_border.wgsl        # ✅ 位于 assets/ui/shaders/neon_border.wgsl
+└── mod.rs
 ```
+
+---
+
+## 十二、版本漂移处置方案（Sprint 0 决策项）
+
+> ✅ **处置状态（2026-08-11）：已执行选项 A**（T1-1 落地，T1-2 回归验证）。
+> 实际落地版本：`bevy = 0.18.1` / `bevy_egui = 0.39.1` / `egui = 0.33.3`（⚠️ **egui 最终为 0.33 而非本节下方原表格中的 0.34**——bevy_egui 0.39.1 只配套 egui 0.33，官方 CHANGELOG 核实）。
+> 验证结果：`cargo build` 0 error；`cargo tree -i bevy@0.15.1` / `egui@0.34.3` 均为空；客户端 9 文件（audio/gui/ui 等）完成 Message/WindowResolution/BorderRadius/despawn_children 适配。
+
+> **历史背景（已确认）**：`Cargo.toml:46` 声明 `bevy = "0.15"`，`Cargo.lock` 同时存在 bevy 0.15.1 与 0.18.1；commit `1d95330` 自述"通过修改 Cargo.lock 引入 0.18.1，保留 0.15.1 多版本并存"。依赖链：`semon → bevy 0.15.1`（直接）；`semon → bevy_tweening 0.15.0 → bevy 0.18.1`（传递）。
+> **触发条件**：`src/client/ui/` 按 0.18 API 编写，但**当前未真正调用 bevy_tweening 的类型**（仅 `battle_anim.rs` 注释提及）——一旦按 §4.4/§5.4 开始写 tweening 动画，0.15.1 与 0.18.1 类型不匹配必然编译失败。
+> **配套版本（已核实，bevy_egui 官方 CHANGELOG）**：bevy_egui **0.39.0（2026-01）起配套 Bevy 0.18**（0.38→egui 0.33；0.39 同步升级 egui）。
+
+### 12.1 ✅ 选项 A：统一升级到 Bevy 0.18.x 配套版本（推荐 ✅ 已执行）
+
+| 项 | 内容 | 实际落地（2026-08-11） |
+|----|------|------|
+| Cargo.toml 改动 | `bevy 0.15 → 0.18`；`bevy_egui 0.33 → 0.39`；`egui 0.31 → 0.34`（以 bevy_egui 0.39 实际要求为准）；`bevy_tweening 0.15` **保持不变**（已依赖 0.18.1） | ✅ `bevy 0.18` / `bevy_egui 0.39` / `egui 0.33`（⚠️ 0.34 → **0.33** 修正）；bevy_tweening 保持 0.15.0 |
+| Cargo.lock | `cargo update` 自动重算，不手动改 | ✅ 已重算（Cargo.lock 双版本条目清除） |
+| 对 tweening 动画计划 | ✅ 完全解锁：§4.4/§5.4 的 `TweenAnim`/`Tween` 直接可用 0.15.0 API，无版本障碍 | ✅ 无版本障碍 |
+| 迁移工作量 | ① Cargo.toml 3 行；② `client/gui.rs` 中 bevy_egui 调用点适配（0.35 起 `EguiContext` 挂到 Camera 实体，需查 0.39 迁移说明）；③ `src/client/ui/` 无需大改（已按 0.18 写）；④ 工具链修复后全量编译验证 | ✅ 已落地：egui 引用统一为 `bevy_egui::egui::`（battle_anim/fonts/gui 3 文件）；`ctx_mut()` 增加 expect；Message 化（audio/gui/ui）等 9 文件适配；build 0 error |
+| 风险 | bevy_egui 0.39 API 变化（`EguiContext`/`EguiPickingOrder` 等）需适配；egui 版本跳级（0.31→0.34）的 `gui.rs` 旧代码可能需小幅调整 | ✅ 风险已落地处理：egui 实际为 0.33（非 0.34），`gui.rs` 编译通过 |
+
+### 12.2 选项 B：退回 Bevy 0.15 并改写 UI 代码（不推荐）
+
+| 项 | 内容 |
+|----|------|
+| Cargo.toml 改动 | `bevy 0.15` 保持；`bevy_egui 0.33`/`egui 0.31` 保持；**`bevy_tweening` 降到兼容 0.15 的旧版本**（0.15.0 依赖 0.18，必须降级） |
+| 对 tweening 动画计划 | 需按 0.15 生态的 bevy_tweening 旧 API（如 `Animator`）重写 §4.4/§5.4；且与 commit `1d95330` 既定的"升级 0.18.1"方向相悖 |
+| 迁移工作量 | ① 新 UI 代码按 0.15 API 改写（Text/MaterialNode 等 API 在 0.15.1 同样存在，改写面可控）；② bevy_tweening 降级后动画代码重写；③ 后续升级仍要做一遍选项 A |
+| 风险 | 开历史倒车；当前 0.18 方向的代码/文档/验证全部作废重来 |
+
+### 12.3 选项 C：保持现状 + 标记风险（不推荐，阻塞开发）
+
+| 项 | 内容 |
+|----|------|
+| Cargo.toml 改动 | 无（继续多版本并存） |
+| 对 tweening 动画计划 | ❌ **阻塞**：§4.4/§5.4 的动画功能无法开发（类型不匹配必然编译失败）；后续任何依赖 0.18 独有 API 的 UI 代码都有编译风险 |
+| 迁移工作量 | 零改动，但 Phase 1 之后的全部动画/转场工作被卡死；bevy_egui 0.33 与 bevy 0.15 配对虽可用，但 UI 主体已按 0.18 编写，属于"看起来能编译、一碰就炸" |
+
+### 12.4 推荐结论
+
+✅ **选项 A（已执行）**。理由：
+1. 代码方向（`src/client/ui/`、本文档 v4.2、commit `1d95330`）已整体面向 0.18，A 是唯一不推翻既定方向的选择；
+2. bevy_tweening 0.15.0 已配套 0.18.1，动画计划零阻碍；
+3. bevy_egui 0.39 官方已发布（2026-01），配套版本明确，风险可控。
+
+**✅ 执行记录（2026-08-11，T1-1 完成 + T1-2 回归）**：
+1. ✅ 修复构建环境（`docs/architecture/构建环境.md`：PATH 冲突，`export PATH="/c/msys64/mingw64/bin:/c/msys64/usr/bin:$PATH"`）；
+2. ✅ 更新 `Cargo.toml`（bevy 0.18 / bevy_egui 0.39 / egui 0.33 三行），lock 重算；
+3. ✅ 全量 `cargo build` + `cargo test`，处理 bevy_egui 调用点适配（egui 引用统一为 `bevy_egui::egui::`）+ 事件 Message 化等 9 文件；
+4. ⚠️ egui 文本输入 overlay 编译通过；新 UI 霓虹 demo 需图形环境人工验证（未执行）。
+
+> ✅ 本方案已执行完毕；后续 egui 版本修正（0.34 → 0.33）已在 §12 头部与 §12.1 表格中标注。

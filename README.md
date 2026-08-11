@@ -1,8 +1,10 @@
 # Semon 开发文档
 
-> 版本：0.2.0 | 最后更新：2026-06-20
+> 版本：0.2.0 | 最后更新：2026-08-10
 >
 > 🤖 [AI 知识库入口 →](okf/index.md) | OKF 格式，供 AI Agent 消费项目全部知识资产
+>
+> ⚠️ 构建环境状态：✅ 已修复（2026-08-11）——工具链 PATH 冲突已解决（`export PATH="/c/msys64/mingw64/bin:/c/msys64/usr/bin:$PATH"`），Bevy 0.18 升级完成，`cargo build` 0 error。详见 [docs/architecture/构建环境.md](docs/architecture/构建环境.md)
 
 ---
 
@@ -11,14 +13,17 @@
 Semon 是一款基于 Rust 开发的客户端-服务器架构游戏，背景设定为宇宙探索时代——玩家作为**塞蒙空间站**的研究员，驾驶探测舱深入各星域，捕获并培养在宇宙中发现的神秘生命体（生灵），核心玩法围绕**生灵养成**与**属相克制战斗**展开。
 
 - 语言：Rust (edition 2024)
-- GUI 框架：eframe + egui 0.33
-- 网络：Tokio 异步 TCP
+- 客户端引擎：Bevy 0.18.1（ECS + bevy_ui + UiMaterial 霓虹 shader）+ bevy_egui/egui 仅文本输入
+- 网络：Tokio 异步 TCP；TLS 传输层加密（tokio-rustls 0.26 / rustls 0.23，可选 feature `tls`）
 - 序列化：bincode（二进制帧协议）
 - 数据库：rusqlite（SQLite，bundled）+ r2d2 连接池
 - 加密：argon2（密码哈希）、aes-gcm（本地密码加密）
+- 音频：fundsp（程序化音效合成）
 - 并发：dashmap（无锁并发 HashMap）、rayon（数据并行）
 - 时间：chrono（时间戳格式化）
 - 编码习惯：项目结构使用英文命名，代码内部尽可能使用中文命名结构体、变量、函数等
+
+> ✅ Bevy 版本现实（2026-08-11 已解决）：`Cargo.toml` 已统一到 `bevy = "0.18"`（解析 0.18.1），`bevy_egui 0.39.1` + `egui 0.33.3` 配套，`cargo tree -i bevy@0.15.1` / `egui@0.34.3` 均为空，双版本并存已消除。
 
 ---
 
@@ -37,28 +42,49 @@ semon/
 │   │   └── mod.rs
 │   ├── server/
 │   │   ├── core.rs          # 服务器核心：连接管理、心跳检测、消息处理
-│   │   ├── creature_core.rs # 生灵业务逻辑：熔断器、单用户限流
+│   │   ├── db.rs            # 数据库层：SQLite 用户存储 + r2d2 连接池
 │   │   ├── creature_db.rs   # 生灵静态数据缓存 + 生灵实例 DB 操作
+│   │   ├── creature_core.rs # 生灵业务逻辑：熔断器、单用户限流
 │   │   ├── battle_core.rs   # 战斗处理器：回合结算、伤害计算、状态结算
+│   │   ├── battle_db.rs     # 携行队伍 DB 操作、战斗结果持久化、蛋孵化
 │   │   ├── npc_battle_core.rs # NPC PVE 战斗处理器
 │   │   ├── npc_ai.rs        # NPC AI 策略：简单/普通/困难三种难度
-│   │   ├── battle_db.rs     # 携行队伍 DB 操作、战斗结果持久化、蛋孵化
-│   │   ├── db.rs            # 数据库层：SQLite 用户存储
+│   │   ├── star_region_db.rs # 星域缓存（从 星域.db 加载静态数据）
+│   │   ├── exploration_core.rs # 探索引擎：移动/事件触发/能源管理
+│   │   ├── exploration_db.rs   # 探索数据库操作
+│   │   ├── skill_designer.rs   # 技巧设计工具
+│   │   ├── effects/            # 效果管线（42 个效果处理器）
+│   │   ├── skill_rating/       # 技巧评分系统
 │   │   └── mod.rs
 │   └── client/
-│       ├── gui.rs           # egui 界面
+│       ├── gui.rs           # 旧 egui 界面（保留：文本输入 overlay + 网络消息轮询）
 │       ├── network_task.rs  # 后台网络任务：TCP 连接、熔断器、消息收发
+│       ├── battle_anim.rs   # 战斗动画状态数据结构
+│       ├── audio.rs         # fundsp 程序化音效合成
 │       ├── fonts.rs         # 字体嵌入（HarmonyOS Sans SC）
+│       ├── ui/              # 新 Bevy UI（feature: new-ui）
+│       │   ├── mod.rs       # App 注册 + 网络桥接 + 初始化相机
+│       │   ├── theme.rs     # 色彩/字体/间距常量
+│       │   ├── components.rs# 标记组件定义
+│       │   ├── resources.rs # Resource 定义
+│       │   ├── pages/       # 页面（login/home/settings 已实现，其余计划中）
+│       │   ├── widgets/     # 可复用组件（按钮/HP条/Toast 等）
+│       │   └── shaders/     # 霓虹 UiMaterial（WGSL 位于 assets/ui/shaders/）
 │       └── mod.rs
+├── okf/                     # OKF 知识库（本目录，含全部设计文档）
 ├── config/
-│   ├── 配置文件.toml        # 运行时配置（地址、端口、熔断参数、已保存账号等）
-│   ├── 属相.txt             # 13 种属相克制矩阵（制表符分隔）
-│   └── 生灵.xlsx            # 生灵数据表（导入 data/生灵.db 的源数据）
+│   ├── 配置文件.toml        # 运行时配置
+│   ├── 属相.txt             # 13×13 克制矩阵
+│   └── 生灵.xlsx            # 生灵数据表（导入源）
 ├── data/
-│   ├── 用户.db              # SQLite 用户数据库（运行时自动创建）
-│   └── 生灵.db              # SQLite 生灵静态数据库（只读，预先导入）
+│   ├── 用户.db              # SQLite 用户数据库（运行时创建）
+│   ├── 生灵.db              # SQLite 生灵静态数据库（只读）
+│   └── 星域.db              # SQLite 星域静态数据库（只读）
+├── assets/
+│   └── ui/shaders/neon_border.wgsl  # 霓虹描边 shader
 ├── fonts/
 │   └── HarmonyOS_SansSC_Semibold.ttf
+├── examples/                # 示例程序（如 import_effect_templates）
 ├── build.rs
 └── Cargo.toml
 ```
@@ -69,11 +95,18 @@ semon/
 
 通过 Cargo features 控制：
 
+| feature | 说明 |
+|---------|------|
+| `server` | 服务端（Tokio + SQLite） |
+| `client` | 客户端（Bevy + bevy_egui/egui + fundsp） |
+| `tls` | TLS 传输层加密（tokio-rustls/rustls，可选） |
+| `new-ui` | 新 Bevy UI（bevy_tweening） |
+
 | 命令 | 模式 | 说明 |
 |------|------|------|
 | `cargo run --features server --no-default-features` | 纯服务端 | 无 GUI 依赖 |
-| `cargo run --features client --no-default-features` | 纯客户端 | 需要 eframe/egui |
-| `cargo run` | 混合模式（默认） | 同进程运行服务端+客户端 |
+| `cargo run --features client --no-default-features` | 纯客户端 | 需要 Bevy/bevy_egui/egui |
+| `cargo run` | 混合模式（默认） | server + client + tls + new-ui |
 
 
 ---
@@ -194,7 +227,9 @@ GUI 线程与网络 I/O 完全分离，通过两条 mpsc channel 通信：
 - 收到服务器推送时转发对应网络事件
 - 断线后若有活跃战斗，发送 `网络事件::断线重连中`，进入重连循环（最多 180 秒，每 3 秒重试）；重连成功发送 `网络事件::重连成功`，超时发送 `网络事件::重连失败`
 
-### 4.6 客户端 GUI（`client/gui.rs`）
+### 4.6 客户端 GUI（`client/gui.rs` + `client/ui/`）
+
+> **v0.2.0 说明**：客户端正在从 egui 迁移到 Bevy 原生 UI（见 [okf/客户端/Bevy新UI重构计划.md](okf/客户端/Bevy新UI重构计划.md) v4.2，目标 Bevy 0.18.1）。`client/gui.rs` 为旧 egui 界面（保留文本输入 overlay + 网络消息轮询），`client/ui/` 为新 Bevy UI（feature `new-ui`），Phase 1 已落地 3 页骨架 + 霓虹按钮 demo + 网络桥接。
 
 **页面**：
 - 登录页：服务器地址、邮箱（支持下拉选择已保存账号）、密码输入；记住邮箱/密码复选框；登录中状态显示 spinner 并禁用按钮；跳转注册页按钮
@@ -533,19 +568,31 @@ cargo test --no-default-features --features server
 cargo test --no-default-features --features client
 ```
 
-| 文件 | 测试覆盖 |
-|------|---------|
-| `common/config.rs` | 属性：配置解析 round-trip、无效配置降级、字段缺失默认值、地址拼接格式、加密 round-trip、密文不等于明文、多账号序列化 round-trip、配置持久化 round-trip、取消记住密码清除密码；单元测试：默认地址、配置文件不存在、部分配置默认值、完整配置解析 |
-| `common/creature.rs` | 属性：克制矩阵 round-trip、值域不变量、非法格式返回错误；单元测试：169 种组合全覆盖（13×13） |
-| `common/types.rs` | 属性：消息类型序列化 round-trip、损伤程度判定、战斗相关类型 round-trip（损伤状态类型、战斗规模、战斗行动、战斗生灵快照、回合结算结果）、`参数类型枚举::from_str` 完备性（合法字符串返回 `Ok`，任意其他字符串返回 `Err`）、**调整技巧请求/响应序列化 round-trip** |
-| `server/db.rs` | 属性：用户记录转换保留创建时间、**已学技巧数据库 round-trip（TOML 格式写入/读取一致性）**；单元测试：建表语句不含等级/经验列、插入/查询用户核心字段、用户记录转换、连接池初始化、并发连接池 |
-| `server/core.rs` | 单元测试：哈希密码格式、验证密码正确/错误、校验用户名合法/非法 |
-| `server/creature_db.rs` | 属性：生灵实例 CRUD round-trip、生灵用户隔离、成长晋升状态转换；单元测试：熟阶段不可晋升至巅、蛋阶段暂不孵化 |
-| `server/creature_core.rs` | 属性：熔断器状态转换、**已解锁技巧池过滤逻辑（解锁成长度 ≤ 当前成长度）**、**拒绝超量/重复/非法技巧请求**、**所有权校验（不同用户被拒绝）**、**合法请求通过所有校验**；单元测试：熔断器恢复 |
-| `server/battle_db.rs` | 属性：更新生灵战斗结果 round-trip；单元测试：携行队伍超出上限、携行队伍 round-trip |
-| `server/battle_core.rs` | 属性：伤害非负、生命值非负、损伤值上限、损伤值衰减非负、回合结束扣血非负、并行快照与串行快照一致、超时挑战被清理；单元测试：过期挑战响应拒绝 |
-| `client/network_task.rs` | 属性：登录响应处理一致性、网络错误事件处理、批量消息轮询完整性 |
-| `client/gui.rs` | 属性：熔断器行为（失败计数、开启/半开/关闭转换、参数可配置）、退出登录清空状态、ComboBox 条目完整性、有密码账号显示标记、选择账号状态一致性、邮箱变更清空密码与复选框、昵称校验规则一致性（合法字符串通过、非法首末字符拒绝）、时间戳格式化正确性（正值符合格式、零值返回未知）、**技巧选择列表增删一致性（添加后集合增 1 且包含该技巧，移除后恢复原状态）**；单元测试：熔断器初始状态、冷却期禁止连接、退出登录导航、登录中禁用按钮、无账号使用普通输入框 |
+| 文件 | 测试函数 | proptest! 块 | 主要覆盖点 | 运行入口 |
+|------|:---:|:---:|---------|---------|
+| `common/config.rs` | 16 | 11 | 配置解析 round-trip、无效配置降级、字段缺失默认值、地址拼接、AES-GCM 加密 round-trip、密文≠明文、多账号序列化、持久化 round-trip、取消记住密码清除；单元：默认地址/文件不存在/部分默认/完整解析 | server+client |
+| `common/creature.rs` | 4 | 3 | 克制矩阵 round-trip、值域不变量、非法格式返回错误；单元：169 种组合全覆盖（13×13） | server+client |
+| `common/types.rs` | 16 | 16 | 消息类型序列化 round-trip、损伤程度判定、战斗相关类型 round-trip、`参数类型枚举::from_str` 完备性、调整技巧请求/响应 round-trip | server+client |
+| `server/db.rs` | 7 | 1 | 用户记录转换保留创建时间、已学技巧 TOML round-trip；建表不含等级/经验列、插入/查询、连接池初始化、并发连接池 | server+client |
+| `server/core.rs` | 5 | 0 | 哈希密码格式、验证密码正确/错误、校验用户名合法/非法 | server+client |
+| `server/creature_db.rs` | 9 | 6 | 生灵实例 CRUD round-trip、生灵用户隔离、成长晋升状态转换；熟阶段不可晋升至巅、蛋阶段暂不孵化 | server+client |
+| `server/creature_core.rs` | 8 | 7 | 熔断器状态转换、已解锁技巧池过滤、拒绝超量/重复/非法技巧、所有权校验（跨用户拒绝）、合法请求通过全部校验；熔断器恢复 | server+client |
+| `server/battle_db.rs` | 3 | 1 | 更新生灵战斗结果 round-trip；携行队伍超上限、携行队伍 round-trip | server+client |
+| `server/battle_core.rs` | 77（含6 tokio） | 40 | 伤害非负、生命值非负、损伤值上限/衰减非负、回合结束扣血非负、并行快照与串行一致、超时挑战清理；过期挑战响应拒绝 | server+client |
+| `server/star_region_db.rs` | 9 | 2 | 非法 TOML 输入不 panic、缓存查询一致性、空/有效解锁条件、空/有效 id 列表、空缓存查询、数据库不存在返回空缓存 | server+client |
+| `server/skill_designer.rs` | 11 | 0 | 默认效果池非空、SQL 生成（无效果/带效果/无属相妙窍）、效果组合枚举、自动设计返回结果、无设计缺陷、目标范围内、评级怒气映射、SQL 含锁定怒气 | server+client |
+| `server/skill_rating/mod.rs` | 10 | 0 | 基线技巧评分、妙窍无伤害、高怒气影响强度分、互斥检测、STAB 适配性、未注册效果降级、连击倍增 EDO、能力等级倍率、PV 折现、自定义注册表扩展 | server+client |
+| `server/npc_ai.rs` | 1 | 0 | AI 创建 | server+client |
+| `server/npc_battle_core.rs` | 2（tokio） | 0 | 无合法技巧模板不生成野生队伍、野生快照只保留真实存在的技巧 | server+client |
+| `server/exploration_db.rs` | 10 | 6 | 探索进度创建/查询、能源扣减恰好等于余额、余额为零扣减、强制扣减创建负余额、位图 round-trip、能源增减守恒、超额扣减拒绝、事件链记忆/已触发剧情 round-trip、建表幂等 | server+client |
+| `server/exploration_core.rs` | 2（tokio） | 0 | 派出探测舱扣除预算并结算移动消耗、能源不足不创建会话 | server+client |
+| `client/network_task.rs` | 3 | 3 | 登录响应处理一致性、网络错误事件处理、批量消息轮询完整性 | server+client（无 feature 门控） |
+| `client/gui.rs` | 20 | 15 | 熔断器行为（失败计数/开启/半开/关闭/参数可配置）、退出登录清空状态、ComboBox 条目完整性、有密码账号显示标记、选择账号状态一致性、邮箱变更清空密码与复选框、昵称校验规则、时间戳格式化、技巧选择列表增删一致性；单元：熔断器初始状态、冷却期禁止连接、退出登录导航、登录中禁用按钮、无账号普通输入框 | **client only**（feature=client 门控） |
+| `client/battle_anim.rs` | 4 | 0 | 动画状态新建、伤害数字生命周期、实况序列播放、震动生命周期 | **client only**（feature=client 门控） |
+
+**合计**：19 文件 / 217 测试函数（含 6 个 `#[tokio::test]`）/ 111 个 proptest! 块（默认每块 256 用例，config/gui 局部收敛到 100）。数据来源：`tests/测试基线报告.md`（T0-3，2026-08-10）。
+
+> 说明：`client/gui.rs`、`client/battle_anim.rs` 受 `client` feature 门控，仅在 `--features client` 入口运行；`client/network_task.rs` 无门控，两个入口均运行。两入口均 `--no-default-features`，不含 tls/new-ui（见 `tests/测试基线报告.md §2`）。
 
 ---
 
@@ -562,6 +609,11 @@ cargo test --no-default-features --features client
 | T-16 | 断线超时统一为 180 秒硬编码，但 PVE 需保留 12 小时、PVP 需累计时间差机制 | 6.4 实现时必须修复 | 中 | ✅ 已修复 |
 | T-17 | 战斗结束原因 枚举缺少 PVE 相关变体（NPC战斗胜利/失败/逃跑） | 6.2 实现时必须修复 | 中 | ✅ 已修复 |
 | T-18 | 消息类型 枚举缺少探索相关消息变体（旅行、探索移动、剧情对话、救援等） | 6.2 实现时必须修复 | 中 | ✅ 已修复 |
+| T-19 | **构建环境损坏：windres 预处理失败 / ring 需 gcc**（本机 MSYS2 cc1 无法启动，exit 127） | 任何 cargo build/test 均失败 | 高 | ✅ 已修复（2026-08-11，PATH 冲突，见 docs/architecture/构建环境.md） |
+| T-20 | **Bevy 版本不一致**：Cargo.toml 直接依赖 0.15.1，bevy_tweening 传递引入 0.18.1（多版本并存） | 架构债；升级后客户端从未成功编译 | 高 | ✅ 已修复（T1-1，统一到 0.18.1，build 0 error） |
+| T-21 | **bevy_egui 0.33 仅兼容 bevy 0.15**，升级 bevy 0.18 后需同步升级 | 客户端编译失败风险 | 高 | ✅ 已修复（T1-1，升级 bevy_egui 0.39.1 + egui 0.33.3） |
+
+> ⚠️ 2026-08-11 新增测试缺口（非 T1-1 回归）：`cargo test` 两个入口目前被 2 个**测试代码**编译错误（E0063 缺 `tls`/`重连令牌` 字段，TLS 提交 8be887f 引入字段但未同步测试）阻断，详见 `tests/测试基线报告.md` 补记与 `docs/architecture/构建环境.md §七`。
 
 > T-08（废弃 egui API）已修复。T-10（注册时间硬编码）已修复。T-11（断线处理逻辑）已修复。T-12（挑战超时清理）已修复。T-14/T-15/T-16/T-17/T-18 已于 2026-05-28 修复。
 
@@ -678,4 +730,9 @@ cargo build --release
 cargo run --example import_effect_templates --no-default-features
 ```
 
-依赖环境：Rust stable（edition 2024 需 1.85+）
+依赖环境：Rust stable（edition 2024 需 1.85+；本机 1.93.1）
+
+> ⚠️ **Windows 工具链要求**（详见 [docs/architecture/构建环境.md](docs/architecture/构建环境.md)）：
+> - GNU toolchain（默认）：需要 MinGW-w64（gcc + windres），由 MSYS2 提供；`build.rs` 用 windres 编译 `version.rc`，ring 需要 gcc 编译 C 代码
+> - MSVC toolchain（备选）：需要 Visual Studio Build Tools 2022（cl.exe + rc.exe + Windows SDK）
+> - 诊断命令：`bash scripts/check-env.sh` 或 `powershell -ExecutionPolicy Bypass -File scripts/check-env.ps1`（脚本见构建环境.md，尚未落盘）
