@@ -1,8 +1,10 @@
-# Bevy 新 UI 重构计划 v4.2
+# Bevy 新 UI 重构计划 v4.3
 
 > **目标**: 将客户端 UI 从 egui immediate mode 全面迁移到 Bevy ECS 原生 UI 系统。
 >
 > **原则**: 纯 Bevy 优先，仅不可替代的功能保留 egui。
+>
+> **v4.3 更新（2026-08-11）**: 视觉方向变更：霓虹 → 明日方舟扁平化（用户决策）。设计依据 `docs/design/ak-flat-ui-spec.md`；霓虹 UiMaterial / `发光脉冲` / 时间同步 System 全部**标注废弃移除**（保留历史），组件改用 `BackgroundColor` + `Border`/`BorderColor` + `BorderRadius` 扁平写法，颜色改为深灰中性系。涉及 §1/§3.2/§4.5/§5.1/§5.3/§5.5/§6.2/§7/§8/§9.2/§10.1/§11。时间线依据文策渊 T2-2 评估压缩（Phase 1 1-1.5 周，总工期约 9-12 周）。
 >
 > **v4.2 更新（2026-08-10）**: 基于真实代码与依赖源逐节校准到 **Bevy 0.18.1**。
 > 校准依据：① `src/client/ui/mod.rs`、`pages/login.rs`、`pages/home.rs`、`shaders/mod.rs`、`theme.rs` 中**已验证可编译（目标版本下）**的 0.18 写法；② `~/.cargo/registry/src/.../bevy-0.18.1` 及 `bevy_ui-0.18.1`、`bevy_text-0.18.1`、`bevy_app-0.18.1`、`bevy_tweening-0.15.0` 源码核对。
@@ -22,7 +24,8 @@
 | 4 | ScrollPosition 滚动 | ✅ 可行 | 0.18.1 内置 `ScrollPosition` 组件 | 生灵列表/技巧列表滚动 |
 | 5 | Button + Interaction | ✅ 可行 | 自动注入 `Interaction`（hover/press/none）；`Changed<Interaction>` 过滤 | 已在 `主页_交互系统` 验证 |
 | 6 | Text 多段渲染 | ✅ 可行 | `Text::new` + `TextFont` + `TextColor` + `TextLayout` 三件套 | 已在 login/home 验证；0.15.1 亦同构 |
-| 7 | UiMaterial 霓虹 shader | ✅ 可行 | `MaterialNode<M>` + WGSL fragment shader（`AsBindGroup` 派生） | **核心**: 已在 `shaders/mod.rs` 验证 |
+| 7 | ~~UiMaterial 霓虹 shader~~ | ⚠️ 已废弃（v4.3 移除） | ~~`MaterialNode<M>` + WGSL fragment shader（`AsBindGroup` 派生）~~ | 扁平化后改 Node+Border，无需 shader；历史实现曾验证可行（`shaders/mod.rs`） |
+| 7b | 扁平化组件（Node+Border） | ✅ 可行 | `BackgroundColor` + `Border`/`BorderColor` + `BorderRadius`（0.18 内置） | **当前方案**: 设计依据 `docs/design/ak-flat-ui-spec.md` §2 |
 | 8 | bevy_bloom (UI) | ❌ 不采用 | UI Camera 默认非 HDR，为相机级后处理 | 改用 #7 UiMaterial |
 | 9 | bevy_bloom (世界) | ⚠️ 待验证 | bevy_bloom 为**独立社区 crate**，非 bevy feature；0.18 兼容版本待确认 | 战斗粒子特效辉光 |
 | 10 | 文本输入 | ❌ 不可行（保持 egui） | 0.18.1 无 `EditableText` 组件（源码未见；该能力后续版本才有） | **必须保留 egui** |
@@ -33,7 +36,7 @@
 
 ### 核心结论
 
-- **霓虹方案**: 不依赖 `bevy_bloom`，用 `UiMaterial` WGSL fragment shader 逐元素模拟。shader 在节点边缘外侧计算距离做 alpha 渐变。**已在 `assets/ui/shaders/neon_border.wgsl` + `src/client/ui/shaders/mod.rs` 落地。**
+- **扁平化方案（v4.3）**: 弃用霓虹 UiMaterial，全部组件用 `BackgroundColor` + `Border`/`BorderColor` + `BorderRadius` 实现（明日方舟扁平风格，深灰中性色板）。设计依据 `docs/design/ak-flat-ui-spec.md`。~~霓虹方案（不依赖 bevy_bloom，用 UiMaterial 逐元素模拟辉光）已废弃（v4.3 移除），历史实现位于 `assets/ui/shaders/neon_border.wgsl` + `src/client/ui/shaders/mod.rs`。~~
 - **文本输入保留 egui**: 登录/注册/昵称/搜索场景必须保留 egui。
 - **bevy_tweening**: `0.15.0` **依赖 Bevy 0.18.1**（不是 0.15！v4.1 的"兼容 Bevy 0.15"说法错误，已更正）。
 
@@ -131,7 +134,7 @@ Update:
   ├── [动画驱动 SystemSet]
   │     ├── HP条插值 System    — 读取 目标hp → 平滑写入 HP条数据组件
   │     ├── 实况序列播放 System — 帧索引推进
-  │     ├── 霓虹脉冲 System     — 更新 UiMaterial uniform (呼吸效果)   ← 已在 shaders/mod.rs 验证
+  │     ├── ~~霓虹脉冲 System~~  — ⚠️ 已废弃（v4.3 移除）：扁平化后无 UiMaterial uniform 可同步
   │     └── Toast 滑入/淡出
   └── 音频 System               — fundsp BGM/Sfx 写入                  ← 已在 mod.rs 验证
 
@@ -378,7 +381,7 @@ Bevy State 切换是瞬时的（`on_exit` 立即 despawn）。新方案：
 | **页面根**（12个） | `登录页根`~`战斗中根` | on_exit despawn 查询 |
 | **弹窗根**（5个） | `昵称弹窗根`、`初始生灵弹窗根`、`调整技巧弹窗根`、`战斗结束弹窗根`、`挑战邀请弹窗根` | 弹窗 despawn 查询 |
 | **egui 输入区**（5个） | `邮箱输入区域`、`密码输入区域`、`确认密码输入区域`、`昵称输入区域`、`搜索输入区域` | egui Window 位置锚定 |
-| **数据组件** | `按钮数据`、`HP条数据`、`损伤徽章数据`、`入场动画`、`发光脉冲`、`生灵卡片`、`玩家搜索结果行`、`携行队伍栏位`、`探索地图格子`、`实况序列行` | System 驱动写入，驱动 UI 渲染 |
+| **数据组件** | `按钮数据`（含 `按钮样式`，v4.3 扁平化新增）、`HP条数据`、`损伤徽章数据`、`入场动画`、`生灵卡片`、`玩家搜索结果行`、`携行队伍栏位`、`探索地图格子`、`实况序列行` | System 驱动写入，驱动 UI 渲染；~~`发光脉冲`~~ 已废弃（v4.3 移除：扁平化无脉冲），~~`霓虹按钮`~~ → `按钮样式` |
 | **按钮标记**（30+个） | `登录按钮`、`注册按钮`、`捕获生灵按钮`、`提交出招按钮`、`放弃战斗按钮`等 | 按钮交互 System 的 Query 过滤器 |
 
 每页面平均 3-6 个按钮标记组件，总计约 60+ 标记组件。全部在 `src/client/ui/components.rs` 中统一定义。
@@ -426,7 +429,9 @@ commands.spawn((
 
 ## 五、关键技术方案详解
 
-### 5.1 霓虹发光 UiMaterial（0.18.1 校准 — 对照已验证代码）
+### 5.1 ~~霓虹发光 UiMaterial~~ ⚠️ 已废弃（v4.3 移除）→ 扁平化视觉（无 shader）
+
+> **v4.3 变更**：本方案已废弃（用户决策：霓虹 → 明日方舟扁平化）。全部组件改用 `BackgroundColor` + `Border`/`BorderColor` + `BorderRadius` 扁平写法，详见 `docs/design/ak-flat-ui-spec.md` §2；`neon_border.wgsl`、`霓虹材质`、`霓虹材质Plugin`、`时间同步系统` 移除（或移入 `assets/ui/shaders/_deprecated/` 留档）。**以下代码仅作决策历史保留，不得再作为新代码依据。**
 
 不依赖 `bevy_bloom` 做 UI 辉光（UI Camera 非 HDR）。通过 `UiMaterial` trait 自定义 WGSL fragment shader，在节点边缘外侧计算距离并做 alpha 渐变。
 
@@ -524,9 +529,9 @@ commands.spawn(Camera2d);
 |------|------|------|
 | 面板/卡片/列表/布局 | bevy_ui | flexbox 布局强于 egui |
 | 按钮 + hover/press | bevy_ui Button + Interaction | 原生 Interaction 组件 |
-| 霓虹发光/脉冲 | bevy_ui UiMaterial | egui 无法实现像素级 shader |
+| ~~霓虹发光/脉冲~~（v4.3 移除） | ~~bevy_ui UiMaterial~~ | 扁平化：按钮/边框用 bevy_ui Node+Border（`docs/design/ak-flat-ui-spec.md` §2） |
 | 进度条 (HP条) | bevy_ui Node 宽度动态调整 | GPU 加速 |
-| 损伤徽章 | bevy_ui Entity + UiMaterial | 形状 shader + 发光 |
+| 损伤徽章 | bevy_ui Node + Text + BackgroundColor | 文字（"轻:1"/"危:3"）+ 底色（橙/深红）三通道辨识，无需 shader |
 | Toast 通知 | bevy_ui Entity + tweening | 独立生命周期 |
 | Modal 遮罩弹窗 | bevy_ui 遮罩实体 + 弹出实体 | ZIndex 层级管理 |
 | **文本输入框** | **egui overlay** | IME/光标/选区/复制粘贴 |
@@ -587,7 +592,7 @@ commands.spawn((
 | HP 条平滑动画 | `ctx.animate_value_with_time(id, target)` | System 手动插值 `lerp(当前, 目标, dt*速度)` |
 | 实况序列播放 | `动画状态.尝试推进帧()` + `request_repaint()` | System `Time` 驱动帧索引推进，写 `实况序列行` 组件 |
 | 伤害数字 | `layer_painter` 手绘 | `Text` Entity + tweening 上浮动画 |
-| 损伤徽章 | egui 形状 | `UiMaterial` shader（形状 + 脉搏跳动） |
+| 损伤徽章 | egui 形状 | `Node` + `Text` + `BackgroundColor`（"轻:1"/"危:3" 文字 + 橙/深红底，三通道辨识，v4.3 扁平化） |
 
 **HP 条插值 System 详细设计**（`time.elapsed_secs()` 在 0.18.1 为 `Time` 方法，已验证）:
 
@@ -608,10 +613,9 @@ fn 战斗HP条更新(
             let 比例 = hp_data.当前值 / hp_data.最大值;
             node.width = Val::Percent(比例 * 100.0);
 
-            // 低血量红色闪烁
+            // 低血量：静态深红（v4.3 扁平化，不做闪烁；闪烁在无辉光下辨识差且有光敏风险）
             if 比例 < 0.3 {
-                let flash = (time.elapsed_secs() * 4.0).sin().abs();
-                *bg = BackgroundColor(Color::srgb(0.8, flash * 0.3, flash * 0.3));
+                *bg = BackgroundColor(DANGER_FILL);
             }
         }
     }
@@ -631,14 +635,16 @@ fn 战斗HP条更新(
 
 ### 6.2 时间线
 
-| 阶段 | 内容 | 时间 | 交付物 |
+| 阶段 | 内容 | 时间（v4.3 压缩） | 交付物 |
 |------|------|------|--------|
-| **Phase 1**: 基础设施 | theme.rs + 霓虹 shader + 标记组件定义 + App 注册骨架 + 页面切换系统 + 网络桥接 | 2-3 周 | 独立 Bevy App：霓虹按钮 demo + 3 页空页面可切换 |
-| **Phase 2**: 展示页 | 主页 + 个人中心 + 设置页（纯信息展示，交互简单） | 1.5-2 周 | 3 页完整 bevy_ui 实现，含按钮交互 |
-| **Phase 3**: 列表/详情页 | 生灵列表 + 生灵详情 + 携行队伍管理 + PVE + 搜索（滚动 + 表单 + 调整弹窗） | 2.5-3.5 周 | 5 页完整实现，含滚动列表和弹窗 |
-| **Phase 4**: 战斗+探索 | 战斗中（HP条/徽章/状态栏/实况序列/伤害数字）+ 星域探索（地图格子 + 方向按钮） | 3-4 周 | 战斗页在全量测试中达 60fps |
-| **Phase 5**: 登录+注册+收尾 | egui 文本输入 overlay + 旧代码清理 + 性能验收 + 测试迁移 | 2-3 周 | 全页面 bevy_ui 完成，旧 gui.rs 中 12 页面函数移除 |
-| **合计** | | **11-15.5 周** | |
+| **Phase 1**: 基础设施 | theme.rs（深灰中性系扁平色板）+ 扁平按钮 demo + 标记组件定义（`按钮样式`）+ App 注册骨架 + 页面切换系统 + 网络桥接 | **1-1.5 周**（原 2-3 周） | 独立 Bevy App：扁平按钮 demo（无辉光/无脉冲）+ 3 页空页面可切换 |
+| **Phase 2**: 展示页 | 主页 + 个人中心 + 设置页（纯信息展示，交互简单） | 1-1.5 周（原 1.5-2 周） | 3 页完整 bevy_ui 实现，含扁平按钮交互 |
+| **Phase 3**: 列表/详情页 | 生灵列表 + 生灵详情 + 携行队伍管理 + PVE + 搜索（滚动 + 表单 + 调整弹窗） | 2-2.5 周（原 2.5-3.5 周） | 5 页完整实现，含滚动列表和弹窗 |
+| **Phase 4**: 战斗+探索 | 战斗中（HP条/徽章/状态栏/实况序列/伤害数字，扁平化写法）+ 星域探索（地图格子 + 方向按钮） | 2.5-3.5 周（原 3-4 周） | 战斗页在全量测试中达 60fps |
+| **Phase 5**: 登录+注册+收尾 | egui 文本输入 overlay + 旧代码清理 + 性能验收 + 测试迁移 | 2-2.5 周（原 2-3 周） | 全页面 bevy_ui 完成，旧 gui.rs 中 12 页面函数移除 |
+| **合计** | | **约 9-12 周**（原 11-15.5 周；v4.3 依据文策渊 T2-2 评估，Phase 1 1-1.5 周；含约 0.5 周缓冲，具体以排期为准） | |
+
+> **v4.3 压缩依据**: 文策渊 T2-2 评估——扁平化移除霓虹 shader/材质/脉冲系统后，Phase 1 不再需要 shader 调参与材质管线，基础设施工作量显著下降；各阶段区间为估计值，实际以主理人排期为准。
 
 ### 6.3 Phase 衔接
 
@@ -651,7 +657,7 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
   └── 新增依赖 + theme.rs + App 框架 (main.rs 改动 <20 行)
 ```
 
-> **Phase 1 当前进度（v4.2 记录）**：`src/client/ui/` 已落地 mod.rs（App 注册 + 网络桥接 + 初始化相机）、theme.rs、components.rs、resources.rs、pages/{mod,login,home,settings}.rs、shaders/mod.rs、widgets/mod.rs；`assets/ui/shaders/neon_border.wgsl` 已存在。与"3 页空页面可切换"目标接近，但**从未成功编译过**（工具链问题，见 `docs/architecture/构建环境.md`）——Phase 1 收尾第一步是修复构建环境并完成首次真实编译。
+> **Phase 1 当前进度（v4.3 记录）**：`src/client/ui/` 已落地 mod.rs（App 注册 + 网络桥接 + 初始化相机）、theme.rs、components.rs、resources.rs、pages/{mod,login,home,settings}.rs、widgets/mod.rs；`assets/ui/shaders/neon_border.wgsl` 已存在但 **v4.3 起废弃**（扁平化移除，可移入 `_deprecated/` 留档）。与"3 页空页面可切换"目标接近，但**从未成功编译过**（工具链问题，见 `docs/architecture/构建环境.md`）——Phase 1 收尾第一步是修复构建环境并完成首次真实编译（按 v4.3 扁平色板与扁平按钮）。
 
 ---
 
@@ -659,7 +665,7 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
 
 | AI 负责 | 人类负责 |
 |---------|---------|
-| 所有页面 `on_enter`/`on_exit`/`update` System 的 Rust 代码生成 | 霓虹 shader 视觉效果调参（颜色、强度、脉冲频率） |
+| 所有页面 `on_enter`/`on_exit`/`update` System 的 Rust 代码生成 | 扁平化视觉验收（对比度、状态辨识、圆角/描边参数主观校准，依据 ak-flat-ui-spec.md §5） |
 | 组件定义、Resource 定义、State 定义 | 最终 UI 视觉验收 |
 | System 注册、调度配置 | bevy_bloom 参数调整（仅世界相机） |
 | egui/bevy_ui 坐标对齐调参 | 战斗中 HP 条插值速度的主观感觉校准 |
@@ -672,7 +678,7 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
 
 | # | 风险 | 概率 | 影响 | 缓解措施 |
 |---|------|------|------|---------|
-| 1 | 战斗中 HP 条动画性能不达标 | 中 | 高 | 提前做性能预算（战斗页实体数 <200）；如果超标则用 `Node.width` 百分比方案而非逐像素 shader |
+| 1 | 战斗中 HP 条动画性能不达标 | 低（v4.3 已缓解） | 高 | 扁平化后 HP 条即 `Node.width` 百分比方案（无逐像素 shader），实体数更少；仍保留性能预算（战斗页实体数 <200） |
 | 2 | bevy_ui 滚动列表不流畅 | 中 | 中 | `ScrollPosition` 已验证可用；如不流畅可用 `Visibility` toggle 替代虚拟滚动 |
 | 3 | egui/bevy_ui 坐标对齐问题 | 高 | 低 | 仅 5 个 egui 区域，全部 full-width，对齐容错大 |
 | 4 | **Bevy 版本不一致（0.15 直接依赖 vs 0.18 传递依赖）** | **高** | **高** | **v4.2 新增**：统一 Cargo.toml 直接依赖到 0.18（diff 见构建环境.md §5.2）；升级 bevy_egui；工具链修复后立即做首次真实编译 |
@@ -701,15 +707,40 @@ Bevy 0.18.1 UI:
   UiMaterial uniform:
     LinearRgba::new(r, g, b, a)              // 线性空间（shader 用，AsBindGroup）
 
-主题色（src/client/ui/theme.rs，已验证）:
-  DEEP_SPACE    → Color::srgb(0.04, 0.06, 0.12)
-  SURFACE       → Color::srgb(0.08, 0.12, 0.20)
-  SURFACE_HIGH  → Color::srgb(0.12, 0.18, 0.28)
-  OVERLAY       → Color::srgb(0.16, 0.24, 0.36)
-  NEON_CYAN     → Color::srgb(0.0, 0.8, 1.0)
-  NEON_BLUE     → Color::srgb(0.2, 0.4, 1.0)
-  NEON_PINK     → Color::srgb(1.0, 0.2, 0.6)
-  NEON_*_LINEAR → LinearRgba::new(...)（uniform 用）
+主题色（src/client/ui/theme.rs，v4.3 已替换为深灰中性系，详见 docs/design/ak-flat-ui-spec.md §1）:
+
+⚠️ 已废弃（v4.3 移除）旧霓虹色板（仅历史参考，不得再使用）:
+  DEEP_SPACE    → Color::srgb(0.04, 0.06, 0.12)   （废弃）
+  SURFACE       → Color::srgb(0.08, 0.12, 0.20)   （废弃）
+  SURFACE_HIGH  → Color::srgb(0.12, 0.18, 0.28)   （废弃）
+  OVERLAY       → Color::srgb(0.16, 0.24, 0.36)   （废弃）
+  NEON_CYAN     → Color::srgb(0.0, 0.8, 1.0)      （废弃）
+  NEON_BLUE     → Color::srgb(0.2, 0.4, 1.0)      （废弃）
+  NEON_PINK     → Color::srgb(1.0, 0.2, 0.6)      （废弃）
+  NEON_*_LINEAR → LinearRgba::new(...)（uniform 用，废弃）
+
+当前色板（v4.3，深灰中性系）:
+  BG_BASE       → Color::srgb(0.06, 0.06, 0.07)   // 页面主背景
+  SURFACE       → Color::srgb(0.11, 0.11, 0.12)   // 面板/卡片/弹窗底
+  SURFACE_HIGH  → Color::srgb(0.16, 0.16, 0.18)   // 浮层/输入框底/hover
+  OVERLAY       → Color::srgb(0.21, 0.21, 0.24)   // 弹窗面板/高亮浮层
+  BORDER        → Color::srgb(0.28, 0.28, 0.31)   // 分隔线/装饰
+  BORDER_HIGH   → Color::srgb(0.42, 0.42, 0.46)   // 交互组件边界（AA 1.4.11）
+  ACCENT        → Color::srgb(0.42, 0.58, 0.72)   // 钢蓝灰主强调（选中/克制/我方）
+  ACCENT_ALT    → Color::srgb(0.76, 0.62, 0.38)   // 暖金副强调（高亮/稀有度）
+  WHITE_BTN     → Color::srgb(0.92, 0.92, 0.92)   // 主按钮底白
+  SUCCESS       → Color::srgb(0.45, 0.62, 0.48)   // 我方/成功（偏蓝绿）
+  DANGER        → Color::srgb(0.78, 0.36, 0.32)   // 敌方/危险/免疫
+  DANGER_FILL   → Color::srgb(0.55, 0.18, 0.16)   // 深红底（徽章/低血）
+  WARNING       → Color::srgb(0.78, 0.56, 0.32)   // 警示/轻症
+  NEUTRAL       → Color::srgb(0.60, 0.60, 0.62)   // 普通/中性
+  TEXT_PRIMARY  → Color::srgb(0.88, 0.88, 0.88)
+  TEXT_SECONDARY→ Color::srgb(0.62, 0.62, 0.64)
+  TEXT_DISABLED → Color::srgb(0.38, 0.38, 0.40)
+  TEXT_DARK     → Color::srgb(0.08, 0.08, 0.09)   // 浅色底文字
+  TEXT_ON_DANGER→ Color::srgb(0.95, 0.95, 0.95)
+  HP_TRACK      → Color::srgb(0.15, 0.15, 0.17)
+  属相色        → [Color; 13]（低饱和，顺序=属相顺序，见 ak-flat-ui-spec.md §1.3）
 ```
 
 ### 9.3 文本字体加载（0.18.1 校准 — 对照 mod.rs 已验证）
@@ -744,7 +775,7 @@ commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::
 |---|---------|---------|----------|
 | 1.1 | `cargo build --features client,new-ui` | 编译通过（双轨） | ✅ CI |
 | 1.2 | 启动 App，无 `new-ui` feature | egui 原有功能正常 | ✅ CI 无 panic |
-| 1.3 | 启动 App，有 `new-ui` feature | 新霓虹按钮 demo 可见，3 页面可 State 切换 | ⚠️ 手动 |
+| 1.3 | 启动 App，有 `new-ui` feature | 新扁平按钮 demo 可见（无辉光/无脉冲，深灰中性底），3 页面可 State 切换 | ⚠️ 手动 |
 
 > ⚠️ v4.2 前置条件：1.1 之前必须先修复构建环境（`docs/architecture/构建环境.md`）并统一 bevy 版本到 0.18。
 
@@ -802,7 +833,7 @@ src/client/
 │   ├── pages/
 │   │   ├── mod.rs                  # ✅
 │   │   ├── login.rs                # ✅ 登录页（骨架）
-│   │   ├── home.rs                 # ✅ 主页（霓虹按钮 demo）
+│   │   ├── home.rs                 # ✅ 主页（扁平按钮 demo，v4.3 起；原霓虹按钮已废弃）
 │   │   ├── settings.rs             # ✅ 设置页
 │   │   ├── register.rs             # ⏳ 计划（注册页 + egui overlay）
 │   │   ├── profile.rs              # ⏳ 计划（个人中心）
@@ -815,14 +846,14 @@ src/client/
 │   │   └── battle.rs               # ⏳ 计划（战斗中）
 │   ├── widgets/
 │   │   ├── mod.rs                  # ✅
-│   │   ├── button.rs               # ⏳ 计划（按钮工厂）
+│   │   ├── button.rs               # ⏳ 计划（扁平按钮工厂，v4.3 起，Node+Border）
 │   │   ├── hp_bar.rs               # ⏳ 计划（HP条）
 │   │   ├── injury_badge.rs         # ⏳ 计划（损伤徽章）
 │   │   ├── toast.rs                # ⏳ 计划（Toast）
 │   │   └── modal.rs                # ⏳ 计划（Modal）
-│   └── shaders/
-│       ├── mod.rs                  # ✅ 霓虹材质 + 时间同步 System
-│       └── neon_border.wgsl        # ✅ 位于 assets/ui/shaders/neon_border.wgsl
+│   └── shaders/                    # ⚠️ v4.3 废弃：霓虹材质/时间同步 System 移除，目录可整体删除
+│       ├── mod.rs                  # ✅（历史）霓虹材质 + 时间同步 System → 已废弃（v4.3）
+│       └── neon_border.wgsl        # ✅（历史）位于 assets/ui/shaders/neon_border.wgsl → 已废弃（v4.3），可移入 _deprecated/ 留档
 └── mod.rs
 ```
 
