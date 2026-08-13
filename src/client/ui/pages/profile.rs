@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use crate::client::gui::登录状态;
 use crate::client::network_task::GUI指令;
 use crate::client::ui::components::{个人中心根, 交互按钮};
-use crate::client::ui::resources::{网络通道, 会话数据, 字体句柄};
+use crate::client::ui::resources::{网络通道, 会话数据, 登录页面数据, 字体句柄};
 use crate::client::ui::theme::*;
 use crate::client::ui::widgets::button::{按钮样式, spawn_扁平按钮};
 use crate::client::ui::widgets::info_card::spawn_信息卡片;
@@ -113,6 +113,7 @@ pub fn 个人中心_交互系统(
     q_text: Query<&Text>,
     网络通道: ResMut<网络通道>,
     mut 会话数据: ResMut<会话数据>,
+    mut 登录页面数据: ResMut<登录页面数据>,
     mut next_page: ResMut<NextState<UiPage>>,
     state: Res<State<UiPage>>,
 ) {
@@ -135,6 +136,9 @@ pub fn 个人中心_交互系统(
                         会话数据.会话令牌 = None;
                         会话数据.登录状态 = 登录状态::未登录;
                         会话数据.用户信息 = None;
+                        // 同步重置登录页状态，避免登录页残留「已登录」文案
+                        登录页面数据.登录状态 = 登录状态::未登录;
+                        登录页面数据.错误消息 = None;
                         next_page.set(UiPage::登录页);
                     }
                     按钮_返回主页 => next_page.set(UiPage::主页),

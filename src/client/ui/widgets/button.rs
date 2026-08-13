@@ -100,7 +100,8 @@ pub fn 按钮悬停系统(
 }
 
 /// 常态配色（禁用态：明度差 + 文字灰 + 弱描边，双通道，不用灰度滤镜）
-fn 常态配色(样式: 按钮样式, 可交互: bool) -> (Color, Color, Color) {
+/// `pub(crate)`：登录页按钮禁用同步系统（pages/login.rs）复用同一套配色切换禁用态
+pub(crate) fn 常态配色(样式: 按钮样式, 可交互: bool) -> (Color, Color, Color) {
     if !可交互 {
         return (Color::srgb(0.13, 0.13, 0.15), BORDER, TEXT_DISABLED);
     }
