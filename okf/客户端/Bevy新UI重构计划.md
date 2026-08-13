@@ -6,6 +6,10 @@
 >
 > **v4.3 更新（2026-08-11）**: 视觉方向变更：霓虹 → 明日方舟扁平化（用户决策）。设计依据 `docs/design/ak-flat-ui-spec.md`；霓虹 UiMaterial / `发光脉冲` / 时间同步 System 全部**标注废弃移除**（保留历史），组件改用 `BackgroundColor` + `Border`/`BorderColor` + `BorderRadius` 扁平写法，颜色改为深灰中性系。涉及 §1/§3.2/§4.5/§5.1/§5.3/§5.5/§6.2/§7/§8/§9.2/§10.1/§11。时间线依据文策渊 T2-2 评估压缩（Phase 1 1-1.5 周，总工期约 9-12 周）。
 >
+> **2026-08-13 前置依赖修正（T6-3）**: 登录衔接排期提前——**登录页 egui overlay（邮箱/密码输入 + 登录按钮）从 Phase 5 前置到当前 Sprint**（Phase 2 后即做，**T6-2 已实现**）。理由：登录是所有页面的前置依赖（config 自动连接=false 时玩家无法登录 → 主页/个人中心/PVE 均不可达），原排期把登录放在 Phase 5 会造成新 UI 登录死锁。Phase 5 仅保留：注册页 overlay、昵称输入 overlay、搜索输入 overlay、旧代码清理、性能验收、测试迁移。涉及 §5.3/§6.2/§10.5。
+>
+> **2026-08-13 分辨率铁律（T6-7）**: 用户铁律「**用户界面需要最大范围的分辨率支持和比例支持**」——所有 UI（bevy_ui 与 egui overlay）**不得固定像素锚定导致 resize 错位**；egui 锚点必须随窗口尺寸动态计算（bevy_ui 与 egui **同源函数**）；卡片尺寸随窗口收缩（理想尺寸 + min(窗口-边距)），窗口小于内容时允许溢出或收缩而非错位。登录页已落地（T6-5/T6-6：`登录页_卡片尺寸`/`登录页_锚点`/`Area::constrain(false)`/`登录页_卡片尺寸同步系统`，src/client/ui/pages/login.rs）。设计依据 `docs/design/ak-flat-ui-spec.md` §6。涉及 §5.3/§9.1。
+>
 > **v4.2 更新（2026-08-10）**: 基于真实代码与依赖源逐节校准到 **Bevy 0.18.1**。
 > 校准依据：① `src/client/ui/mod.rs`、`pages/login.rs`、`pages/home.rs`、`shaders/mod.rs`、`theme.rs` 中**已验证可编译（目标版本下）**的 0.18 写法；② `~/.cargo/registry/src/.../bevy-0.18.1` 及 `bevy_ui-0.18.1`、`bevy_text-0.18.1`、`bevy_app-0.18.1`、`bevy_tweening-0.15.0` 源码核对。
 > ⚠️ 凡 0.18 API 无法在本机依赖源码中确认的章节，一律标注 **「待验证」**，不做猜测。
@@ -380,7 +384,7 @@ Bevy State 切换是瞬时的（`on_exit` 立即 despawn）。新方案：
 |------|------|------|
 | **页面根**（12个） | `登录页根`~`战斗中根` | on_exit despawn 查询 |
 | **弹窗根**（5个） | `昵称弹窗根`、`初始生灵弹窗根`、`调整技巧弹窗根`、`战斗结束弹窗根`、`挑战邀请弹窗根` | 弹窗 despawn 查询 |
-| **egui 输入区**（5个） | `邮箱输入区域`、`密码输入区域`、`确认密码输入区域`、`昵称输入区域`、`搜索输入区域` | egui Window 位置锚定 |
+| **egui 输入区**（5个） | `邮箱输入区域`、`密码输入区域`（✅ 已实现 T6-2，2026-08-13 前置修正）、`确认密码输入区域`、`昵称输入区域`、`搜索输入区域` | egui Window 位置锚定 |
 | **数据组件** | `按钮数据`（含 `按钮样式`，v4.3 扁平化新增）、`HP条数据`、`损伤徽章数据`、`入场动画`、`生灵卡片`、`玩家搜索结果行`、`携行队伍栏位`、`探索地图格子`、`实况序列行` | System 驱动写入，驱动 UI 渲染；~~`发光脉冲`~~ 已废弃（v4.3 移除：扁平化无脉冲），~~`霓虹按钮`~~ → `按钮样式` |
 | **按钮标记**（30+个） | `登录按钮`、`注册按钮`、`捕获生灵按钮`、`提交出招按钮`、`放弃战斗按钮`等 | 按钮交互 System 的 Query 过滤器 |
 
@@ -534,27 +538,35 @@ commands.spawn(Camera2d);
 | 损伤徽章 | bevy_ui Node + Text + BackgroundColor | 文字（"轻:1"/"危:3"）+ 底色（橙/深红）三通道辨识，无需 shader |
 | Toast 通知 | bevy_ui Entity + tweening | 独立生命周期 |
 | Modal 遮罩弹窗 | bevy_ui 遮罩实体 + 弹出实体 | ZIndex 层级管理 |
-| **文本输入框** | **egui overlay** | IME/光标/选区/复制粘贴 |
-| **密码输入** | **egui overlay** | 同上 + 掩码 |
+| **文本输入框** | **egui overlay** | IME/光标/选区/复制粘贴（**登录页已实现 T6-2，2026-08-13 前置修正**；注册/昵称/搜索仍 Phase 5） |
+| **密码输入** | **egui overlay** | 同上 + 掩码（**登录页已实现 T6-2，2026-08-13 前置修正**） |
+| **egui overlay 锚点** | **随窗口尺寸动态计算** | **铁律（2026-08-13）**：不得固定像素锚定导致 resize 错位；锚点与 bevy_ui **同源函数**（`登录页_锚点`/`登录页_卡片尺寸`），`Area::constrain(false)` 允许溢出负坐标，两图层始终对齐（登录页已落地 T6-5/T6-6，src/client/ui/pages/login.rs；注册/昵称/搜索必须复用此模式） |
 
 > ⚠️ **版本风险（重要）**：`bevy_egui 0.33` 明确依赖 bevy 0.15（动画增强计划 G2 已记录）。将 bevy 升到 0.18 后，**bevy_egui 必须同步升级**（0.34+），否则 `client` feature 无法编译。升级前需确认：① bevy_egui 0.34+ 是否存在；② 其对应 egui 版本；③ `EguiContexts`/`bevy_asset_id_to_egui_tex_id` 等 API 是否变化。若找不到兼容版本，备选方案：egui 独立于 bevy 运行（不经 bevy_egui 桥接），仅在每帧绘制时与 bevy 交换输入事件——实现成本较高，**待验证后决策**。
 
 **egui 与 bevy_ui 位置对齐**:
 
 ```rust
-// egui Window 使用 fixed_pos 贴在 bevy_ui 预留区域
-fn 登录页_egui_输入框(mut ctx: EguiContexts, 登录页数据: Res<登录页面数据>) {
-    egui::Window::new("login_input")
-        .fixed_pos((/* bevy_ui 输入区域坐标 */))
-        .fixed_size((/* 输入框尺寸 */))
+// ⚠️ 铁律（2026-08-13）：egui 锚点必须随窗口尺寸动态计算，不得固定像素锚定。
+// 登录页范例（src/client/ui/pages/login.rs）：`登录页_锚点(窗口.width(), 窗口.height())`
+// 与 bevy_ui 卡片同源 `登录页_卡片尺寸`（bevy flexbox 居中 = (窗口-卡片)/2，不 clamp 到 0），
+// egui 用 `Area::constrain(false)` 保持同一溢出行为，窗口 resize 后两图层不错位。
+fn 登录页_egui_输入框(mut ctx: EguiContexts, 登录输入数据: Res<登录输入数据>, q_window: Query<&Window, With<PrimaryWindow>>) {
+    let Ok(窗口) = q_window.single() else { return; };
+    let (内容横坐标, 邮箱输入框纵坐标, 密码输入框纵坐标, 记住登录纵坐标, 输入框宽) =
+        登录页_锚点(窗口.width(), 窗口.height());
+    egui::Area::new(egui::Id::new("登录页_邮箱输入框"))
+        .constrain(false)
+        .fixed_pos(egui::pos2(内容横坐标, 邮箱输入框纵坐标))
         .show(ctx.ctx_mut(), |ui| {
-            ui.text_edit_singleline(&mut 登录页数据_ref.邮箱);
+            ui.add(egui::TextEdit::singleline(&mut 登录输入数据.邮箱)
+                .desired_width(输入框宽).frame(false));
             // ...
         });
 }
 ```
 
-注意：egui 窗口坐标是物理像素，bevy_ui `Node` 使用 `Val::Percent/Px`，需要在系统初始化时用 Window size 做坐标换算。不同 DPI 缩放已验证需要在实现中适配。
+> **铁律（2026-08-13）**: egui 锚点必须随窗口尺寸动态计算（bevy_ui 与 egui **同源函数**），不得固定像素锚定——窗口 resize 后两图层仍对齐不错位。egui 坐标空间 = bevy 窗口逻辑像素（bevy_egui 以 scale_factor 作 pixels_per_point，DPI 由 bevy_egui 处理，**勿手动乘 DPI**）。设计依据 `docs/design/ak-flat-ui-spec.md` §6；登录页为落地范例。
 
 ### 5.4 Tweening 动画（0.18.1 校准 — bevy_tweening 0.15.0）
 
@@ -639,11 +651,14 @@ fn 战斗HP条更新(
 |------|------|------|--------|
 | **Phase 1**: 基础设施 | theme.rs（深灰中性系扁平色板）+ 扁平按钮 demo + 标记组件定义（`按钮样式`）+ App 注册骨架 + 页面切换系统 + 网络桥接 | **1-1.5 周**（原 2-3 周） | 独立 Bevy App：扁平按钮 demo（无辉光/无脉冲）+ 3 页空页面可切换 |
 | **Phase 2**: 展示页 | 主页 + 个人中心 + 设置页（纯信息展示，交互简单） | 1-1.5 周（原 1.5-2 周） | 3 页完整 bevy_ui 实现，含扁平按钮交互 |
+| **登录衔接（前置）** | 登录页 egui overlay（邮箱/密码输入 + 登录按钮） | 当前 Sprint（Phase 2 后即做；2026-08-13 前置依赖修正，T6-2 已实现） | 登录链路可用：输入 → 登录 → 进主页 |
 | **Phase 3**: 列表/详情页 | 生灵列表 + 生灵详情 + 携行队伍管理 + PVE + 搜索（滚动 + 表单 + 调整弹窗） | 2-2.5 周（原 2.5-3.5 周） | 5 页完整实现，含滚动列表和弹窗 |
 | **Phase 4**: 战斗+探索 | 战斗中（HP条/徽章/状态栏/实况序列/伤害数字，扁平化写法）+ 星域探索（地图格子 + 方向按钮） | 2.5-3.5 周（原 3-4 周） | 战斗页在全量测试中达 60fps |
-| **Phase 5**: 登录+注册+收尾 | egui 文本输入 overlay + 旧代码清理 + 性能验收 + 测试迁移 | 2-2.5 周（原 2-3 周） | 全页面 bevy_ui 完成，旧 gui.rs 中 12 页面函数移除 |
+| **Phase 5**: 注册+收尾（原"登录+注册+收尾"，登录已前置） | egui 文本输入 overlay（注册页/昵称/搜索）+ 旧代码清理 + 性能验收 + 测试迁移 | 2-2.5 周（原 2-3 周） | 全页面 bevy_ui 完成，旧 gui.rs 中 12 页面函数移除 |
 | **合计** | | **约 9-12 周**（原 11-15.5 周；v4.3 依据文策渊 T2-2 评估，Phase 1 1-1.5 周；含约 0.5 周缓冲，具体以排期为准） | |
 
+> **2026-08-13 前置依赖修正（T6-3）**: 登录页 egui overlay 从 Phase 5 前置到当前 Sprint（Phase 2 后即做，T6-2 已实现）——原 Phase 5 内容"egui 文本输入 overlay"改为仅含注册页/昵称/搜索，登录不再占用 Phase 5 工期；登录工作量计入当前 Sprint，总工期估算不变（约 9-12 周）。
+>
 > **v4.3 压缩依据**: 文策渊 T2-2 评估——扁平化移除霓虹 shader/材质/脉冲系统后，Phase 1 不再需要 shader 调参与材质管线，基础设施工作量显著下降；各阶段区间为估计值，实际以主理人排期为准。
 
 ### 6.3 Phase 衔接
@@ -697,6 +712,8 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
 1. **百分比 > 固定 px**。`Val::Percent` 自适应窗口缩放，优于 `Val::Px(固定值)`。
 2. **flexbox 天然居中**。主轴 `justify_content: JustifyContent::Center`，交叉轴 `align_items: AlignItems::Center`。
 3. **Grid 做平铺列表**。`Display::Grid` + `GridTemplateColumns`/`GridTemplateRows` 适合生灵卡片网格。
+
+> **铁律（2026-08-13）**: 所有 UI（bevy_ui 与 egui overlay）不得固定像素锚定导致 resize 错位；布局用比例/相对定位（`Val::Percent`/`Val::Px` 配合 min/max 收缩），egui 锚点随窗口尺寸动态计算（bevy_ui 与 egui 同源函数）。详见 `docs/design/ak-flat-ui-spec.md` §6。
 
 ### 9.2 颜色格式（0.18.1 校准 — 对照 theme.rs 已验证）
 
@@ -810,9 +827,19 @@ commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::
 
 | # | 操作序列 | 预期结果 | 可自动化? |
 |---|---------|---------|----------|
-| 5.1 | 登录页输入邮箱 → 粘贴 (Ctrl+V) → 删除 (Ctrl+A + Backspace) | IME/粘贴/选区正常 | ⚠️ 手动 |
+| 5.1 | ~~登录页输入邮箱 → 粘贴 (Ctrl+V) → 删除 (Ctrl+A + Backspace)~~ | IME/粘贴/选区正常 | ⚠️ 手动（**已随登录衔接前置修正提前验证，2026-08-13，见 §10.6**） |
 | 5.2 | 网络断开后 → 自动回到登录页 | 旧 egui 逻辑一致 | ✅ 集成测试 |
 | 5.3 | `cargo test` 通过 | 所有 proptest + 集成测试通过 | ✅ CI |
+
+### 10.6 登录衔接（前置）验证（2026-08-13 新增）
+
+> 登录页 egui overlay 已前置到当前 Sprint（T6-2 已实现）；原 §10.5 的 5.1（登录输入框 IME/粘贴/选区）已提前验证，本节补充登录链路完整验证。
+
+| # | 操作序列 | 预期结果 | 可自动化? |
+|---|---------|---------|----------|
+| 6.1 | 登录页输入邮箱/密码 → 点击登录按钮 | 输入框可见、密码掩码正常；点击后发送登录指令，无 panic | ✅ 集成测试 |
+| 6.2 | 登录成功 → 自动切到主页 | UiPage 登录页 → 主页，主页实体树正常渲染 | ✅ 集成测试 |
+| 6.3 | 登录失败（错误密码）→ 错误消息显示 | 错误消息展示，停留登录页可重试 | ✅ 集成测试 |
 
 ---
 
@@ -832,7 +859,7 @@ src/client/
 │   ├── resources.rs                # ✅ Resource 定义
 │   ├── pages/
 │   │   ├── mod.rs                  # ✅
-│   │   ├── login.rs                # ✅ 登录页（骨架）
+│   │   ├── login.rs                # ✅ 登录页（骨架；egui 登录 overlay 已实现 T6-2，2026-08-13 前置修正）
 │   │   ├── home.rs                 # ✅ 主页（扁平按钮 demo，v4.3 起；原霓虹按钮已废弃）
 │   │   ├── settings.rs             # ✅ 设置页
 │   │   ├── register.rs             # ⏳ 计划（注册页 + egui overlay）

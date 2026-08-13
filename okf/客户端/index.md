@@ -19,7 +19,7 @@ status: stable
 | 文件 | 说明 |
 |------|------|
 | [界面与交互.md](界面与交互.md) | Bevy + egui 客户端界面设计与交互逻辑 |
-| [Bevy新UI重构计划.md](Bevy新UI重构计划.md) | v4.2 —— 校准到 Bevy 0.18.1（对照 src/client/ui 已验证代码与依赖源；修正 StateTransition 调度位置、bevy_tweening TweenAnim、霓虹材质 AsBindGroup 写法；标注待验证项） |
+| [Bevy新UI重构计划.md](Bevy新UI重构计划.md) | v4.3 —— 扁平化视觉（明日方舟风格）已落地；登录衔接前置修正（2026-08-13，T6-2 已实现 egui 登录 overlay） |
 | [动画增强计划.md](动画增强计划.md) | Bevy + bevy_egui 战斗动画系统迁移计划 |
 | [音频.md](音频.md) | fundsp 程序化合成 + Bevy AudioPlugin —— 零外部音频资产的音效/BGM 方案 |
 | [网络层.md](网络层.md) | 客户端-服务端消息协议、编解码与连接管理 |
