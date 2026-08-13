@@ -22,6 +22,7 @@ pub enum UiPage {
     登录页,
     #[default]
     主页,
+    个人中心,
     设置页,
 }
 
@@ -94,9 +95,13 @@ pub fn 启动新UI(配置: &客户端节配置) {
             会话令牌: None,
             登录状态: 登录状态::未登录,
             熔断冷却剩余: None,
+            用户信息: None,
         })
         .insert_resource(服务器配置 {
             地址: 服务器地址,
+        })
+        .insert_resource(设置数据 {
+            自动连接: true,
         })
         .insert_resource(登录输入数据 {
             邮箱: 预填邮箱,
@@ -122,8 +127,12 @@ pub fn 启动新UI(配置: &客户端节配置) {
         // ── 扁平 Widget 系统（hover/press 配色、HP 条 fill 同步）──
         .add_systems(Update, widgets::button::按钮悬停系统)
         .add_systems(Update, widgets::hp_bar::Hp条更新系统)
+        .add_systems(OnEnter(UiPage::个人中心), pages::on_enter_个人中心)
+        .add_systems(OnExit(UiPage::个人中心), pages::on_exit_个人中心)
+        .add_systems(Update, pages::个人中心_交互系统)
         .add_systems(OnEnter(UiPage::设置页), pages::on_enter_设置页)
         .add_systems(OnExit(UiPage::设置页), pages::on_exit_设置页)
+        .add_systems(Update, pages::设置页_交互系统)
         // ── 网络桥接（PreUpdate，先于所有 UI System）──
         .add_systems(PreUpdate, 网络桥接系统)
         // ── 音频（fundsp 程序化合成）──
@@ -161,6 +170,10 @@ fn 网络桥接系统(
                 会话数据.会话令牌 = Some(会话令牌);
                 会话数据.登录状态 = 登录状态::已登录;
             }
+            网络事件::用户信息已更新(信息) => {
+                // 用户信息（昵称/注册时间/id）由服务器按需推送，写入会话数据供主页/个人中心展示
+                会话数据.用户信息 = Some(信息);
+            }
             网络事件::登录失败 { 原因 } => {
                 登录页面数据.登录状态 = 登录状态::登录失败;
                 登录页面数据.错误消息 = Some(原因);
@@ -179,6 +192,7 @@ fn 网络桥接系统(
             网络事件::已断开 => {
                 会话数据.会话令牌 = None;
                 会话数据.登录状态 = 登录状态::未登录;
+                会话数据.用户信息 = None;
             }
             其他事件 => {
                 log::debug!("Phase 1 未处理的网络事件: {:?}", 其他事件);

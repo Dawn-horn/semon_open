@@ -4,6 +4,7 @@
 // ═══════════════════════════════════════════
 pub mod button;
 pub mod hp_bar;
+pub mod info_card;
 pub mod injury_badge;
 pub mod modal;
 pub mod toast;

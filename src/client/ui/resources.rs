@@ -1,5 +1,6 @@
 use crate::client::gui::登录状态;
 use crate::client::network_task::{GUI指令, 网络事件};
+use crate::common::types::用户信息;
 use bevy::prelude::*;
 use tokio::sync::mpsc;
 
@@ -16,6 +17,8 @@ pub struct 会话数据 {
     pub 会话令牌: Option<String>,
     pub 登录状态: 登录状态,
     pub 熔断冷却剩余: Option<u64>,
+    /// 用户信息（由 `网络事件::用户信息已更新` 填充；登录成功事件本身不含用户信息）
+    pub 用户信息: Option<用户信息>,
 }
 
 /// 服务器连接配置
@@ -37,6 +40,12 @@ pub struct 登录输入数据 {
 pub struct 登录页面数据 {
     pub 登录状态: 登录状态,
     pub 错误消息: Option<String>,
+}
+
+/// 设置页数据（Phase 2 只读展示；Phase 5 egui overlay 负责编辑保存）
+#[derive(Resource)]
+pub struct 设置数据 {
+    pub 自动连接: bool,
 }
 
 /// Phase 1 占位动画状态（Phase 4 战斗页激活）

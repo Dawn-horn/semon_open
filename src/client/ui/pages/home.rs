@@ -1,12 +1,25 @@
 use bevy::prelude::*;
 
 use crate::client::ui::components::{主页根, 交互按钮};
-use crate::client::ui::resources::字体句柄;
+use crate::client::ui::resources::{会话数据, 字体句柄};
 use crate::client::ui::theme::*;
 use crate::client::ui::widgets::button::{按钮样式, spawn_扁平按钮};
+use crate::client::ui::widgets::info_card::spawn_信息卡片;
 
-/// State::主页 进入时调用 — spawn 扁平化主页（标题 + 3 扁平按钮 + 版本信息）
-pub fn on_enter_主页(mut commands: Commands, 字体句柄: Res<字体句柄>) {
+use super::super::UiPage;
+
+/// 主页按钮标签（交互 System 按文字匹配跳转；标签即契约，改动需同步两处）
+pub const 按钮_个人中心: &str = "个人中心";
+pub const 按钮_设置: &str = "设置";
+pub const 按钮_PVE挑战: &str = "PVE 挑战";
+pub const 按钮_星域探索: &str = "星域探索";
+
+/// State::主页 进入时调用 — spawn 完整主页（标题区 / 内容区 / 操作区，v4.3 §4.2 模板）
+pub fn on_enter_主页(
+    mut commands: Commands,
+    会话数据: Res<会话数据>,
+    字体句柄: Res<字体句柄>,
+) {
     let 字体 = 字体句柄.默认.clone();
 
     commands
@@ -25,9 +38,9 @@ pub fn on_enter_主页(mut commands: Commands, 字体句柄: Res<字体句柄>) 
             BackgroundColor(BG_BASE),
         ))
         .with_children(|parent| {
-            // ── 标题（扁平化：主文本色，无霓虹彩色/发光）──
+            // ── 标题区 ──
             parent.spawn((
-                Text::new("Semon 客户端"),
+                Text::new("主页"),
                 TextFont {
                     font: 字体.clone(),
                     font_size: FONT_H1,
@@ -35,19 +48,51 @@ pub fn on_enter_主页(mut commands: Commands, 字体句柄: Res<字体句柄>) 
                 },
                 TextColor(TEXT_PRIMARY),
                 Node {
-                    margin: UiRect::bottom(Val::Px(SPACING_XL)),
+                    margin: UiRect::bottom(Val::Px(SPACING_SM)),
+                    ..default()
+                },
+            ));
+            parent.spawn((
+                Text::new("Semon 客户端 · 宇宙探索精灵养成"),
+                TextFont {
+                    font: 字体.clone(),
+                    font_size: FONT_BODY,
+                    ..default()
+                },
+                TextColor(TEXT_SECONDARY),
+                Node {
+                    margin: UiRect::bottom(Val::Px(SPACING_LG)),
                     ..default()
                 },
             ));
 
-            // ── 按钮 1: 前往设置页（主按钮，白底深字，明日方舟式主 CTA）──
-            spawn_扁平按钮(parent, "前往设置页", &字体, 按钮样式::主按钮, true);
+            // ── 内容区：用户信息卡片 ──
+            spawn_信息卡片(
+                parent,
+                &字体,
+                "用户 ID",
+                &用户ID文本(&会话数据),
+            );
 
-            // ── 按钮 2: 前往登录页（次按钮，灰底白字 + 弱描边）──
-            spawn_扁平按钮(parent, "前往登录页", &字体, 按钮样式::次按钮, true);
-
-            // ── 按钮 3: 无操作（禁用态：变灰变暗 + 文字灰，不注册交互）──
-            spawn_扁平按钮(parent, "无操作", &字体, 按钮样式::次按钮, false);
+            // ── 操作区 ──
+            spawn_扁平按钮(parent, 按钮_个人中心, &字体, 按钮样式::主按钮, true);
+            spawn_扁平按钮(parent, 按钮_设置, &字体, 按钮样式::次按钮, true);
+            // PVE / 星域探索：页面属 Phase 3/4，暂以禁用态占位（扁平双通道变灰，不注册交互）
+            spawn_扁平按钮(parent, 按钮_PVE挑战, &字体, 按钮样式::次按钮, false);
+            spawn_扁平按钮(parent, 按钮_星域探索, &字体, 按钮样式::次按钮, false);
+            parent.spawn((
+                Text::new("PVE 挑战 / 星域探索将在后续版本开放"),
+                TextFont {
+                    font: 字体.clone(),
+                    font_size: FONT_BODY,
+                    ..default()
+                },
+                TextColor(TEXT_DISABLED),
+                Node {
+                    margin: UiRect::top(Val::Px(SPACING_XS)),
+                    ..default()
+                },
+            ));
 
             // ── 版本信息 ──
             parent.spawn((
@@ -66,10 +111,17 @@ pub fn on_enter_主页(mut commands: Commands, 字体句柄: Res<字体句柄>) 
         });
 }
 
-use super::super::UiPage;
+/// 用户 ID 展示文本：登录后显示 id，未获取时显示占位
+fn 用户ID文本(会话数据: &会话数据) -> String {
+    match &会话数据.用户信息 {
+        Some(信息) => 信息.id.to_string(),
+        None => "未获取".to_string(),
+    }
+}
 
 /// 主页交互 System — 检测可交互扁平按钮点击并触发 State 跳转
-/// （`交互按钮` 标记由 widgets/button.rs 工厂在 `可交互=true` 时插入）
+/// （`交互按钮` 标记由 widgets/button.rs 工厂在 `可交互=true` 时插入；
+///  禁用按钮无此标记，不会进入本查询）
 pub fn 主页_交互系统(
     mut interaction_query: Query<
         (&Interaction, &Children),
@@ -92,8 +144,8 @@ pub fn 主页_交互系统(
         for child in children {
             if let Ok(text) = q_text.get(*child) {
                 match text.0.as_str() {
-                    "前往设置页" => next_page.set(UiPage::设置页),
-                    "前往登录页" => next_page.set(UiPage::登录页),
+                    按钮_个人中心 => next_page.set(UiPage::个人中心),
+                    按钮_设置 => next_page.set(UiPage::设置页),
                     _ => {}
                 }
                 break;
