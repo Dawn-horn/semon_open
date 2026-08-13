@@ -16,13 +16,7 @@ pub struct 设置页根;
 // 按钮类型
 // ═══════════════════════════════════════════
 
-/// 霓虹装饰按钮（绑定 UiMaterial shader，带呼吸脉冲）
-#[derive(Component)]
-pub struct 霓虹按钮 {
-    pub 颜色: LinearRgba,
-    pub pulse_freq: f32,
-}
-
-/// 普通交互按钮（点击后触发 State 跳转）
+/// 交互按钮标记（可交互扁平按钮由 widgets/button.rs 工厂插入；页面交互 System 按此识别）
+/// 扁平化后按钮样式/禁用态由 `widgets::button::按钮数据` 承载，本标记仅用于「点击后触发页面行为」。
 #[derive(Component)]
 pub struct 交互按钮;

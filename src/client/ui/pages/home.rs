@@ -1,42 +1,13 @@
 use bevy::prelude::*;
+
 use crate::client::ui::components::{主页根, 交互按钮};
 use crate::client::ui::resources::字体句柄;
-use crate::client::ui::shaders::霓虹材质;
 use crate::client::ui::theme::*;
+use crate::client::ui::widgets::button::{按钮样式, spawn_扁平按钮};
 
-/// State::主页 进入时调用 — spawn 全功能主页（标题 + 3 霓虹按钮 + 版本信息）
-pub fn on_enter_主页(
-    mut commands: Commands,
-    mut materials: ResMut<Assets<霓虹材质>>,
-    字体句柄: Res<字体句柄>,
-) {
+/// State::主页 进入时调用 — spawn 扁平化主页（标题 + 3 扁平按钮 + 版本信息）
+pub fn on_enter_主页(mut commands: Commands, 字体句柄: Res<字体句柄>) {
     let 字体 = 字体句柄.默认.clone();
-
-    // 预创建三种霓虹材质实例
-    let 氰材质 = materials.add(霓虹材质 {
-        辉光颜色: NEON_CYAN_LINEAR,
-        radius: 0.12,
-        opacity: 0.85,
-        time_offset: 0.0,
-        pulse_freq: 2.0,
-        time: 0.0,
-    });
-    let 蓝材质 = materials.add(霓虹材质 {
-        辉光颜色: NEON_BLUE_LINEAR,
-        radius: 0.12,
-        opacity: 0.85,
-        time_offset: 1.0,
-        pulse_freq: 3.0,
-        time: 0.0,
-    });
-    let 粉材质 = materials.add(霓虹材质 {
-        辉光颜色: NEON_PINK_LINEAR,
-        radius: 0.12,
-        opacity: 0.85,
-        time_offset: 2.0,
-        pulse_freq: 1.5,
-        time: 0.0,
-    });
 
     commands
         .spawn((
@@ -51,10 +22,10 @@ pub fn on_enter_主页(
                 row_gap: Val::Px(SPACING_MD),
                 ..default()
             },
-            BackgroundColor(DEEP_SPACE),
+            BackgroundColor(BG_BASE),
         ))
         .with_children(|parent| {
-            // ── 标题 ──
+            // ── 标题（扁平化：主文本色，无霓虹彩色/发光）──
             parent.spawn((
                 Text::new("Semon 客户端"),
                 TextFont {
@@ -62,21 +33,21 @@ pub fn on_enter_主页(
                     font_size: FONT_H1,
                     ..default()
                 },
-                TextColor(NEON_CYAN),
+                TextColor(TEXT_PRIMARY),
                 Node {
                     margin: UiRect::bottom(Val::Px(SPACING_XL)),
                     ..default()
                 },
             ));
 
-            // ── 按钮 1: 前往设置页（霓虹 CYAN） ──
-            spawn_霓虹按钮(parent, 氰材质, "前往设置页", &字体, true);
+            // ── 按钮 1: 前往设置页（主按钮，白底深字，明日方舟式主 CTA）──
+            spawn_扁平按钮(parent, "前往设置页", &字体, 按钮样式::主按钮, true);
 
-            // ── 按钮 2: 前往登录页（霓虹 BLUE） ──
-            spawn_霓虹按钮(parent, 蓝材质, "前往登录页", &字体, true);
+            // ── 按钮 2: 前往登录页（次按钮，灰底白字 + 弱描边）──
+            spawn_扁平按钮(parent, "前往登录页", &字体, 按钮样式::次按钮, true);
 
-            // ── 按钮 3: 无操作（霓虹 PINK） ──
-            spawn_霓虹按钮(parent, 粉材质, "无操作", &字体, false);
+            // ── 按钮 3: 无操作（禁用态：变灰变暗 + 文字灰，不注册交互）──
+            spawn_扁平按钮(parent, "无操作", &字体, 按钮样式::次按钮, false);
 
             // ── 版本信息 ──
             parent.spawn((
@@ -86,7 +57,7 @@ pub fn on_enter_主页(
                     font_size: FONT_BODY,
                     ..default()
                 },
-                TextColor(TEXT_PRIMARY),
+                TextColor(TEXT_SECONDARY),
                 Node {
                     margin: UiRect::top(Val::Px(SPACING_XL)),
                     ..default()
@@ -95,46 +66,10 @@ pub fn on_enter_主页(
         });
 }
 
-/// 生成单个霓虹按钮
-/// `可交互`=true 时在按钮实体上插入 `交互按钮` 标记，使 主页_交互系统 可以识别点击。
-fn spawn_霓虹按钮(
-    parent: &mut ChildSpawnerCommands,
-    材质: Handle<霓虹材质>,
-    文字: &str,
-    字体: &Handle<Font>,
-    可交互: bool,
-) {
-    let mut entity = parent.spawn((
-        Button,
-        MaterialNode(材质),
-        Node {
-            width: Val::Px(BUTTON_WIDTH),
-            height: Val::Px(BUTTON_HEIGHT),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            border_radius: BorderRadius::all(Val::Px(BUTTON_RADIUS)),
-            ..default()
-        },
-    ));
-    if 可交互 {
-        entity.insert(交互按钮);
-    }
-    entity.with_children(|inner| {
-        inner.spawn((
-            Text::new(文字),
-            TextFont {
-                font: 字体.clone(),
-                font_size: FONT_H3,
-                ..default()
-            },
-            TextColor(TEXT_PRIMARY),
-        ));
-    });
-}
-
 use super::super::UiPage;
 
-/// 主页交互 System — 检测按钮点击并触发 State 跳转
+/// 主页交互 System — 检测可交互扁平按钮点击并触发 State 跳转
+/// （`交互按钮` 标记由 widgets/button.rs 工厂在 `可交互=true` 时插入）
 pub fn 主页_交互系统(
     mut interaction_query: Query<
         (&Interaction, &Children),

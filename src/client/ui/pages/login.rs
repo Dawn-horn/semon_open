@@ -17,7 +17,7 @@ pub fn on_enter_登录页(mut commands: Commands, 字体句柄: Res<字体句柄
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(DEEP_SPACE),
+            BackgroundColor(BG_BASE),
         ))
         .with_children(|parent| {
             parent.spawn((

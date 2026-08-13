@@ -12,7 +12,6 @@ pub mod theme;
 pub mod components;
 pub mod resources;
 pub mod pages;
-pub mod shaders;
 pub mod widgets;
 
 use resources::*;
@@ -72,8 +71,7 @@ pub fn 启动新UI(配置: &客户端节配置) {
         }.into(),
         ..default()
     }));
-    // ── 霓虹 UiMaterial ──
-    app.add_plugins(shaders::霓虹材质Plugin);
+    // ── 扁平化：无 UiMaterial（霓虹 shader 已弃用，见 docs/design/ak-flat-ui-spec.md §3）──
 
     // ── 构建期同步加载字体（必须在 init_state 之前，因 OnEnter(主页) 立即触发）──
     {
@@ -121,6 +119,9 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(OnEnter(UiPage::主页), pages::on_enter_主页)
         .add_systems(OnExit(UiPage::主页), pages::on_exit_主页)
         .add_systems(Update, pages::主页_交互系统)
+        // ── 扁平 Widget 系统（hover/press 配色、HP 条 fill 同步）──
+        .add_systems(Update, widgets::button::按钮悬停系统)
+        .add_systems(Update, widgets::hp_bar::Hp条更新系统)
         .add_systems(OnEnter(UiPage::设置页), pages::on_enter_设置页)
         .add_systems(OnExit(UiPage::设置页), pages::on_exit_设置页)
         // ── 网络桥接（PreUpdate，先于所有 UI System）──
