@@ -942,7 +942,7 @@ pub fn 客户端启动(配置: &客户端节配置) {
             ..default()
         }))
         // ── egui 集成 ──
-        .add_plugins(EguiPlugin)
+        .add_plugins(EguiPlugin::default())
         // ── 应用状态（替代 eframe::App）──
         .insert_resource(客户端应用::新建(客户端配置))
         // ── 系统调度 ──
