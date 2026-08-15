@@ -5,8 +5,8 @@
 //!
 //! # 使用示例
 //! ```
-//! use crate::server::skill_designer::{自动设计, 设计约束, 创建默认效果池};
-//! use crate::server::skill_rating::{Spi配置, 技巧评级};
+//! use semon::server::skill_designer::{自动设计, 设计约束, 创建默认效果池};
+//! use semon::server::skill_rating::{Spi配置, 技巧评级};
 //!
 //! let 约束 = 设计约束 {
 //!     目标评级: 技巧评级::B,
