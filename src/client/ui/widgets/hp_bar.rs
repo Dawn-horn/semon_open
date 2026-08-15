@@ -59,6 +59,48 @@ pub fn spawn_hp条(
     id
 }
 
+/// HP 数值区：固定宽度容器内 "HP" 居左 + 数值居右（SpaceBetween）
+///
+/// 数值独立成 Text 并置于固定宽度容器（64px，恰好容纳 "HP" + 4 位数值，
+/// 按 HarmonyOS Sans SC Semibold @14px 度量，宁小勿大留余量），
+/// 避免 "HP 123" 单 Text 在 3 位数值时被 Flex 折行（规范 §2.3，与 HP 条同风格）。
+pub fn spawn_hp数值(
+    parent: &mut ChildSpawnerCommands,
+    字体: &Handle<Font>,
+    数值: u32,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(64.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
+        .with_children(|hptext| {
+            hptext.spawn((
+                Text::new("HP"),
+                TextFont {
+                    font: 字体.clone(),
+                    font_size: FONT_BODY,
+                    ..default()
+                },
+                TextColor(TEXT_SECONDARY),
+            ));
+            hptext.spawn((
+                Text::new(数值.to_string()),
+                TextFont {
+                    font: 字体.clone(),
+                    font_size: FONT_BODY,
+                    ..default()
+                },
+                TextColor(TEXT_SECONDARY),
+            ));
+        });
+}
+
 /// HP 条更新 System — `Hp条数据` 变化时同步 fill 宽度与颜色（静态插值目标，非脉冲动画）
 pub fn Hp条更新系统(
     mut 条: Query<(&Hp条数据, &Children), Changed<Hp条数据>>,

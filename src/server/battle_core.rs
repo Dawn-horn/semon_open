@@ -3261,6 +3261,99 @@ mod tests {
         重症阈值,
     };
 
+    // ── 4.18 处理设置携行队伍 测试 ────────────────────────────────
+    // 边界规则：数量必须在 1~6 之间；「空队伍被拒」在 处理设置携行队伍 层强制，
+    // battle_db::更新携行队伍 仅限制上限 6（数据库层允许空列表，新用户默认 ids = []）。
+
+    /// 构建最小化战斗处理器（内存数据库，不依赖文件）
+    fn 测试处理器_内存数据库() -> 战斗处理器 {
+        let 缓存 = Arc::new(RwLock::new(生灵数据缓存 {
+            模板表: HashMap::new(),
+            技巧表: HashMap::new(),
+            作用模板缓存: HashMap::new(),
+        }));
+        let 克制矩阵 = Arc::new(
+            克制矩阵::从字符串解析(&{
+                let 属相名 = ["水","木","火","土","金","气","雷","冰","蛊","岩","毒","斗","普"];
+                let mut s = String::new();
+                s.push('\t');
+                s.push_str(&属相名.join("\t"));
+                s.push('\n');
+                for &行名 in &属相名 {
+                    s.push_str(行名);
+                    for _ in 0..13 { s.push_str("\t1"); }
+                    s.push('\n');
+                }
+                s
+            }).expect("克制矩阵解析失败")
+        );
+        let 数据库 = Arc::new(数据库::内存数据库().expect("内存数据库创建失败"));
+        let 连接池: Arc<DashMap<String, 活跃连接推送句柄>> = Arc::new(DashMap::new());
+        战斗处理器::新建(缓存, 克制矩阵, 数据库, 连接池)
+    }
+
+    // Feature: team-set, Property: 空携行队伍（0 只）必须被拒绝
+    #[tokio::test]
+    async fn test_设置携行队伍_空列表被拒() {
+        let 处理器 = 测试处理器_内存数据库();
+        let 结果 = 处理器
+            .处理设置携行队伍(1, 设置携行队伍请求 { 生灵列表: vec![] })
+            .await;
+        assert!(结果.is_err(), "空携行队伍（0 只）应被拒绝，实际：{:?}", 结果);
+    }
+
+    // Feature: team-set, Property: 超过上限（7 只）必须被拒绝
+    #[tokio::test]
+    async fn test_设置携行队伍_超出上限被拒() {
+        let 处理器 = 测试处理器_内存数据库();
+        let 结果 = 处理器
+            .处理设置携行队伍(1, 设置携行队伍请求 { 生灵列表: vec![1, 2, 3, 4, 5, 6, 7] })
+            .await;
+        assert!(结果.is_err(), "7 只携行队伍应被拒绝，实际：{:?}", 结果);
+    }
+
+    // Feature: team-set, Property: 1 只合法队伍保存成功并落库
+    #[tokio::test]
+    async fn test_设置携行队伍_单只成功() {
+        use crate::server::creature_db::生灵实例数据库;
+        let 处理器 = 测试处理器_内存数据库();
+        let 用户 = 处理器.数据库.插入用户("team1@test.com", "hash").unwrap();
+        let 连接 = 处理器.数据库.连接().unwrap();
+        let 生灵 = 生灵实例数据库::插入生灵(&连接, 用户.id as u64, 1).unwrap();
+        drop(连接);
+
+        let 结果 = 处理器
+            .处理设置携行队伍(用户.id as u64, 设置携行队伍请求 { 生灵列表: vec![生灵.实例id] })
+            .await;
+        assert!(结果.is_ok(), "单只合法携行队伍应成功，实际：{:?}", 结果);
+
+        let 连接 = 处理器.数据库.连接().unwrap();
+        let 读取 = 战斗数据库::查询携行队伍(&连接, 用户.id as u64).unwrap().unwrap();
+        assert_eq!(读取, vec![生灵.实例id], "写入后读取应一致");
+    }
+
+    // Feature: team-set, Property: 6 只（满编）合法队伍保存成功并落库
+    #[tokio::test]
+    async fn test_设置携行队伍_六只成功() {
+        use crate::server::creature_db::生灵实例数据库;
+        let 处理器 = 测试处理器_内存数据库();
+        let 用户 = 处理器.数据库.插入用户("team6@test.com", "hash").unwrap();
+        let 连接 = 处理器.数据库.连接().unwrap();
+        let 生灵ids: Vec<u64> = (0..6)
+            .map(|_| 生灵实例数据库::插入生灵(&连接, 用户.id as u64, 1).unwrap().实例id)
+            .collect();
+        drop(连接);
+
+        let 结果 = 处理器
+            .处理设置携行队伍(用户.id as u64, 设置携行队伍请求 { 生灵列表: 生灵ids.clone() })
+            .await;
+        assert!(结果.is_ok(), "6 只合法携行队伍应成功，实际：{:?}", 结果);
+
+        let 连接 = 处理器.数据库.连接().unwrap();
+        let 读取 = 战斗数据库::查询携行队伍(&连接, 用户.id as u64).unwrap().unwrap();
+        assert_eq!(读取, 生灵ids, "写入后读取应一致");
+    }
+
     fn _arb_属相() -> impl Strategy<Value = 属相> {
         prop_oneof![
             Just(属相::水), Just(属相::木), Just(属相::火), Just(属相::土),

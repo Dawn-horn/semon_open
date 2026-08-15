@@ -17,6 +17,19 @@ pub fn spawn_弹窗(
     标题: &str,
     字体: &Handle<Font>,
 ) -> Entity {
+    spawn_弹窗_内容(parent, 标题, 字体, |_panel, _字体| {})
+}
+
+/// 带自定义内容的扁平弹窗 — 在标题与分隔线之后追加调用方内容（如技巧多选列表）
+///
+/// `内容构建` 接收面板的 `ChildSpawnerCommands`（可直接 spawn 行/按钮/文本）。
+/// 返回遮罩实体 id（调用方可插入标记组件，便于后续按标记 despawn）。
+pub fn spawn_弹窗_内容(
+    parent: &mut ChildSpawnerCommands,
+    标题: &str,
+    字体: &Handle<Font>,
+    内容构建: impl FnOnce(&mut ChildSpawnerCommands, &Handle<Font>),
+) -> Entity {
     let mut overlay = parent.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -86,6 +99,8 @@ pub fn spawn_弹窗(
                     },
                     BackgroundColor(BORDER),
                 ));
+                // 调用方自定义内容
+                内容构建(panel, 字体);
             });
     });
     id

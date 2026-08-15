@@ -29,6 +29,12 @@ pub enum UiPage {
     主页,
     个人中心,
     设置页,
+    // T7-1 Phase 3a：列表 / 详情 / 队伍管理（生灵详情携带的实例 id 存于 `当前生灵数据` Resource）
+    生灵列表,
+    生灵详情,
+    携行队伍管理,
+    // T8-1 Phase 3b：PVE 挑战页（难度/规模/参战生灵选择 → 发起挑战 → 战斗状态展示）
+    PVE挑战,
 }
 
 /// ═══════════════════════════════════════════
@@ -126,6 +132,22 @@ pub fn 启动新UI(配置: &客户端节配置) {
             帧累计时间: 0.0,
         })
         .insert_resource(PVE状态::default())
+        // T8-1 Phase 3b：PVE 挑战页选择态（难度/规模/参战生灵）
+        .insert_resource(PVE数据::default())
+        // T7-1 Phase 3a：生灵列表 / 生灵详情 / 携行队伍管理 数据资源
+        .insert_resource(生灵列表数据::default())
+        .insert_resource(当前生灵数据::default())
+        .insert_resource(生灵详情数据::default())
+        .insert_resource(调整技巧数据::default())
+        .insert_resource(队伍数据::default())
+        .insert_resource(加载生灵模板缓存("data/生灵.db"))
+        .insert_resource(克制矩阵资源(
+            crate::common::creature::克制矩阵::从文件解析("config/属相.txt")
+                .unwrap_or_else(|e| {
+                    log::warn!("客户端加载属相克制矩阵失败: {}，使用默认矩阵", e);
+                    crate::common::creature::克制矩阵::新建()
+                }),
+        ))
         // ── 页面 System 注册 ──
         .add_systems(Startup, (初始化相机, 初始化Toast根, 启动自动登录))
         .add_systems(Update, 加载egui字体系统)
@@ -168,6 +190,35 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(OnEnter(UiPage::设置页), pages::on_enter_设置页)
         .add_systems(OnExit(UiPage::设置页), pages::on_exit_设置页)
         .add_systems(Update, pages::设置页_交互系统)
+        // T7-1 Phase 3a：生灵列表 / 生灵详情 / 携行队伍管理
+        .add_systems(OnEnter(UiPage::生灵列表), pages::on_enter_生灵列表)
+        .add_systems(OnExit(UiPage::生灵列表), pages::on_exit_生灵列表)
+        .add_systems(Update, pages::生灵列表_数据同步系统.run_if(in_state(UiPage::生灵列表)))
+        .add_systems(Update, pages::生灵行悬停系统.run_if(in_state(UiPage::生灵列表)))
+        .add_systems(Update, pages::生灵列表_交互系统.run_if(in_state(UiPage::生灵列表)))
+        .add_systems(OnEnter(UiPage::生灵详情), pages::on_enter_生灵详情)
+        .add_systems(OnExit(UiPage::生灵详情), pages::on_exit_生灵详情)
+        .add_systems(Update, pages::生灵详情_数据同步系统.run_if(in_state(UiPage::生灵详情)))
+        .add_systems(Update, pages::生灵详情_技巧弹窗系统.run_if(in_state(UiPage::生灵详情)))
+        .add_systems(Update, pages::生灵详情_弹窗同步系统.run_if(in_state(UiPage::生灵详情)))
+        .add_systems(Update, pages::生灵详情_交互系统.run_if(in_state(UiPage::生灵详情)))
+        .add_systems(OnEnter(UiPage::携行队伍管理), pages::on_enter_携行队伍管理)
+        .add_systems(OnExit(UiPage::携行队伍管理), pages::on_exit_携行队伍管理)
+        .add_systems(Update, pages::队伍_数据同步系统.run_if(in_state(UiPage::携行队伍管理)))
+        .add_systems(Update, pages::队伍_交互系统.run_if(in_state(UiPage::携行队伍管理)))
+        // T8-1 Phase 3b：PVE 挑战页
+        .add_systems(OnEnter(UiPage::PVE挑战), pages::on_enter_PVE挑战)
+        .add_systems(OnExit(UiPage::PVE挑战), pages::on_exit_PVE挑战)
+        .add_systems(Update, pages::PVE挑战_数据同步系统.run_if(in_state(UiPage::PVE挑战)))
+        .add_systems(Update, pages::PVE挑战_状态同步系统.run_if(in_state(UiPage::PVE挑战)))
+        .add_systems(Update, pages::PVE挑战_交互系统.run_if(in_state(UiPage::PVE挑战)))
+        // 首发勾选框视觉回写（行点击/规模切换后同帧生效：注册在 交互系统 之后）
+        .add_systems(
+            Update,
+            pages::PVE挑战_勾选框同步系统
+                .after(pages::PVE挑战_交互系统)
+                .run_if(in_state(UiPage::PVE挑战)),
+        )
         // ── 网络桥接（PreUpdate，先于所有 UI System）──
         .add_systems(PreUpdate, 网络桥接系统)
         // ── 音频（fundsp 程序化合成）──
@@ -314,6 +365,10 @@ fn 网络桥接系统(
     mut 会话数据: ResMut<会话数据>,
     mut 登录页面数据: ResMut<登录页面数据>,
     mut PVE状态: ResMut<PVE状态>,
+    mut 生灵列表数据: ResMut<生灵列表数据>,
+    mut 生灵详情数据: ResMut<生灵详情数据>,
+    mut 调整技巧数据: ResMut<调整技巧数据>,
+    mut 队伍数据: ResMut<队伍数据>,
     mut 网络通道: ResMut<网络通道>,
     mut pve消息: MessageWriter<PVE消息>,
     mut next_page: ResMut<NextState<UiPage>>,
@@ -386,11 +441,12 @@ fn 网络桥接系统(
                     let 战斗id = resp.战斗id.unwrap_or(0);
                     PVE状态.请求中 = false;
                     PVE状态.战斗id = resp.战斗id;
-                    PVE状态.状态文本 = format!("PVE 已连接（战斗 ID: {战斗id}）· 战斗页 Phase 4 实现");
+                    // T8-1：战斗响应到达 → PVE挑战页状态区展示「战斗已开始（战斗 ID）」
+                    PVE状态.状态文本 = format!("战斗已开始（战斗 ID: {战斗id}）· 战斗中页 Phase 4 实现");
                     pve消息.write(PVE消息 {
                         类型: 通知类型::成功,
                         标题: "PVE 挑战成功".into(),
-                        详情: format!("战斗 ID: {战斗id} · 战斗页 Phase 4 实现"),
+                        详情: format!("战斗已开始 · 战斗 ID: {战斗id} · 战斗中页 Phase 4 实现"),
                     });
                 } else {
                     PVE状态.请求中 = false;
@@ -428,6 +484,55 @@ fn 网络桥接系统(
                     标题: "PVE 战斗结束".into(),
                     详情: format!("{} · 获得经验 {经验} · 获得能源 {能源:.1}", if 玩家赢了 { "胜利" } else { "战败" }),
                 });
+            }
+            // ── T7-1 Phase 3a：生灵列表 / 生灵详情 / 携行队伍 ──
+            网络事件::生灵列表已更新(列表) => {
+                生灵列表数据.生灵列表 = 列表;
+                生灵列表数据.已加载 = true;
+                生灵列表数据.版本 = 生灵列表数据.版本.wrapping_add(1);
+            }
+            网络事件::生灵详情已更新(实例, 已解锁技巧) => {
+                生灵详情数据.实例 = Some(实例);
+                生灵详情数据.已解锁技巧 = 已解锁技巧;
+                生灵详情数据.版本 = 生灵详情数据.版本.wrapping_add(1);
+            }
+            网络事件::调整常用技巧结果 { 成功, 消息, 常用技巧 } => {
+                调整技巧数据.等待中 = false;
+                if 成功 {
+                    // 回写详情数据中的常用技巧，弹窗关闭
+                    if let Some(实例) = &mut 生灵详情数据.实例 {
+                        实例.常用技巧 = 常用技巧;
+                    }
+                    调整技巧数据.显示弹窗 = false;
+                    调整技巧数据.选中技巧.clear();
+                    pve消息.write(PVE消息 {
+                        类型: 通知类型::成功,
+                        标题: "调整常用技巧".into(),
+                        详情: format!("已保存：{}", 消息),
+                    });
+                } else {
+                    pve消息.write(PVE消息 {
+                        类型: 通知类型::失败,
+                        标题: "调整常用技巧失败".into(),
+                        详情: 消息,
+                    });
+                }
+            }
+            网络事件::携行队伍已更新 => {
+                // 服务器已确认队伍更新：回写 会话数据.携行队伍（服务端权威）
+                队伍数据.保存中 = false;
+                if let Some(新队伍) = 队伍数据.待确认队伍.take() {
+                    会话数据.携行队伍 = 新队伍;
+                    队伍数据.版本 = 队伍数据.版本.wrapping_add(1);
+                    队伍数据.消息 = Some("服务器已确认，队伍已更新".to_string());
+                    pve消息.write(PVE消息 {
+                        类型: 通知类型::成功,
+                        标题: "携行队伍".into(),
+                        详情: "服务器已确认，携行队伍已更新".into(),
+                    });
+                } else {
+                    队伍数据.消息 = Some("服务器已确认，队伍已更新".to_string());
+                }
             }
             其他事件 => {
                 log::debug!("未处理的网络事件: {:?}", 其他事件);

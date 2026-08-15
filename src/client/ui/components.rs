@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+use crate::common::types::战斗规模;
+
 // ═══════════════════════════════════════════
 // 页面根标记（OnEnter spawn，OnExit 按此 despawn）
 // ═══════════════════════════════════════════
@@ -71,3 +73,154 @@ pub struct 登录卡片;
 /// （用户信息在登录成功后由服务器异步推送，on_enter 时可能尚未到达）
 #[derive(Component)]
 pub struct 主页用户信息文本;
+
+// ═══════════════════════════════════════════
+// T7-1 Phase 3a：生灵列表 / 生灵详情 / 携行队伍管理
+// ═══════════════════════════════════════════
+
+// ── 页面根标记（OnEnter spawn，OnExit 按此 despawn）──
+#[derive(Component)]
+pub struct 生灵列表根;
+
+#[derive(Component)]
+pub struct 生灵详情根;
+
+#[derive(Component)]
+pub struct 携行队伍根;
+
+// ── 生灵列表页 ──
+
+/// 列表滚动容器标记 — `生灵列表_数据同步系统` 在其下重建列表行
+/// （容器固定高度 + `Overflow::scroll_y()`，验证标准 3.1 滚动）
+#[derive(Component)]
+pub struct 生灵列表滚动容器;
+
+/// 列表已渲染数据版本（挂在滚动容器上）— 同步系统据此判断是否重建列表行
+#[derive(Component)]
+pub struct 生灵列表渲染版本(pub u64);
+
+/// 列表提示文本标记（正在加载/暂无生灵/条目数）— 同步系统回写
+#[derive(Component)]
+pub struct 生灵列表提示文本;
+
+/// 列表行标记（含实例 id）— `生灵列表_交互系统` 按此识别点击进详情
+#[derive(Component)]
+pub struct 生灵行 {
+    pub 实例id: u64,
+}
+
+// ── 生灵详情页 ──
+
+/// 详情内容容器标记 — `生灵详情_数据同步系统` 在其下重建详情内容（属性/技巧/克制/损伤）
+#[derive(Component)]
+pub struct 生灵详情内容;
+
+/// 详情已渲染数据版本（挂在详情内容容器上）— 同步系统据此判断是否重建
+#[derive(Component)]
+pub struct 生灵详情渲染版本(pub u64);
+
+/// 调整技巧弹窗标记（spawn 在页面根下）— `生灵详情_技巧弹窗系统` 按 `调整技巧数据.显示弹窗` 管理
+#[derive(Component)]
+pub struct 调整技巧弹窗;
+
+/// 弹窗内技巧选择行标记（含技巧 id）— 交互 System 按此切换勾选
+#[derive(Component)]
+pub struct 调整技巧行 {
+    pub 技巧id: u32,
+}
+
+/// 弹窗「已选 x/4」计数文本标记
+#[derive(Component)]
+pub struct 调整技巧计数文本;
+
+/// 弹窗提示文本标记（等待中/确认结果）
+#[derive(Component)]
+pub struct 调整技巧提示文本;
+
+// ── 携行队伍管理页 ──
+
+/// 队伍列表容器标记 — `队伍_数据同步系统` 在其下重建队伍行
+#[derive(Component)]
+pub struct 队伍列表容器;
+
+/// 队伍已渲染数据版本（队伍版本, 生灵列表版本）— 同步系统据此判断是否重建
+#[derive(Component)]
+pub struct 队伍渲染版本(pub u64, pub u64);
+
+/// 队伍行标记（含实例 id）— 交互 System 按此识别「移除」按钮所在行
+#[derive(Component)]
+pub struct 队伍行 {
+    pub 实例id: u64,
+}
+
+/// 队伍行「移除」按钮标记（含实例 id）— `队伍_交互系统` 按此识别点击
+#[derive(Component)]
+pub struct 队伍移除按钮 {
+    pub 实例id: u64,
+}
+
+/// 队伍提示文本标记（加载中/服务器确认消息）
+#[derive(Component)]
+pub struct 队伍提示文本;
+
+// ═══════════════════════════════════════════
+// T8-1 Phase 3b：PVE 挑战页
+// ═══════════════════════════════════════════
+
+/// PVE 挑战页根标记 — OnExit despawn 查询
+#[derive(Component)]
+pub struct PVE挑战根;
+
+/// 难度选项按钮（含难度名）— `PVE挑战_交互系统` 点击设置 `PVE数据.难度`
+/// 选中态高亮由按下时刷新（不挂 按钮数据，避免与 hover 配色冲突）
+#[derive(Component)]
+pub struct PVE难度按钮 {
+    pub 难度: String,
+}
+
+/// 战斗规模选项按钮（含规模）— 点击设置 `PVE数据.规模`
+#[derive(Component)]
+pub struct PVE规模按钮 {
+    pub 规模: 战斗规模,
+}
+
+/// 参战生灵选择行（含实例 id）— 行主体点击按 选中参战/首发参战（唯一 1 只）迁移
+/// （未选中→选中(高亮)；取消选中时若该行是首发则首发一并取消；
+/// 1v1 下选中即首发、单选替换。状态迁移纯逻辑见 `pve_challenge.rs::行点击迁移`）
+#[derive(Component)]
+pub struct PVE参战行 {
+    pub 实例id: u64,
+}
+
+/// 参战行首发勾选框（含所属行实例 id）— 独立交互区域（决策①）
+///
+/// 挂 `Button` + `交互按钮`，点击 = 二级「首发（✓+高亮）」toggle（唯一 1 只，
+/// `pve_challenge.rs::勾选框点击迁移`；设新首发顶替旧首发）；
+/// 勾选态视觉由 `PVE挑战_勾选框同步系统` 从 `PVE数据.首发参战` 即时回写
+/// （✓ 文本子节点用 `PVE首发勾选文本` 标记 + `Visibility` 控制显隐，
+/// 修复 0fad540 中“只高亮、勾选视觉不随点击更新”的问题）。
+#[derive(Component)]
+pub struct PVE首发勾选框 {
+    pub 实例id: u64,
+}
+
+/// 首发勾选 ✓ 文本（始终 spawn，`PVE挑战_勾选框同步系统` 按首发态切换 Visibility）
+#[derive(Component)]
+pub struct PVE首发勾选文本;
+
+/// 参战生灵列表容器标记 — `PVE挑战_数据同步系统` 在其下重建选择行
+#[derive(Component)]
+pub struct PVE参战容器;
+
+/// 参战列表已渲染数据版本（生灵列表版本, 队伍数据版本）— 同步系统据此判断是否重建
+#[derive(Component)]
+pub struct PVE参战渲染版本(pub u64, pub u64);
+
+/// 挑战状态文本标记 — `PVE挑战_状态同步系统` 每帧从 `PVE状态.状态文本` 回写
+/// （挑战已发起/匹配中/失败原因/战斗已开始 等，由网络桥接系统更新 PVE状态）
+#[derive(Component)]
+pub struct PVE挑战状态文本;
+
+/// 参战选择引导提示文本标记（已选 x 只 / 首发 y 只 / 规模需 z 只 / 加载中 / 首发上限）
+#[derive(Component)]
+pub struct PVE挑战提示文本;
