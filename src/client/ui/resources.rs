@@ -1,7 +1,10 @@
 use crate::client::gui::登录状态;
 use crate::client::network_task::{GUI指令, 网络事件};
 use crate::common::creature::字符串转属相;
-use crate::common::types::{技巧, 属相, 生灵实例, 用户信息, 战斗规模};
+use crate::common::types::{
+    精准度, 技巧, 技巧类型, 属相, 作用, 生灵实例, 用户信息, 战斗规模, 战斗生灵快照, 战斗实况快照,
+    回合结算结果, PVE战斗结束推送,
+};
 use bevy::prelude::*;
 use std::collections::HashMap;
 use tokio::sync::mpsc;
@@ -73,6 +76,111 @@ impl Default for PVE数据 {
             选中参战: Vec::new(),
             首发参战: None,
         }
+    }
+}
+
+/// 战斗结束展示信息（由 `PVE战斗结束推送` 映射；战斗中页结束态展示）
+#[derive(Debug, Clone, Default)]
+pub struct 战斗结束信息 {
+    pub 玩家胜利: bool,
+    pub 获得经验值: u64,
+    pub 获得能源: f32,
+    /// 掉落物品 id 列表（协议 `掉落物品: Option<Vec<u32>>`；空 = 无掉落）
+    pub 掉落物品: Vec<u32>,
+}
+
+/// 战斗中页数据 — 由网络桥接系统从 PVE 战斗消息流回填（T9-1 战斗中页骨架 + 战斗桥接）
+///
+/// 数据来源与服务端协议（battle_core.rs / npc_battle_core.rs）对应：
+/// - `发起PVE挑战结果`：初始化 `战斗id`；
+/// - `战斗状态更新(回合结算结果)`：回合结算（含回合0初始快照，`双方快照 = (玩家, NPC)`）；
+/// - `战斗实况同步(战斗实况快照)`：逐时点实时 HP/怒气（PVE 仅推给玩家）；
+/// - `PVE战斗结束`：结束信息（胜利/经验/能源）。
+///
+/// 协议注意：服务端 `处理发起PVE挑战` 先推 `战斗状态推送(回合0)`、后由 core.rs 发
+/// `发起PVE挑战响应`，故回合0快照可能先于发起响应到达；本 Resource 以 `结算.战斗id`
+/// 自洽匹配（不依赖 `PVE状态.战斗id` 已设置），保证初始快照不丢失。
+#[derive(Resource, Default)]
+pub struct 战斗中数据 {
+    /// 当前战斗 id（由 发起PVE挑战结果 / 回合结算结果 回填；新挑战经 `重置` 清空）
+    pub 战斗id: Option<u64>,
+    /// 当前回合数（回合0 = 初始快照）
+    pub 回合数: u32,
+    /// 我方（甲方=玩家）在场生灵快照（服务端权威，回合结算 `双方快照.0`）
+    pub 我方在场: Option<战斗生灵快照>,
+    /// 敌方（乙方=NPC）在场生灵快照（`双方快照.1`）
+    pub 敌方在场: Option<战斗生灵快照>,
+    /// NPC 行动理由（PVE 简单/普通难度由服务端填充，困难难度为 None）
+    pub npc行动理由: Option<String>,
+    /// 最新一帧战斗实况（`战斗实况同步` 推送；供状态栏播报与 Phase 4 动画）
+    pub 最新实况: Option<战斗实况快照>,
+    /// 战斗结束信息（`PVE战斗结束` 回填；结束后保留供展示）
+    pub 结束信息: Option<战斗结束信息>,
+    /// 出招等待中 — 点击出招按钮后置 true（防重复点击），收到回合结算/出招失败后复位
+    pub 出招等待中: bool,
+    /// 放弃中战斗 id — 点击「放弃战斗」按钮后置位（防重复点击 + ack 关联）；
+    /// 收到 `放弃战斗响应` / `PVE战斗结束` / `重置` 后清除。
+    ///
+    /// 作用：① 放弃请求在途时重复点击不重发；② ack 处理时以此与当前战斗关联
+    /// （防止旧战斗的迟到 ack 误伤新战斗）。
+    pub 放弃中战斗id: Option<u64>,
+    /// 数据版本 — 回合结算/战斗结束 +1，战斗中页同步系统据此重建场地
+    pub 版本: u64,
+}
+
+impl 战斗中数据 {
+    /// 清空全部战斗数据（新挑战发起 / 断线时调用）
+    pub fn 重置(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 应用一次回合结算（回合0 初始快照与后续回合共用）
+    ///
+    /// `双方快照 = (甲方=玩家, 乙方=NPC)`（battle_core.rs `处理发起PVE挑战` 构建房间时
+    /// 甲方=玩家、乙方=NPC）。完整快照为服务端权威；`最新实况` 跨回合保留供播报。
+    pub fn 应用回合结算(&mut self, 结算: &回合结算结果) {
+        self.战斗id = Some(结算.战斗id);
+        self.回合数 = 结算.回合数;
+        self.我方在场 = Some(结算.双方快照.0.clone());
+        self.敌方在场 = Some(结算.双方快照.1.clone());
+        self.npc行动理由 = 结算.npc行动理由.clone();
+        // T9-6：新回合 = 战斗进行中 → 复位出招等待；并清掉上一场战斗的迟到结束信息
+        // （防御：放弃/结束后返回主页再开新战，旧 `PVE战斗结束` 不得污染新战斗的结束态展示）
+        self.出招等待中 = false;
+        self.结束信息 = None;
+        self.版本 = self.版本.wrapping_add(1);
+    }
+
+    /// 应用一帧战斗实况（逐时点实时 HP/怒气；不 bump 版本，HP 由数值同步系统每帧回写）
+    ///
+    /// 服务端在每回合结算前按每个时点推送 `战斗实况同步`（PVE 仅推给玩家甲方）。
+    /// 击杀回合服务端不推送最终 `战斗状态推送`（直接走 `结算战斗结束`），
+    /// 故击杀帧的 HP=0 由实况承载——此处同步到在场快照，结束态卡片可显示最终血量。
+    pub fn 应用实况(&mut self, 快照: &战斗实况快照) {
+        self.最新实况 = Some(快照.clone());
+        if let Some(我方) = &mut self.我方在场 {
+            我方.当前生命值 = 快照.甲方hp;
+            我方.最大生命值 = 快照.甲方最大hp;
+            我方.当前怒气值 = 快照.甲方怒;
+        }
+        if let Some(敌方) = &mut self.敌方在场 {
+            敌方.当前生命值 = 快照.乙方hp;
+            敌方.最大生命值 = 快照.乙方最大hp;
+            敌方.当前怒气值 = 快照.乙方怒;
+        }
+    }
+
+    /// 应用 PVE 战斗结束推送（胜利/经验/能源/掉落；battle_core.rs `结算战斗结束` PVE 分支）
+    pub fn 应用战斗结束(&mut self, 推送: &PVE战斗结束推送) {
+        self.出招等待中 = false;
+        self.放弃中战斗id = None;
+        self.结束信息 = Some(战斗结束信息 {
+            玩家胜利: 推送.玩家胜利.unwrap_or(false),
+            获得经验值: 推送.获得经验值.unwrap_or(0),
+            获得能源: 推送.获得能源.unwrap_or(0.0),
+            掉落物品: 推送.掉落物品.clone().unwrap_or_default(),
+        });
+        self.版本 = self.版本.wrapping_add(1);
     }
 }
 
@@ -251,3 +359,91 @@ pub fn 实例最大生命值(实例: &生灵实例, 缓存: &生灵模板缓存)
 /// 属相克制矩阵（客户端从 config/属相.txt 只读加载；详情页展示「攻击克制/攻击乏力」）
 #[derive(Resource)]
 pub struct 克制矩阵资源(pub crate::common::creature::克制矩阵);
+
+// ═══════════════════════════════════════════
+// T9-6：战斗中页 技巧缓存（读 data/生灵.db 技巧表）
+// ═══════════════════════════════════════════
+
+/// 技巧缓存（客户端从 data/生灵.db 只读加载，与旧 egui 客户端同源）
+///
+/// `战斗生灵快照.常用技巧` 只含技巧 id，出招面板需按 id 查名称/怒气消耗展示与禁用判断。
+/// 数据源与 server 生灵缓存同库同表（`SELECT ... FROM 技巧`），字段口径见 `加载技巧缓存`。
+#[derive(Resource, Default)]
+pub struct 技巧缓存 {
+    pub 技巧: HashMap<u32, 技巧>,
+}
+
+impl 技巧缓存 {
+    pub fn 获取(&self, id: u32) -> Option<&技巧> {
+        self.技巧.get(&id)
+    }
+
+    /// 技巧名称，查不到返回 "技巧 #{id}"
+    pub fn 名称(&self, id: u32) -> String {
+        self.技巧
+            .get(&id)
+            .map(|t| t.名称.clone())
+            .unwrap_or_else(|| format!("技巧 #{id}"))
+    }
+
+    /// 怒气消耗，查不到返回 0（视为可免费使用；出招面板查不到时按禁用处理见调用方）
+    pub fn 怒气消耗(&self, id: u32) -> u32 {
+        self.技巧.get(&id).map(|t| t.怒气消耗).unwrap_or(0)
+    }
+}
+
+/// 从 data/生灵.db 加载技巧缓存（客户端侧轻量缓存；逻辑与旧 gui.rs `加载技巧缓存` 同源，
+/// 按新架构 Resource 承载。SQL 列序：id, 名称, 类型, 攻击性, 精准度, 怒气消耗, 属相, 作用）
+pub fn 加载技巧缓存(路径: &str) -> 技巧缓存 {
+    let mut 缓存 = 技巧缓存::default();
+    match rusqlite::Connection::open_with_flags(路径, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(连接) => {
+            if let Ok(mut 语句) = 连接.prepare("SELECT id, 名称, 类型, 攻击性, 精准度, 怒气消耗, 属相, 作用 FROM 技巧") {
+                if let Ok(行迭代器) = 语句.query_map([], |行| {
+                    let id: u32 = 行.get(0)?;
+                    let 名称: String = 行.get(1)?;
+                    let 类型字符串: String = 行.get(2)?;
+                    let 攻击性: u32 = 行.get(3)?;
+                    let 精准度字符串: String = 行.get(4)?;
+                    let 怒气消耗: u32 = 行.get(5)?;
+                    let 属相字符串: Option<String> = 行.get(6)?;
+                    let 作用字符串: String = 行.get(7)?;
+                    Ok((id, 名称, 类型字符串, 攻击性, 精准度字符串, 怒气消耗, 属相字符串, 作用字符串))
+                }) {
+                    for 行结果 in 行迭代器.flatten() {
+                        let 类型 = match 行结果.2.as_str() {
+                            "攻法物理" => 技巧类型::攻法物理,
+                            "攻法能量" => 技巧类型::攻法能量,
+                            "必杀" => 技巧类型::必杀,
+                            _ => 技巧类型::妙窍,
+                        };
+                        let 精准度 = if 行结果.4 == "*" {
+                            精准度::必中
+                        } else {
+                            精准度::数值(行结果.4.parse().unwrap_or(85))
+                        };
+                        let 属相 = 行结果.6.as_ref().and_then(|s| 字符串转属相(s));
+                        let 作用: 作用 = if 行结果.7.is_empty() {
+                            作用 { 效果列表: vec![] }
+                        } else {
+                            toml::from_str(&行结果.7).unwrap_or(作用 { 效果列表: vec![] })
+                        };
+                        缓存.技巧.insert(行结果.0, 技巧 {
+                            id: 行结果.0,
+                            名称: 行结果.1,
+                            类型,
+                            属相,
+                            攻击性: 行结果.3,
+                            精准度,
+                            怒气消耗: 行结果.5,
+                            作用,
+                        });
+                    }
+                }
+            }
+        }
+        Err(e) => log::warn!("客户端加载技巧缓存失败: {}", e),
+    }
+    log::info!("已加载 {} 个技巧定义", 缓存.技巧.len());
+    缓存
+}

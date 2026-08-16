@@ -281,7 +281,7 @@ pub fn on_enter_PVE挑战(
                 BorderColor::all(BORDER),
             ));
 
-            // ── 战斗状态区：状态文本（桥接回写） + Phase 4 战斗中页占位 ──
+            // ── 战斗状态区：状态文本（桥接回写） + 战斗中页衔接提示 ──
             parent.spawn((
                 PVE挑战状态文本,
                 Text::new(PVE状态.状态文本.clone()),
@@ -293,7 +293,7 @@ pub fn on_enter_PVE挑战(
                 TextColor(TEXT_SECONDARY),
             ));
             parent.spawn((
-                Text::new("战斗中页将在 Phase 4 开放（当前为状态占位）"),
+                Text::new("发起成功后自动进入战斗中页"),
                 TextFont {
                     font: 字体.clone(),
                     font_size: FONT_BODY,
