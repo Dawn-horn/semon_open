@@ -5,7 +5,7 @@ use bevy::ui::FocusPolicy;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use tokio::sync::mpsc;
 
-use crate::client::network_task::{GUI指令, 网络事件, 运行网络任务};
+use crate::client::network_task::{GUI指令, 指令类型, 网络事件, 运行网络任务};
 use crate::client::gui::登录状态;
 use crate::client::audio::{SfxEvent, BgmEvent, 音频播放系统};
 use crate::common::config::{客户端节配置, 解密密码};
@@ -225,6 +225,8 @@ pub fn 启动新UI(配置: &客户端节配置) {
                 .after(pages::PVE挑战_交互系统)
                 .run_if(in_state(UiPage::PVE挑战)),
         )
+        // P0-1（第二轮验收）：请求中 超时兜底——请求响应丢失时 30s 自动复位（无条件运行，零开销早退）
+        .add_systems(Update, pages::PVE请求超时检测系统)
         // T9-1 Phase 4：战斗中页（发起 PVE 挑战成功后切入）
         .add_systems(OnEnter(UiPage::战斗中页), pages::on_enter_战斗中)
         .add_systems(OnExit(UiPage::战斗中页), pages::on_exit_战斗中)
@@ -237,6 +239,12 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(Update, pages::战斗中_交互系统.run_if(in_state(UiPage::战斗中页)))
         // ── 网络桥接（PreUpdate，先于所有 UI System）──
         .add_systems(PreUpdate, 网络桥接系统)
+        // ── 窗口关闭 → AppExit（T9-5 + P0-2：显式兜底，保证点 X 可关闭，AppExit 可达）──
+        // 顺序约束：先于 bevy 内置 close_when_requested（despawn 窗口）写 AppExit，
+        // 即使内置 exit_on_all_closed 路径失效，winit_runner 也能在 when 帧读到 AppExit 退出。
+        .add_systems(Update, 窗口关闭处理.before(bevy::window::close_when_requested))
+        // ── AppExit 时终止网络任务（P0-2：防止 tokio runtime 残留导致进程无法退出）──
+        .add_systems(Update, 退出时终止网络任务)
         // ── 音频（fundsp 程序化合成）──
         .add_message::<SfxEvent>()
         .add_message::<BgmEvent>()
@@ -377,6 +385,49 @@ fn Toast计时系统(
     }
 }
 
+/// 窗口关闭处理 — 收到 `WindowCloseRequested`（或窗口已关闭 `WindowClosed`）即触发 `AppExit`
+///
+/// T9-5（P0）+ 第二轮 P0-2 显式兜底：即使默认关闭路径（close_when_requested → 窗口 despawn →
+/// exit_on_all_closed → AppExit）因战斗页残留/egui 状态异常失效，点 X 也能让
+/// AppExit 可达、主循环退出（bevy_winit `winit_runner` 读 AppExit 消息后 event_loop.exit()）。
+/// 与默认关闭路径并存无害（AppExit 幂等，`despawn_windows` 收到退出后统一关窗）。
+///
+/// 类型核实（bevy_window-0.18.1/src/event.rs:90 `#[derive(Message)]`）：
+/// `WindowCloseRequested` 是 `Message`（非 Event），`MessageReader` 用法正确；
+/// bevy_window-0.18.1/src/lib.rs:111 `WindowPlugin::build` 已 `add_message::<WindowCloseRequested>()`。
+/// 额外监听 `WindowClosed`（event.rs:108 `#[derive(Message)]`）覆盖「窗口已被关闭但 AppExit
+/// 未触发」的残留路径；`WindowClosed` 同样由 bevy_winit 在 winit 关闭链中发送
+/// （state.rs 窗口 despawn 路径），MessageReader 类型与 bevy 内置消费系统一致。
+/// 注册顺序 `before(bevy::window::close_when_requested)` 保证本系统先写 AppExit。
+fn 窗口关闭处理(
+    关闭请求: MessageReader<bevy::window::WindowCloseRequested>,
+    已关闭: MessageReader<bevy::window::WindowClosed>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if !关闭请求.is_empty() || !已关闭.is_empty() {
+        log::info!("收到窗口关闭请求/已关闭，触发 AppExit");
+        exit.write(AppExit::Success);
+    }
+}
+
+/// AppExit 时终止网络任务 — 向网络任务发送 `GUI指令::退出`，令 `运行网络任务` 返回
+///
+/// 第二轮验收 P0-2：`#[tokio::main]` 的 Runtime 在 main future 结束时需等待全部
+/// `tokio::spawn` 任务完成；`运行网络任务` 是一个永不返回的循环，若其持有的
+/// `mpsc::UnboundedSender<GUI指令>`（网络通道.gui指令发送端）未被及时 drop，
+/// Runtime drop 会阻塞 → 主进程残留。收到 `AppExit`（窗口关闭链已触发）时显式
+/// 发送退出指令：`已连接循环` 的 `Some(GUI指令::退出)` 分支返回，网络任务结束，
+/// runtime 可正常 drain 并退出进程。
+fn 退出时终止网络任务(
+    mut exit: MessageReader<AppExit>,
+    网络通道: Res<网络通道>,
+) {
+    if !exit.is_empty() {
+        log::info!("AppExit 触发，终止网络任务");
+        let _ = 网络通道.gui指令发送端.send(GUI指令::退出);
+    }
+}
+
 /// 结束推送（PVE战斗结束）是否属于当前 PVE 上下文 — 防御性匹配（T9-5 + 第二轮 D 项回归）
 ///
 /// 旧战斗（放弃/断线后迟到）的结束推送不得清空新战斗的 `PVE状态.战斗id/请求中`；
@@ -421,7 +472,17 @@ fn 网络桥接系统(
     mut pve消息: MessageWriter<PVE消息>,
     mut next_page: ResMut<NextState<UiPage>>,
 ) {
+    // T9-5（P0）：单帧排空设上限，防止突发事件洪峰（如卡死战斗房间的实况推送）拖死主循环
+    // ——保证 网络桥接系统 每帧必然返回，窗口事件（含 CloseRequested）可被正常处理。
+    // 上限计数放在 match 之前统一累加：match 内 `continue` 分支（忽略非当前 PVE 结束推送等）
+    // 不得绕过上限，否则事件洪峰仍可能单帧无界排空（P0-2 联动：拖后窗口关闭处理）。
+    let mut 已处理 = 0usize;
     while let Ok(事件) = 网络通道.网络事件接收端.try_recv() {
+        已处理 += 1;
+        if 已处理 > 2048 {
+            log::warn!("网络事件单帧处理超过上限（2048），本帧提前结束排空");
+            break;
+        }
         match 事件 {
             网络事件::登录成功 { 会话令牌, 携行队伍, .. } => {
                 会话数据.会话令牌 = Some(会话令牌);
@@ -478,6 +539,7 @@ fn 网络桥接系统(
                 PVE状态.状态文本 = String::new();
                 PVE状态.战斗id = None;
                 PVE状态.请求中 = false;
+                战斗中数据.重置();
                 登录页面数据.登录状态 = 登录状态::未登录;
                 登录页面数据.错误消息 = Some("连接已断开".into());
                 // 断开 → 回登录页（与旧 egui 客户端一致）
@@ -576,6 +638,33 @@ fn 网络桥接系统(
                     标题: "PVE 战斗结束".into(),
                     详情: format!("{} · 获得经验 {经验} · 获得能源 {能源:.1}", 胜败文案(玩家赢了)),
                 });
+            }
+            网络事件::指令发送失败 { 指令类型 } => {
+                // P0-1/P0-2 原生修复（请求-响应模型补「发送失败」回传通道）：
+                // 网络任务在 已连接循环 发送业务指令失败时回传本事件——发送失败 = 指令未达服务端，
+                // 对应在途标记必须立即复位（否则 `请求中` 永久卡 true → 恒弹「请求已在途」→ 功能死锁）。
+                // 注意：网络任务在发送失败后随即再发 `已断开`（连接被判定不可靠而拆断，客户端回登录页），
+                // 本分支只负责「立即复位 + 针对性提示」，连接拆断与导航由 `已断开` 分支统一处理。
+                match 指令类型 {
+                    指令类型::发起PVE挑战 => {
+                        PVE状态.请求中 = false;
+                        PVE状态.状态文本 = "PVE 挑战请求发送失败（连接异常）".to_string();
+                        pve消息.write(PVE消息 {
+                            类型: 通知类型::失败,
+                            标题: "PVE 挑战".into(),
+                            详情: "请求发送失败，连接可能已断开，将返回登录页".into(),
+                        });
+                    }
+                    指令类型::放弃战斗 => {
+                        战斗中数据.放弃中战斗id = None;
+                    }
+                    指令类型::提交出招 => {
+                        战斗中数据.出招等待中 = false;
+                    }
+                    _ => {
+                        log::warn!("指令发送失败（连接异常），指令类型: {:?}", 指令类型);
+                    }
+                }
             }
             网络事件::提交出招结果(resp) => {
                 // T9-6：出招响应。成功 → 保持按钮禁用直至 回合结算 到达（状态文本「等待 NPC 行动…」）；

@@ -26,7 +26,7 @@ pub use creature_detail::{
 pub use team::{on_enter_携行队伍管理, on_exit_携行队伍管理, 队伍_交互系统, 队伍_数据同步系统};
 pub use pve_challenge::{
     on_enter_PVE挑战, on_exit_PVE挑战, PVE挑战_交互系统, PVE挑战_数据同步系统,
-    PVE挑战_状态同步系统, PVE挑战_勾选框同步系统,
+    PVE挑战_状态同步系统, PVE挑战_勾选框同步系统, PVE请求超时检测系统,
 };
 pub use battle::{
     on_enter_战斗中, on_exit_战斗中, 战斗中_数据同步系统, 战斗中_出招面板同步系统,
