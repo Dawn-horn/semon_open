@@ -1,6 +1,7 @@
 //! 服务器核心实现
 
 use tokio::net::TcpStream;
+use tokio::io::AsyncWriteExt;  // P0: 心跳超时移除连接时 shutdown 关闭流
 use tokio::sync::{broadcast, Semaphore};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -302,7 +303,7 @@ impl 服务器核心 {
                 // 注册到战斗处理器连接池
                 {
                     战斗处理器.获取连接池().insert(连接键.clone(), 活跃连接推送句柄 {
-                        流: 流_arc,
+                        流: 流_arc.clone(),  // clone：`流_arc` 需保留到连接清理阶段做 Arc 归属校验
                         用户信息: 用户信息.clone(),
                     });
                 }
@@ -313,14 +314,31 @@ impl 服务器核心 {
                 let 结果 = Self::处理客户端消息(&连接键, 活跃连接池.clone(), 关闭信号, 数据库.clone(), 生灵处理器, 战斗处理器.clone(), 探索处理器.clone()).await;
 
                 {
+                    // P0 原生修复：仅当池中该键仍指向本连接的流时才移除。
+                    // 原逻辑漏洞：旧连接任务清理时无条件 `remove(&连接键)`——若用户已用
+                    // 新连接重新登录（同 key 被新连接覆盖），旧任务会把**新连接**一并移除，
+                    // 新连接的所有请求-响应被静默丢弃（客户端 `请求中` 永久卡死）。
                     let mut 池 = 活跃连接池.lock().await;
-                    池.remove(&连接键);
-                    info!("用户 id={} 已断开", 用户信息.id);
+                    let 是本连接 = 池.get(&连接键)
+                        .map(|c| std::sync::Arc::ptr_eq(&c.流, &流_arc))
+                        .unwrap_or(false);
+                    if 是本连接 {
+                        池.remove(&连接键);
+                        info!("用户 id={} 已断开", 用户信息.id);
+                    } else {
+                        debug!("用户 id={} 旧连接清理：池中连接已是新连接，跳过移除", 用户信息.id);
+                    }
                 }
 
-                // 从战斗处理器连接池移除
+                // 从战斗处理器连接池移除（同样按流归属校验，防误删新连接）
                 {
-                    战斗处理器.获取连接池().remove(&连接键);
+                    let 连接池 = 战斗处理器.获取连接池();
+                    let 是本连接 = 连接池.get(&连接键)
+                        .map(|c| std::sync::Arc::ptr_eq(&c.流, &流_arc))
+                        .unwrap_or(false);
+                    if 是本连接 {
+                        连接池.remove(&连接键);
+                    }
                 }
 
                 // 检查是否在战斗中，若在战斗中则标记断线而不立即清理
@@ -525,6 +543,27 @@ impl 服务器核心 {
         }
     }
 
+    /// 发送响应给用户；用户不在活跃连接池时打 ERROR 日志（P0 原生修复：静默丢响应不可观测）。
+    ///
+    /// 原逻辑漏洞：各响应路径 `if let Some(连接) = 池.get(&用户名)` 无 else 分支——
+    /// 一旦用户因心跳超时被移除（`心跳检查循环`）或旧连接任务清理误删新连接，
+    /// 响应被静默丢弃，客户端 `请求中` 永久卡死且服务端无任何日志可查。
+    async fn 发送响应给用户(
+        活跃连接池: &Arc<Mutex<HashMap<String, 活跃连接>>>,
+        用户名: &str,
+        消息: 消息类型,
+    ) {
+        let 池 = 活跃连接池.lock().await;
+        if let Some(连接) = 池.get(用户名) {
+            let mut 流 = 连接.流.lock().await;
+            if let Err(e) = network::发送消息(&mut *流, 消息).await {
+                warn!("发送响应给 {} 失败: {}", 用户名, e);
+            }
+        } else {
+            error!("发送响应给 {} 失败：用户不在活跃连接池，响应被丢弃（连接已失效/未注册）", 用户名);
+        }
+    }
+
     async fn 处理客户端消息(
         连接键: &str,
         活跃连接池: Arc<Mutex<HashMap<String, 活跃连接>>>,
@@ -564,28 +603,16 @@ impl 服务器核心 {
                                 池.get(&用户名).map(|c| c.用户信息.clone())
                             };
                             if let Some(用户信息) = 用户信息 {
-                                let mut 池 = 活跃连接池.lock().await;
-                                if let Some(连接) = 池.get_mut(&用户名) {
-                                    let mut 流 = 连接.流.lock().await;
-                                    if let Err(e) = network::发送消息(&mut *流, 消息类型::用户信息响应(用户信息)).await {
-                                        warn!("发送用户信息响应给 {} 失败: {}", 用户名, e);
-                                    }
-                                }
+                                Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::用户信息响应(用户信息)).await;
                             }
                         }
                         Ok(Some(消息类型::设置昵称请求(新昵称))) => {
                             if let Some(错误消息) = 服务端校验昵称(&新昵称) {
-                                let 池 = 活跃连接池.lock().await;
-                                if let Some(连接) = 池.get(&用户名) {
-                                    let mut 流 = 连接.流.lock().await;
-                                    if let Err(e) = network::发送消息(&mut *流, 消息类型::设置昵称响应 {
-                                        成功: false,
-                                        消息: 错误消息.to_string(),
-                                        昵称: String::new(),
-                                    }).await {
-                                        warn!("发送设置昵称响应(失败)给 {} 失败: {}", 用户名, e);
-                                    }
-                                }
+                                Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::设置昵称响应 {
+                                    成功: false,
+                                    消息: 错误消息.to_string(),
+                                    昵称: String::new(),
+                                }).await;
                             } else {
                                 let 邮箱 = {
                                     let 池 = 活跃连接池.lock().await;
@@ -622,6 +649,8 @@ impl 服务器核心 {
                                                 }
                                             }
                                         }
+                                    } else {
+                                        error!("设置昵称响应发送给 {} 失败：用户不在活跃连接池，响应被丢弃", 用户名);
                                     }
                                 }
                             }
@@ -629,46 +658,22 @@ impl 服务器核心 {
                         Ok(Some(消息类型::捕获生灵请求)) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 生灵处理器.处理捕获请求(用户id).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::捕获生灵响应(resp)).await {
-                                    warn!("发送捕获生灵响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::捕获生灵响应(resp)).await;
                         }
                         Ok(Some(消息类型::选择初始生灵请求(模板编号))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 生灵处理器.处理选择初始生灵(用户id, 模板编号).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::选择初始生灵响应(resp)).await {
-                                    warn!("发送选择初始生灵响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::选择初始生灵响应(resp)).await;
                         }
                         Ok(Some(消息类型::生灵列表请求)) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 生灵处理器.处理列表请求(用户id).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::生灵列表响应(resp)).await {
-                                    warn!("发送生灵列表响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::生灵列表响应(resp)).await;
                         }
                         Ok(Some(消息类型::生灵详情请求(实例id))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 生灵处理器.处理详情请求(实例id, 用户id).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::生灵详情响应(resp)).await {
-                                    warn!("发送生灵详情响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::生灵详情响应(resp)).await;
                         }
                         Ok(Some(消息类型::退出)) => {
                             info!("用户 {} 请求退出", 用户名);
@@ -677,46 +682,22 @@ impl 服务器核心 {
                         Ok(Some(消息类型::发起挑战请求(请求))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 战斗处理器.处理发起挑战(用户id, 请求).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::发起挑战响应(resp)).await {
-                                    warn!("发送发起挑战响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::发起挑战响应(resp)).await;
                         }
                         Ok(Some(消息类型::响应挑战请求(请求))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 战斗处理器.处理响应挑战(用户id, 请求).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::响应挑战响应(resp)).await {
-                                    warn!("发送响应挑战响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::响应挑战响应(resp)).await;
                         }
                         Ok(Some(消息类型::提交出招请求(请求))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 战斗处理器.处理提交出招(用户id, 请求).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::提交出招响应(resp)).await {
-                                    warn!("发送提交出招响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::提交出招响应(resp)).await;
                         }
                         Ok(Some(消息类型::放弃战斗请求 { 战斗id })) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let 成功 = 战斗处理器.处理放弃战斗(用户id, 战斗id).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::放弃战斗响应 { 成功 }).await {
-                                    warn!("发送放弃战斗响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::放弃战斗响应 { 成功 }).await;
                         }
                         Ok(Some(消息类型::设置携行队伍请求(请求))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
@@ -724,47 +705,23 @@ impl 服务器核心 {
                                 Ok(_) => (true, "携行队伍已更新".to_string()),
                                 Err(e) => (false, e.to_string()),
                             };
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::设置携行队伍响应 { 成功, 消息: 消息内容 }).await {
-                                    warn!("发送设置携行队伍响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::设置携行队伍响应 { 成功, 消息: 消息内容 }).await;
                         }
                         Ok(Some(消息类型::搜索玩家请求(请求))) => {
                             let resp = 战斗处理器.处理搜索玩家(请求).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::搜索玩家响应(resp)).await {
-                                    warn!("发送搜索玩家响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::搜索玩家响应(resp)).await;
                         }
                         Ok(Some(消息类型::调整常用技巧请求 { 实例id, 技巧列表 })) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             let resp = 生灵处理器.处理调整常用技巧请求(用户id, 实例id, 技巧列表).await;
-                            let 池 = 活跃连接池.lock().await;
-                            if let Some(连接) = 池.get(&用户名) {
-                                let mut 流 = 连接.流.lock().await;
-                                if let Err(e) = network::发送消息(&mut *流, 消息类型::调整常用技巧响应(resp)).await {
-                                    warn!("发送调整常用技巧响应给 {} 失败: {}", 用户名, e);
-                                }
-                            }
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::调整常用技巧响应(resp)).await;
                         }
                         // 新增：探索消息处理
                         Ok(Some(消息类型::旅行请求(请求))) => {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             match 探索处理器.处理旅行请求(用户id, &请求).await {
                                 Ok(resp) => {
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::旅行响应(resp)).await {
-                                            warn!("发送旅行响应给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::旅行响应(resp)).await;
                                 }
                                 Err(e) => {
                                     error!("处理旅行请求失败: {}", e);
@@ -775,13 +732,7 @@ impl 服务器核心 {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             match 探索处理器.处理派出探测舱请求(用户id, &请求).await {
                                 Ok(resp) => {
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::派出探测舱响应(resp)).await {
-                                            warn!("发送派出探测舱响应给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::派出探测舱响应(resp)).await;
                                 }
                                 Err(e) => {
                                     error!("处理派出探测舱请求失败: {}", e);
@@ -792,13 +743,7 @@ impl 服务器核心 {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             match 探索处理器.处理探索移动请求(用户id, &请求).await {
                                 Ok(resp) => {
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::探索移动响应(resp)).await {
-                                            warn!("发送探索移动响应给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::探索移动响应(resp)).await;
                                 }
                                 Err(e) => {
                                     error!("处理探索移动请求失败: {}", e);
@@ -809,13 +754,7 @@ impl 服务器核心 {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             match 探索处理器.处理剧情对话请求(用户id, &请求).await {
                                 Ok(resp) => {
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::剧情对话响应(resp)).await {
-                                            warn!("发送剧情对话响应给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::剧情对话响应(resp)).await;
                                 }
                                 Err(e) => {
                                     error!("处理剧情对话请求失败: {}", e);
@@ -826,13 +765,7 @@ impl 服务器核心 {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             match 探索处理器.处理救援请求(用户id).await {
                                 Ok(resp) => {
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::救援响应(resp)).await {
-                                            warn!("发送救援响应给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::救援响应(resp)).await;
                                 }
                                 Err(e) => {
                                     error!("处理救援请求失败: {}", e);
@@ -843,13 +776,7 @@ impl 服务器核心 {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             match 探索处理器.处理玩家资源请求(用户id).await {
                                 Ok(resp) => {
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::玩家资源响应(resp)).await {
-                                            warn!("发送玩家资源响应给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::玩家资源响应(resp)).await;
                                 }
                                 Err(e) => {
                                     error!("处理玩家资源请求失败: {}", e);
@@ -860,13 +787,7 @@ impl 服务器核心 {
                             let 用户id: u64 = 用户名.parse().unwrap_or(0);
                             match 探索处理器.处理退出探索请求(用户id).await {
                                 Ok(resp) => {
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::退出探索响应(resp)).await {
-                                            warn!("发送退出探索响应给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::退出探索响应(resp)).await;
                                 }
                                 Err(e) => {
                                     error!("处理退出探索请求失败: {}", e);
@@ -892,13 +813,7 @@ impl 服务器核心 {
                                         消息: "PVE 战斗开始".to_string(),
                                         战斗id: Some(战斗id),
                                     };
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::发起PVE挑战响应(resp)).await {
-                                            warn!("发送发起PVE挑战响应(成功)给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::发起PVE挑战响应(resp)).await;
                                 }
                                 Err(e) => {
                                     let resp = 发起PVE挑战响应 {
@@ -906,13 +821,7 @@ impl 服务器核心 {
                                         消息: e,
                                         战斗id: None,
                                     };
-                                    let 池 = 活跃连接池.lock().await;
-                                    if let Some(连接) = 池.get(&用户名) {
-                                        let mut 流 = 连接.流.lock().await;
-                                        if let Err(e) = network::发送消息(&mut *流, 消息类型::发起PVE挑战响应(resp)).await {
-                                            warn!("发送发起PVE挑战响应(失败)给 {} 失败: {}", 用户名, e);
-                                        }
-                                    }
+                                    Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::发起PVE挑战响应(resp)).await;
                                 }
                             }
                         }
@@ -974,8 +883,23 @@ impl 服务器核心 {
 
             for 用户名 in 超时连接 {
                 warn!("用户 {} 心跳超时，断开连接", 用户名);
-                let mut 池 = 活跃连接池.lock().await;
-                池.remove(&用户名);
+                let (流, _) = {
+                    let mut 池 = 活跃连接池.lock().await;
+                    match 池.remove(&用户名) {
+                        Some(连接) => (Some(连接.流), 连接.用户信息.id),
+                        None => (None, 0),
+                    }
+                };
+                if let Some(流) = 流 {
+                    // P0 原生修复：移除连接的同时主动 shutdown 关闭 TCP 流，
+                    // 让客户端立刻感知（读 RST/EOF → `已断开` → 回登录页 → 可重连）。
+                    // 原逻辑漏洞：只从池中移除、不关流 → 客户端继续写入（TCP 缓冲仍成功），
+                    // 服务端不再读取 → 后续请求-响应变成「单向黑洞」，客户端 `请求中` 永久卡死。
+                    let mut 流锁 = 流.lock().await;
+                    if let Err(e) = 流锁.shutdown().await {
+                        debug!("关闭心跳超时连接（用户 {}）的流失败: {}", 用户名, e);
+                    }
+                }
             }
 
             let 连接列表: Vec<(String, Arc<Mutex<TcpStream>>)> = {
