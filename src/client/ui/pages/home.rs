@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::client::ui::components::{主页根, 主页用户信息文本, 交互按钮, PVE状态文本};
+use crate::client::ui::components::{主页根, 主页用户信息文本, 交互按钮, PVE状态文本, 主页重连容器, 主页重连按钮};
 use crate::client::ui::resources::{会话数据, PVE状态, 字体句柄};
 use crate::client::ui::theme::*;
 use crate::client::ui::widgets::button::{按钮样式, spawn_扁平按钮};
@@ -15,6 +15,8 @@ pub const 按钮_星域探索: &str = "星域探索";
 // T7-1 Phase 3a：主页入口（生灵列表 / 携行队伍管理）
 pub const 按钮_生灵列表: &str = "生灵列表";
 pub const 按钮_携行队伍: &str = "携行队伍";
+// T9-7：重连按钮（服务端 `有进行中对局` 时显示；点击重进 战斗中页 恢复对局）
+pub const 按钮_重连: &str = "重连对局";
 
 /// State::主页 进入时调用 — spawn 完整主页（标题区 / 内容区 / 操作区，v4.3 §4.2 模板）
 pub fn on_enter_主页(
@@ -94,6 +96,17 @@ pub fn on_enter_主页(
                 TextColor(TEXT_SECONDARY),
                 Node {
                     margin: UiRect::top(Val::Px(SPACING_XS)),
+                    ..default()
+                },
+            ));
+
+            // ── T9-7 重连按钮容器（服务端有进行中对局时由 主页_重连按钮同步系统 动态生成）──
+            parent.spawn((
+                主页重连容器,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(SPACING_XS),
                     ..default()
                 },
             ));
@@ -214,6 +227,9 @@ pub fn 主页_交互系统(
                     按钮_PVE挑战 => next_page.set(UiPage::PVE挑战),
                     按钮_生灵列表 => next_page.set(UiPage::生灵列表),
                     按钮_携行队伍 => next_page.set(UiPage::携行队伍管理),
+                    // T9-7：重连进行中对局 → 切 战斗中页（快照已由服务端重推、客户端
+                    // 经 `会话数据.有进行中对局` 匹配写入 战斗中数据，切页即可展示）
+                    按钮_重连 => next_page.set(UiPage::战斗中页),
                     _ => {}
                 }
                 break;
@@ -244,6 +260,46 @@ pub fn 主页_用户信息同步系统(
     for mut text in &mut q_info {
         if text.0 != 目标 {
             text.0 = 目标.clone();
+        }
+    }
+}
+
+/// 主页重连按钮同步 — 按 `会话数据.有进行中对局` 动态生成/移除「重连」按钮（T9-7）
+///
+/// 登录后 `查询进行中对局` 响应异步到达：on_enter 时可能尚无结果，故不能只在
+/// `on_enter_主页` 静态 spawn。本系统在 `主页重连容器` 下管理：有对局 → 生成
+/// 「重连对局」按钮（挂 `主页重连按钮` 标记 + `交互按钮`，点击经 `主页_交互系统`
+/// 切 战斗中页）；无对局 → 移除。无容器（非主页）早退。
+pub fn 主页_重连按钮同步系统(
+    mut commands: Commands,
+    会话数据: Res<会话数据>,
+    字体句柄: Res<字体句柄>,
+    q_容器: Query<Entity, With<主页重连容器>>,
+    q_按钮: Query<Entity, With<主页重连按钮>>,
+) {
+    let Ok(容器) = q_容器.single() else {
+        return;
+    };
+    let 应显示 = 会话数据.有进行中对局.is_some();
+    let 已显示 = !q_按钮.is_empty();
+    if 应显示 && !已显示 {
+        commands.entity(容器).with_children(|parent| {
+            parent
+                .spawn((
+                    主页重连按钮,
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                ))
+                .with_children(|wrap| {
+                    spawn_扁平按钮(wrap, 按钮_重连, &字体句柄.默认, 按钮样式::主按钮, true);
+                });
+        });
+    } else if !应显示 && 已显示 {
+        for e in &q_按钮 {
+            commands.entity(e).despawn();
         }
     }
 }

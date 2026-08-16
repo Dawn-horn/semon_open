@@ -15,6 +15,7 @@ pub use login::{
 };
 pub use home::{
     on_enter_主页, on_exit_主页, 主页_交互系统, 主页_PVE状态同步系统, 主页_用户信息同步系统,
+    主页_重连按钮同步系统,
 };
 pub use profile::{on_enter_个人中心, on_exit_个人中心, 个人中心_交互系统};
 pub use settings::{on_enter_设置页, on_exit_设置页, 设置页_交互系统};

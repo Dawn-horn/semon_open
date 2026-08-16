@@ -155,6 +155,10 @@ pub enum 消息类型 {
     // ── 退出探索 ────────────────────────────────────────────────────
     退出探索请求,
     退出探索响应(退出探索响应),
+    // ── T9-7: 查询进行中对局（重连按钮） ─────────────────────────────
+    // 新增消息放在枚举末尾（bincode 按判别值序列化，追加不破坏既有协议）。
+    查询进行中对局请求,
+    查询进行中对局响应(查询进行中对局响应),
 }
 
 // T-18: 探索相关类型定义
@@ -768,6 +772,19 @@ pub struct 发起PVE挑战响应 {
     pub 成功: bool,
     pub 消息: String,
     pub 战斗id: Option<u64>, // 成功时返回战斗 ID
+}
+
+/// 查询进行中对局响应（T9-7 重连按钮）
+///
+/// 客户端登录成功后查询服务端 `用户战斗状态` 是否仍持有该用户的对局
+/// （断线/连接被服务端移除后可能残留）。有对局时主页显示「重连」按钮，
+/// 点击可重进 战斗中页 恢复对局。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 查询进行中对局响应 {
+    /// 服务端是否仍持有该用户的进行中对局（`用户战斗状态` 中存在映射）
+    pub 有对局: bool,
+    /// 有对局时的战斗 id（无对局时为 None）
+    pub 战斗id: Option<u64>,
 }
 
 /// PVE 回合结算结果（已统一为 `回合结算结果` 的类型别名，见 #6）
@@ -1806,6 +1823,42 @@ mod tests {
             prop_assert_eq!(节点.关联事件id, decoded.关联事件id);
             prop_assert_eq!(节点.前置节点id列表, decoded.前置节点id列表);
             prop_assert_eq!(节点.前置选择条件, decoded.前置选择条件);
+        }
+    }
+
+    // ── T9-7: 查询进行中对局 协议 round-trip（bincode 序列化一致性） ──
+
+    #[test]
+    fn prop_查询进行中对局请求_round_trip() {
+        let msg = 消息类型::查询进行中对局请求;
+        let encoded = bincode::serialize(&msg).unwrap();
+        let decoded: 消息类型 = bincode::deserialize(&encoded).unwrap();
+        assert!(matches!(decoded, 消息类型::查询进行中对局请求));
+    }
+
+    proptest! {
+        #[test]
+        fn prop_查询进行中对局响应_round_trip(
+            有对局 in proptest::bool::ANY,
+            战斗id in 0u64..=u64::MAX,
+        ) {
+            let resp = 查询进行中对局响应 {
+                有对局,
+                战斗id: if 有对局 { Some(战斗id) } else { None },
+            };
+            let msg = 消息类型::查询进行中对局响应(resp.clone());
+            let encoded = bincode::serialize(&msg).unwrap();
+            let decoded: 消息类型 = bincode::deserialize(&encoded).unwrap();
+            if let 消息类型::查询进行中对局响应(r) = decoded {
+                prop_assert_eq!(r.有对局, resp.有对局);
+                prop_assert_eq!(r.战斗id, resp.战斗id);
+                // 不变量：有对局=false 时战斗id 必须为 None
+                if !r.有对局 {
+                    prop_assert_eq!(r.战斗id, None);
+                }
+            } else {
+                prop_assert!(false, "反序列化类型不匹配");
+            }
         }
     }
 }
