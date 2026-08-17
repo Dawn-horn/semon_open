@@ -15,3 +15,6 @@ Thumbs.db
 
 # Agent workspace memory (not part of the repo)
 /.workbuddy
+
+# rar
+/wrsk.rar
