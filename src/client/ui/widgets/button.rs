@@ -25,6 +25,52 @@ pub struct 按钮数据 {
     pub 禁用: bool,
 }
 
+/// 生成自适应宽度扁平按钮 — 同 `spawn_扁平按钮`，仅 `width: Percent(100)`（跟随父容器宽度）。
+/// 用途：抽屉/侧栏/卡片内 CTA（如携行队伍页抽屉内「返回主页」），固定 300px 会在窄容器溢出。
+pub fn spawn_自适应扁平按钮(
+    parent: &mut ChildSpawnerCommands,
+    文字: &str,
+    字体: &Handle<Font>,
+    样式: 按钮样式,
+    可交互: bool,
+) -> Entity {
+    let (底色, 边框色, 文字色) = 常态配色(样式, 可交互);
+
+    let mut entity = parent.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(BUTTON_HEIGHT),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(BUTTON_RADIUS)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(底色),
+        BorderColor::all(边框色),
+        按钮数据 { 样式, 禁用: !可交互 },
+    ));
+
+    if 可交互 {
+        entity.insert(Button);
+        entity.insert(交互按钮);
+    }
+
+    let id = entity.id();
+    entity.with_children(|inner| {
+        inner.spawn((
+            Text::new(文字),
+            TextFont {
+                font: 字体.clone(),
+                font_size: FONT_H3,
+                ..default()
+            },
+            TextColor(文字色),
+        ));
+    });
+    id
+}
+
 /// 生成单个扁平按钮（Node + BackgroundColor + Border + BorderColor，无 shader）
 ///
 /// - `可交互=false` 时为禁用态：底变暗 + 文字灰 + 弱描边（双通道），不挂 `Button`/`交互按钮`，

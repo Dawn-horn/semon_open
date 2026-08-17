@@ -64,6 +64,8 @@ pub const FONT_H1: f32 = 36.0;
 pub const FONT_H2: f32 = 24.0;
 pub const FONT_H3: f32 = 18.0;
 pub const FONT_BODY: f32 = 14.0;
+// v1.1：槽位小按钮 / 筛选按钮字号（紧凑化，防换行省宽）
+pub const FONT_SMALL: f32 = 12.0;
 
 // ═══════════════════════════════════════════
 // 间距（8px 网格，不变）

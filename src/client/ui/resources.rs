@@ -3,7 +3,7 @@ use crate::client::network_task::{GUI指令, 网络事件};
 use crate::common::creature::字符串转属相;
 use crate::common::types::{
     精准度, 技巧, 技巧类型, 属相, 作用, 生灵实例, 用户信息, 战斗规模, 战斗生灵快照, 战斗实况快照,
-    回合结算结果, PVE战斗结束推送,
+    回合结算结果, 成长阶段, PVE战斗结束推送,
 };
 use bevy::prelude::*;
 use std::collections::HashMap;
@@ -335,6 +335,31 @@ pub struct 调整技巧数据 {
     pub 选中技巧: Vec<u32>,
     /// 调整请求在途（防重复提交，「确认调整」置 true，桥接响应复位）
     pub 等待中: bool,
+}
+
+/// 候选生灵筛选状态（v1.1：纯客户端过滤；任何条件变化 bump 筛选版本 → 重建候选行）
+#[derive(Resource, Default)]
+pub struct 候选筛选数据 {
+    /// 搜索关键词（egui TextEdit 直接读写）
+    pub 关键词: String,
+    /// 上次关键词（egui 系统比对变化用；变化 → 筛选版本+1）
+    pub 上次关键词: String,
+    /// 属相筛选（None = 全部）
+    pub 属相: Option<属相>,
+    /// 成长阶段筛选（None = 全部）
+    pub 阶段: Option<成长阶段>,
+    /// 成长度区间筛选（None = 全部；闭区间，预设档位见 team.rs）
+    pub 成长度区间: Option<(u32, u32)>,
+    /// 筛选版本 — 任何条件变化 +1 → `队伍_数据同步系统` 重建候选行
+    pub 筛选版本: u64,
+}
+
+/// 携行队伍页竖屏抽屉状态（v1.4；跨页面切换保留，on_exit 复位 false）
+#[derive(Resource, Default)]
+pub struct 队伍抽屉数据 {
+    /// 竖屏抽屉是否展开（把手点击置 true；遮罩/把手再次点击置 false；
+    /// 横屏模式下强制 false；on_exit 复位）
+    pub 打开: bool,
 }
 
 /// 携行队伍管理页状态

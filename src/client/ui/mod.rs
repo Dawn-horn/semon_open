@@ -163,6 +163,10 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .insert_resource(生灵详情数据::default())
         .insert_resource(调整技巧数据::default())
         .insert_resource(队伍数据::default())
+        // v1.1：候选生灵筛选状态（关键词/属相/阶段/成长度区间 + 筛选版本）
+        .insert_resource(候选筛选数据::default())
+        // v1.4：携行队伍页竖屏抽屉状态（打开：bool；on_exit 复位）
+        .insert_resource(队伍抽屉数据::default())
         .insert_resource(加载生灵模板缓存("data/生灵.db"))
         .insert_resource(克制矩阵资源(
             crate::common::creature::克制矩阵::从文件解析("config/属相.txt")
@@ -288,7 +292,35 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(OnEnter(UiPage::携行队伍管理), pages::on_enter_携行队伍管理)
         .add_systems(OnExit(UiPage::携行队伍管理), pages::on_exit_携行队伍管理)
         .add_systems(Update, pages::队伍_数据同步系统.run_if(in_state(UiPage::携行队伍管理)))
+        // v1.2 响应式布局（每帧按窗口宽切换主体区 Row/Column 与两栏宽幅；与 队伍_数据同步系统 无依赖序）
+        .add_systems(Update, pages::队伍页_响应式布局系统.run_if(in_state(UiPage::携行队伍管理)))
+        // v1.4 竖屏抽屉：交互（改 队伍抽屉数据）before 响应式（读状态写 Node.left）→
+        // 管理同步（遮罩/把手/面板视觉/返回按钮可见性，不写槽位区 Node）after 响应式
+        .add_systems(
+            Update,
+            pages::队伍抽屉_交互系统
+                .before(pages::队伍页_响应式布局系统)
+                .run_if(in_state(UiPage::携行队伍管理)),
+        )
+        .add_systems(
+            Update,
+            pages::队伍抽屉_管理同步系统
+                .after(pages::队伍页_响应式布局系统)
+                .run_if(in_state(UiPage::携行队伍管理)),
+        )
+        .add_systems(Update, pages::候选行悬停系统.run_if(in_state(UiPage::携行队伍管理)))
         .add_systems(Update, pages::队伍_交互系统.run_if(in_state(UiPage::携行队伍管理)))
+        // v1.1 候选筛选：交互改 Resource → 数据同步重建候选行（三元组判断）→ 选中态回写按钮底色（同帧生效）
+        .add_systems(Update, pages::候选筛选_交互系统.run_if(in_state(UiPage::携行队伍管理)))
+        .add_systems(
+            Update,
+            pages::候选筛选_选中态同步系统
+                .after(pages::候选筛选_交互系统)
+                .run_if(in_state(UiPage::携行队伍管理)),
+        )
+        // v1.1 egui 搜索框（文本输入类控件用 egui）：锚点 = bevy_ui 搜索锚点 Node 的
+        // GlobalTransform + ComputedNode（每帧查询，PostUpdate 布局完成后对齐，resize 不错位）
+        .add_systems(EguiPrimaryContextPass, pages::队伍页_egui_搜索框.run_if(in_state(UiPage::携行队伍管理)))
         // T8-1 Phase 3b：PVE 挑战页
         .add_systems(OnEnter(UiPage::PVE挑战), pages::on_enter_PVE挑战)
         .add_systems(OnExit(UiPage::PVE挑战), pages::on_exit_PVE挑战)
@@ -856,6 +888,13 @@ fn 网络桥接系统(
                             详情: "请求发送失败，连接可能已断开".into(),
                         });
                     }
+                    指令类型::设置携行队伍 => {
+                        // 队伍保存指令发送失败（连接异常，指令未达服务端）：立即复位 保存中，
+                        // 提示重试（随后 `已断开` 分支统一拆断回登录页）。本地预览按 lead 拍板 3
+                        // 不回滚——断线重登后服务端权威队伍会覆盖，此处仅解除「正在提交」卡死。
+                        队伍数据.保存中 = false;
+                        队伍数据.消息 = Some("提交失败：连接异常，请重试".to_string());
+                    }
                     _ => {
                         log::warn!("指令发送失败（连接异常），指令类型: {:?}", 指令类型);
                     }
@@ -973,6 +1012,21 @@ fn 网络桥接系统(
                 } else {
                     队伍数据.消息 = Some("服务器已确认，队伍已更新".to_string());
                 }
+            }
+            网络事件::设置携行队伍失败 { 消息 } => {
+                // 规格 §2.3/§7.4 必改：失败路径复位 `保存中`（否则队伍页卡死「正在提交」）。
+                // lead 拍板 3（失败回滚）：服务端拒绝/断线时**维持本地预览**（本地数据仍一致，
+                // 不回滚），仅复位在途标记 + 提示失败原因；`待确认队伍`（已发送值）取用后清除。
+                let _ = 队伍数据.待确认队伍.take();
+                队伍数据.保存中 = false;
+                // 版本 +1 触发重建：槽位区/候选区/提示文本按当前 会话数据.携行队伍（= 本地预览）刷新
+                队伍数据.版本 = 队伍数据.版本.wrapping_add(1);
+                队伍数据.消息 = Some(format!("提交失败：{消息}"));
+                pve消息.write(PVE消息 {
+                    类型: 通知类型::失败,
+                    标题: "携行队伍".into(),
+                    详情: format!("保存失败，请重试：{消息}"),
+                });
             }
             // ── Phase 5 overlay 网络事件 ──
             网络事件::注册成功 => {

@@ -34,7 +34,11 @@ pub use creature_detail::{
     on_enter_生灵详情, on_exit_生灵详情, 生灵详情_交互系统, 生灵详情_数据同步系统,
     生灵详情_技巧弹窗系统, 生灵详情_弹窗同步系统,
 };
-pub use team::{on_enter_携行队伍管理, on_exit_携行队伍管理, 队伍_交互系统, 队伍_数据同步系统};
+pub use team::{
+    on_enter_携行队伍管理, on_exit_携行队伍管理, 队伍_交互系统, 队伍_数据同步系统,
+    队伍页_响应式布局系统, 队伍抽屉_交互系统, 队伍抽屉_管理同步系统, 候选行悬停系统,
+    候选筛选_交互系统, 候选筛选_选中态同步系统, 队伍页_egui_搜索框,
+};
 pub use pve_challenge::{
     on_enter_PVE挑战, on_exit_PVE挑战, PVE挑战_交互系统, PVE挑战_数据同步系统,
     PVE挑战_状态同步系统, PVE挑战_勾选框同步系统, PVE请求超时检测系统,

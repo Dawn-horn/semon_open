@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::common::types::战斗规模;
+use crate::common::types::{属相, 战斗规模, 成长阶段};
 
 // ═══════════════════════════════════════════
 // 页面根标记（OnEnter spawn，OnExit 按此 despawn）
@@ -159,12 +159,15 @@ pub struct 调整技巧提示文本;
 // ── 携行队伍管理页 ──
 
 /// 队伍列表容器标记 — `队伍_数据同步系统` 在其下重建队伍行
+/// （携行队伍系统改造后由 `队伍槽位容器` 取代，本组件保留定义以兼容旧引用）
 #[derive(Component)]
 pub struct 队伍列表容器;
 
-/// 队伍已渲染数据版本（队伍版本, 生灵列表版本）— 同步系统据此判断是否重建
+/// 队伍已渲染数据版本（队伍版本, 生灵列表版本, 筛选版本）— 同步系统据此判断是否重建。
+/// v1.1 三元组化：槽位区重建只看前两元（队伍/列表变化）；候选区重建看全部三元
+/// （筛选变化只重建候选区，避免槽位操作按钮闪动）。统一挂在 `队伍槽位容器` 上简化查询。
 #[derive(Component)]
-pub struct 队伍渲染版本(pub u64, pub u64);
+pub struct 队伍渲染版本(pub u64, pub u64, pub u64);
 
 /// 队伍行标记（含实例 id）— 交互 System 按此识别「移除」按钮所在行
 #[derive(Component)]
@@ -181,6 +184,125 @@ pub struct 队伍移除按钮 {
 /// 队伍提示文本标记（加载中/服务器确认消息）
 #[derive(Component)]
 pub struct 队伍提示文本;
+
+/// 队伍槽位容器标记 — `队伍_数据同步系统` 在其下重建 6 个固定槽位（替代原 队伍列表容器 用途）
+/// （固定 6 槽不滚动；`队伍渲染版本(u64,u64,u64)` = (队伍版本, 生灵列表版本, 筛选版本)
+/// 挂其上：槽位区重建只看前两元，候选区重建看三元，筛选变化不重建槽位区）
+#[derive(Component)]
+pub struct 队伍槽位容器;
+
+/// 固定队伍槽位标记（含槽位索引与成员实例 id；None = 空槽位占位）
+/// — 槽位 1 = 首发（挂「首发」徽标，见 `首发徽标`）
+#[derive(Component)]
+pub struct 队伍槽位 {
+    pub 索引: u8,
+    pub 实例id: Option<u64>,
+}
+
+/// 槽 1「首发」小徽章标记（ACCENT 底小徽章「首发」；仅槽位 1 成员态 spawn）
+#[derive(Component)]
+pub struct 首发徽标;
+
+/// 槽位内「上移」按钮标记（含所属成员实例 id）— `队伍_交互系统` 按此识别点击；
+/// 槽 1 不 spawn（上移至首位无意义）
+#[derive(Component)]
+pub struct 队伍上移按钮 {
+    pub 实例id: u64,
+}
+
+/// 槽位内「下移」按钮标记（含所属成员实例 id）— 末位不 spawn
+#[derive(Component)]
+pub struct 队伍下移按钮 {
+    pub 实例id: u64,
+}
+
+/// 槽位内「设为首发」按钮标记（含所属成员实例 id）— 槽 1 不 spawn（已是首发）
+#[derive(Component)]
+pub struct 队伍设为首发按钮 {
+    pub 实例id: u64,
+}
+
+/// 候选生灵滚动容器标记 — `队伍_数据同步系统` 在其下重建候选行（Overflow::scroll_y）
+#[derive(Component)]
+pub struct 候选生灵容器;
+
+/// 候选区提示文本标记（正在加载 / 全部已在队伍 / 共 N 只，点击加入）— 同步系统回写
+#[derive(Component)]
+pub struct 候选生灵提示文本;
+
+/// 候选生灵行标记（含实例 id）— 点击加入队伍（Button + 交互按钮；已在队伍的自动隐藏）
+#[derive(Component)]
+pub struct 候选生灵行 {
+    pub 实例id: u64,
+}
+
+// ── v1.2 响应式布局标记（多分辨率断点）──
+
+/// 队伍主体区标记 — 挂在主体区 Node（现匿名 Node）；`队伍页_响应式布局系统` 每帧按窗口宽
+/// 切换其 flex_direction（内容区宽 ≥ 856 → Row 左右分栏；< 856 → Column 上下堆叠）
+#[derive(Component)]
+pub struct 队伍主体区;
+
+/// 队伍槽位区标记 — 挂在左栏 Node；响应式系统更新其 width/min_width
+/// （Row：Percent(40)/Px(360)；Column：Percent(100)/Px(0)）
+#[derive(Component)]
+pub struct 队伍槽位区;
+
+/// 候选生灵区标记 — 挂在右栏 Node；响应式系统更新其 width/min_width
+/// （Row：Percent(60)/Px(480)；Column：Percent(100)/Px(0)）
+#[derive(Component)]
+pub struct 候选生灵区;
+
+// ── v1.4 竖屏抽屉（候选区为主界面 + 槽位区左侧抽屉）──
+
+/// 队伍抽屉遮罩标记 — 全屏半透明（BG_BASE alpha0.6）绝对定位 Node，
+/// GlobalZIndex(200) + FocusPolicy::Block（默认），挂 Button + 交互按钮；
+/// `队伍抽屉_交互系统` 按 Pressed 关闭抽屉（点击遮罩即关）。
+#[derive(Component)]
+pub struct 队伍抽屉遮罩;
+
+/// 队伍抽屉把手标记 — 贴窗口左缘垂直居中的 `>`/`<` 箭头按钮
+/// （Button + 交互按钮；打开态文本切 `<`、关闭态 `>`）；
+/// 竖屏 spawn、横屏 despawn；GlobalZIndex(202)（遮罩 200 之上，始终可点）。
+#[derive(Component)]
+pub struct 队伍抽屉把手;
+
+/// 候选区返回按钮标记 — 竖屏候选区右上角 absolute 小按钮（次按钮样式），
+/// 文本沿用常量 `按钮_返回主页`（`队伍_交互系统` 扁平按钮分支自动匹配跳转）；
+/// 横屏 Visibility::Hidden。抽屉内原「返回主页」按钮保留（不冲突）。
+#[derive(Component)]
+pub struct 候选区返回按钮;
+
+// ── v1.1 候选筛选（左右布局 + 搜索/参数筛选）──
+
+/// 候选筛选搜索锚点 — 筛选区顶部搜索框视觉框（SURFACE_HIGH 底 + BORDER_HIGH 边 + 圆角 2px），
+/// egui `队伍页_egui_搜索框` 按本锚点 GlobalTransform + ComputedNode 每帧对齐绘制 TextEdit
+/// （Transform 查询同源，resize 不错位，满足分辨率铁律）
+#[derive(Component)]
+pub struct 候选筛选搜索锚点;
+
+/// 筛选属相按钮（单选 toggle；`属相: None` = 全部）— `候选筛选_交互系统` 点击切换 Resource，
+/// `候选筛选_选中态同步系统` 每帧回写选中态底色（ACCENT 底 + TEXT_DARK 字 ↔ SURFACE + TEXT_PRIMARY）
+#[derive(Component)]
+pub struct 筛选属相按钮 {
+    pub 属相: Option<属相>,
+}
+
+/// 筛选阶段按钮（单选 toggle；`阶段: None` = 全部）
+#[derive(Component)]
+pub struct 筛选阶段按钮 {
+    pub 阶段: Option<成长阶段>,
+}
+
+/// 筛选成长度按钮（单选 toggle；`区间: None` = 全部；闭区间）
+#[derive(Component)]
+pub struct 筛选成长度按钮 {
+    pub 区间: Option<(u32, u32)>,
+}
+
+/// 清空筛选按钮 — 一键重置关键词 + 三组筛选 + 筛选版本+1
+#[derive(Component)]
+pub struct 清空筛选按钮;
 
 // ═══════════════════════════════════════════
 // T8-1 Phase 3b：PVE 挑战页

@@ -148,11 +148,24 @@ fn 勾选框点击迁移(
 pub fn on_enter_PVE挑战(
     mut commands: Commands,
     网络通道: Res<网络通道>,
-    PVE数据: Res<PVE数据>,
+    mut PVE数据: ResMut<PVE数据>,
     mut PVE状态: ResMut<PVE状态>,
+    会话数据: Res<会话数据>,
     字体句柄: Res<字体句柄>,
 ) {
     PVE状态.请求中 = false;
+    // lead 拍板 1（PVE 默认首发对齐，携行队伍系统规格 §5.2）：队伍页槽位 1 = 首发。
+    // 进入挑战页时若 `首发参战` 尚未显式设置（跨页面保留的选择态），默认取
+    // `会话数据.携行队伍.first()`（队伍非空时），并补入 `选中参战`
+    // （维持「首发 ⊆ 高亮」不变量）；用户仍可在挑战页用勾选框覆盖默认值。
+    if PVE数据.首发参战.is_none() {
+        if let Some(&首发id) = 会话数据.携行队伍.first() {
+            PVE数据.首发参战 = Some(首发id);
+            if !PVE数据.选中参战.contains(&首发id) {
+                PVE数据.选中参战.push(首发id);
+            }
+        }
+    }
     let 字体 = 字体句柄.默认.clone();
     let _ = 网络通道.gui指令发送端.send(GUI指令::请求生灵列表);
 
