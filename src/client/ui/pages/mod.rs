@@ -7,6 +7,16 @@ pub mod creature_detail;
 pub mod team;
 pub mod pve_challenge;
 pub mod battle;
+// Phase 5 overlay
+pub mod overlay_common;
+pub mod register;
+pub mod nickname;
+pub mod player_search;
+pub mod initial_creature;
+pub mod challenge_invite;
+
+// 密码框内嵌眼睛按钮（bevy_ui Node）共享系统 — 登录/注册页均接线
+pub use overlay_common::{眼睛图标同步系统, 眼睛按钮交互系统};
 
 // Re-export 页面 System 函数，供 mod.rs 集中注册
 pub use login::{
@@ -33,3 +43,19 @@ pub use battle::{
     on_enter_战斗中, on_exit_战斗中, 战斗中_数据同步系统, 战斗中_出招面板同步系统,
     战斗中_回合文本同步系统, 战斗中_状态文本同步系统, 战斗中_数值同步系统, 战斗中_交互系统,
 };
+// Phase 5 overlay
+pub use register::{
+    on_enter_注册页, on_exit_注册页, 注册页_状态同步系统, 注册页_错误消息同步系统,
+    注册页_交互系统, 注册页_按钮禁用同步系统, 注册页_卡片尺寸同步系统, 注册页_egui_输入框,
+};
+pub use nickname::{
+    昵称弹窗_管理系统, 昵称弹窗_交互系统,
+    昵称弹窗_按钮禁用同步系统, 昵称弹窗_egui_输入框,
+};
+pub use player_search::{
+    on_enter_玩家搜索, on_exit_玩家搜索, 搜索页_交互系统, 搜索页_挑战按钮系统,
+    搜索页_按钮禁用同步系统, 搜索页_提示同步系统, 搜索页_消息同步系统,
+    搜索页_数据同步系统, 搜索页_卡片尺寸同步系统, 搜索页_egui_输入框,
+};
+pub use initial_creature::{初始生灵_管理系统, 初始生灵_交互系统};
+pub use challenge_invite::{挑战邀请_管理系统, 挑战邀请_交互系统};

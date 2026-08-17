@@ -2,22 +2,26 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{egui, EguiContexts};
 
-use crate::client::gui::登录状态;
+use crate::client::登录状态;
 use crate::client::network_task::GUI指令;
 use crate::common::协议版本;
 use crate::client::ui::components::{
     登录页根, 登录状态文本, 登录错误文本, 邮箱输入锚点, 密码输入锚点, 记住登录锚点, 登录按钮, 登录卡片,
+    登录页注册入口按钮, 眼睛类型,
     交互按钮,
 };
 use crate::client::ui::resources::{字体句柄, 登录页面数据, 登录输入数据, 网络通道};
 use crate::client::ui::theme::*;
 use crate::client::ui::widgets::button::{按钮样式, spawn_扁平按钮, 按钮数据, 常态配色};
+use crate::client::ui::pages::overlay_common::{spawn_眼睛按钮, 眼睛按钮宽};
+
+use super::super::UiPage;
 
 // ═══════════════════════════════════════════
 // 登录页混排布局常量（T6-4 / T6-5 / T6-6）
 //
 // 视觉由 bevy_ui 承载（整张扁平登录卡片），egui 仅绘制文本输入类控件
-// （邮箱输入框 / 密码输入框 / 记住登录 checkbox）。
+// （邮箱输入框 / 密码输入框（眼睛按钮为 bevy_ui Node，egui 只做文字输入层） / 记住登录 checkbox）。
 // T6-5：egui 坐标不再写死 800×600——每帧读取窗口实际尺寸动态计算锚点。
 // T6-6：卡片尺寸随窗口收缩（bevy_ui 与 egui 同源 `登录页_卡片尺寸`）——
 // 窗口小于卡片时两边用同一公式，去掉「clamp 到 0」（bevy flexbox 居中允许溢出到负坐标，
@@ -27,13 +31,14 @@ use crate::client::ui::widgets::button::{按钮样式, spawn_扁平按钮, 按�
 
 /// 登录卡片默认尺寸（窗口足够大时的理想尺寸）
 const 卡片宽: f32 = 400.0;
-const 卡片高: f32 = 360.0;
+/// Phase 5：卡片高 +64（新增「注册新账号」入口按钮 56 + 行距 8）
+const 卡片高: f32 = 424.0;
 /// 卡片距窗口边缘的最小边距（窗口尺寸 - 2×边距 作为卡片收缩上限）
 const 卡片边距: f32 = SPACING_MD; // 16
 /// 卡片收缩下限（窄/矮窗口仍保留可用面积；窗口小于「下限+2×边距」时卡片溢出，
 /// 两图层同源公式仍对齐，仅部分元素越出窗口）
 const 最小卡片宽: f32 = 260.0;
-const 最小卡片高: f32 = 340.0;
+const 最小卡片高: f32 = 404.0;
 /// 输入框锚点高（bevy_ui 预留框高度；egui TextEdit margin 与之匹配）
 const 输入框高: f32 = 32.0;
 /// 记住登录行高（bevy_ui 预留行）
@@ -172,18 +177,22 @@ pub fn on_enter_登录页(
                         },
                         TextColor(TEXT_SECONDARY),
                     ));
-                    // 密码输入框锚点
+                    // 密码输入框锚点（Relative 供眼睛按钮 Absolute 定位；右缘 30px 为眼睛按钮区）
                     card.spawn((
                         密码输入锚点,
                         Node {
                             height: Val::Px(输入框高),
+                            position_type: PositionType::Relative,
                             border: UiRect::all(Val::Px(1.0)),
                             border_radius: BorderRadius::all(Val::Px(BADGE_RADIUS)),
                             ..default()
                         },
                         BackgroundColor(SURFACE_HIGH),
                         BorderColor::all(BORDER_HIGH),
-                    ));
+                    ))
+                    .with_children(|框| {
+                        spawn_眼睛按钮(框, 眼睛类型::登录密码);
+                    });
                     // 记住登录锚点（透明占位行；egui checkbox 对齐绘制）
                     card.spawn((
                         记住登录锚点,
@@ -230,6 +239,20 @@ pub fn on_enter_登录页(
                         },
                         TextColor(DANGER),
                     ));
+                    // Phase 5：「注册新账号」入口（次按钮；点击跳转注册页）
+                    card.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Px(BUTTON_HEIGHT),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|wrap| {
+                        let 按钮 = spawn_扁平按钮(wrap, "注册新账号", &字体, 按钮样式::次按钮, true);
+                        wrap.commands().entity(按钮).insert(登录页注册入口按钮);
+                    });
                 });
         });
 }
@@ -276,41 +299,64 @@ pub fn 登录页_错误消息同步系统(
     }
 }
 
-/// 登录页交互 System — 检测 bevy_ui 扁平登录按钮点击（`登录按钮` + `交互按钮` 标记）触发登录
-/// （登录逻辑自 T6-2 egui 按钮迁出：置登录中 → 发 GUI指令::登录 → 网络桥接处理结果）
+/// 登录页交互 System — 检测 bevy_ui 扁平按钮点击
+/// （登录按钮触发登录；Phase 5 起「注册新账号」入口跳转注册页）
 pub fn 登录页_交互系统(
     mut interaction_query: Query<
         (&Interaction, &Children),
-        (Changed<Interaction>, With<交互按钮>, With<登录按钮>),
+        (Changed<Interaction>, With<交互按钮>),
     >,
+    q_text: Query<&Text>,
     mut 登录页面数据: ResMut<登录页面数据>,
     登录输入数据: Res<登录输入数据>,
     网络通道: Res<网络通道>,
+    mut next_page: ResMut<NextState<UiPage>>,
 ) {
-    for (interaction, _children) in &mut interaction_query {
+    for (interaction, children) in &mut interaction_query {
         if *interaction != Interaction::Pressed {
             continue;
         }
-        // 登录中/已登录（过渡帧）忽略重复点击（按钮禁用态由 登录页_按钮禁用同步系统 同步）
-        if matches!(登录页面数据.登录状态, 登录状态::登录中 | 登录状态::已登录) {
-            continue;
+        for child in children {
+            if let Ok(text) = q_text.get(*child) {
+                match text.0.as_str() {
+                    "注册新账号" => {
+                        next_page.set(UiPage::注册页);
+                        break;
+                    }
+                    "登录" => 处理登录点击(&mut 登录页面数据, &登录输入数据, &网络通道),
+                    _ => {}
+                }
+                break;
+            }
         }
-        // 表单非空校验：空表单点击给出提示（不再依赖 egui 的 可登录 禁用逻辑）
-        if 登录输入数据.邮箱.trim().is_empty() || 登录输入数据.密码.is_empty() {
-            登录页面数据.错误消息 = Some("请输入邮箱和密码".into());
-            return;
-        }
-        // 与 T6-1 自动登录同款指令：置「登录中」→ 发 GUI指令::登录
-        登录页面数据.登录状态 = 登录状态::登录中;
-        登录页面数据.错误消息 = None;
-        let _ = 网络通道.gui指令发送端.send(GUI指令::登录 {
-            邮箱: 登录输入数据.邮箱.clone(),
-            密码: 登录输入数据.密码.clone(),
-            客户端版本: 协议版本::当前版本,
-        });
-        log::info!("已发送手动登录请求: {}", 登录输入数据.邮箱);
         break;
     }
+}
+
+/// 登录点击：置登录中 → 发 GUI指令::登录（表单校验 + 状态机）
+fn 处理登录点击(
+    登录页面数据: &mut 登录页面数据,
+    登录输入数据: &登录输入数据,
+    网络通道: &网络通道,
+) {
+    // 登录中/已登录（过渡帧）忽略重复点击（按钮禁用态由 登录页_按钮禁用同步系统 同步）
+    if matches!(登录页面数据.登录状态, 登录状态::登录中 | 登录状态::已登录) {
+        return;
+    }
+    // 表单非空校验：空表单点击给出提示（不再依赖 egui 的 可登录 禁用逻辑）
+    if 登录输入数据.邮箱.trim().is_empty() || 登录输入数据.密码.is_empty() {
+        登录页面数据.错误消息 = Some("请输入邮箱和密码".into());
+        return;
+    }
+    // 与 T6-1 自动登录同款指令：置「登录中」→ 发 GUI指令::登录
+    登录页面数据.登录状态 = 登录状态::登录中;
+    登录页面数据.错误消息 = None;
+    let _ = 网络通道.gui指令发送端.send(GUI指令::登录 {
+        邮箱: 登录输入数据.邮箱.clone(),
+        密码: 登录输入数据.密码.clone(),
+        客户端版本: 协议版本::当前版本,
+    });
+    log::info!("已发送手动登录请求: {}", 登录输入数据.邮箱);
 }
 
 /// 登录页登录按钮禁用同步 — 按 `登录页面数据.登录状态` 切换禁用态
@@ -351,7 +397,11 @@ pub fn 登录页_按钮禁用同步系统(
 pub fn 登录页_卡片尺寸同步系统(
     q_window: Query<&Window, With<PrimaryWindow>>,
     mut q_card: Query<&mut Node, With<登录卡片>>,
-    mut q_btn: Query<&mut Node, (With<登录按钮>, Without<登录卡片>)>,
+    // 登录按钮 + 注册新账号入口按钮（Phase 5）随卡片收缩同步收窄
+    mut q_btn: Query<
+        &mut Node,
+        (Or<(With<登录按钮>, With<登录页注册入口按钮>)>, Without<登录卡片>),
+    >,
 ) {
     let Ok(窗口) = q_window.single() else {
         return; // 主窗口尚未就绪，下一帧再试
@@ -423,18 +473,21 @@ pub fn 登录页_egui_输入框(
             );
         });
 
-    // 密码输入框（对齐 密码输入锚点；password(true) 掩码，透明底）
+    // 密码输入框（眼睛按钮为 bevy_ui Node，绝对定位在锚点右缘 30px；egui 只做文字输入层）
+    // TextEdit 宽 = 输入框宽 - 眼睛按钮宽，只覆盖输入区；右侧 30px 不被 egui 任何 widget
+    // 覆盖（Area 无背景/交互，TextEdit 只占左段）→ bevy_ui 眼睛按钮可正常接收点击。
     egui::Area::new(egui::Id::new("登录页_密码输入框"))
         .order(egui::Order::Foreground)
         .constrain(false)
         .fixed_pos(egui::pos2(内容横坐标, 密码输入框纵坐标))
         .show(ctx, |ui| {
+            let 显示密码 = 登录输入数据.显示密码;
             ui.add(
                 egui::TextEdit::singleline(&mut 登录输入数据.密码)
-                    .desired_width(输入框宽)
-                    .margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 6 })
+                    .desired_width(输入框宽 - 眼睛按钮宽)
+                    .margin(egui::Margin { left: 10, right: 4, top: 6, bottom: 6 })
                     .frame(false)
-                    .password(true)
+                    .password(!显示密码)
                     .hint_text("请输入密码"),
             );
         });

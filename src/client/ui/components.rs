@@ -64,6 +64,11 @@ pub struct 记住登录锚点;
 #[derive(Component)]
 pub struct 登录按钮;
 
+/// 登录页「注册新账号」入口按钮标记（Phase 5）— 点击跳转注册页；
+/// `登录页_卡片尺寸同步系统` 随卡片收缩同步收窄
+#[derive(Component)]
+pub struct 登录页注册入口按钮;
+
 /// 登录页登录卡片标记 — `登录页_卡片尺寸同步系统` 随窗口尺寸更新卡片 Node 宽高
 /// （T6-6：窗口小于卡片时收缩，与 egui 锚点同源计算，resize/小窗口不错位）
 #[derive(Component)]
@@ -275,6 +280,12 @@ pub struct 战斗中生灵卡 {
 #[derive(Component)]
 pub struct 战斗中怒气文本;
 
+/// 卡内 HP 数值文本标记（"HP 当前/最大"）— `战斗中_数值同步系统` 每帧回写。
+/// P0（HP 平滑）：场地不再每个回合重建后，HP 数值文本须由数值同步系统逐帧刷新，
+/// 否则卡面数值停在上一回合（HP 条补间平滑下降、数值瞬时报权威值）。
+#[derive(Component)]
+pub struct 战斗中HP数值文本;
+
 /// 出招面板容器标记 — `战斗中_出招面板同步系统` 按签名（等待/结束/怒气）重建按钮
 /// （挂在场地下；场地版本重建时随树一并重建）
 #[derive(Component)]
@@ -298,3 +309,166 @@ pub struct 战斗中出招按钮 {
 /// 占位态（无战斗id、无结束信息）= 无操作按钮（战斗中不允许直接返回主页）
 #[derive(Component)]
 pub struct 战斗中操作区;
+
+// ═══════════════════════════════════════════
+// Phase 5 overlay：注册页 / 昵称弹窗 / 玩家搜索页 / 初始生灵弹窗 / PVP 挑战邀请
+// ═══════════════════════════════════════════
+
+// ── 注册页 ──
+#[derive(Component)]
+pub struct 注册页根;
+
+#[derive(Component)]
+pub struct 注册卡片;
+
+#[derive(Component)]
+pub struct 注册邮箱锚点;
+
+#[derive(Component)]
+pub struct 注册密码锚点;
+
+#[derive(Component)]
+pub struct 注册确认密码锚点;
+
+/// 注册页注册按钮标记 — `注册页_交互系统` 检测点击触发注册；
+/// `注册页_按钮禁用同步系统` 按 `注册页面数据.注册中` 切换禁用态与「注册中…」文字
+#[derive(Component)]
+pub struct 注册按钮;
+
+/// 注册页返回登录按钮标记 — 点击回登录页
+#[derive(Component)]
+pub struct 返回登录按钮;
+
+/// 注册状态文本标记 — 同步系统每帧从 `注册页面数据` 回写
+#[derive(Component)]
+pub struct 注册状态文本;
+
+/// 注册错误消息文本标记 — 同步系统每帧从 `注册页面数据.错误消息` 回写（DANGER 红）
+#[derive(Component)]
+pub struct 注册错误文本;
+
+// ── 密码框内嵌眼睛按钮（bevy_ui Node，登录/注册密码框锚点右缘）──
+/// 眼睛按钮类型 — 区分三个密码框实例（登录页密码 / 注册页密码 / 注册页确认密码），
+/// 交互系统与图标同步系统据此路由到对应 Resource 的掩码布尔。
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum 眼睛类型 {
+    登录密码,
+    注册密码,
+    注册确认密码,
+}
+
+/// 密码框内嵌眼睛按钮（bevy_ui Node）— `眼睛按钮交互系统` 按此识别点击切换掩码；
+/// 绝对定位在输入框锚点（`PositionType::Relative`）右缘，`FocusPolicy::Block` 拦截点击。
+#[derive(Component)]
+pub struct 眼睛按钮(pub 眼睛类型);
+
+/// 眼睛按钮睁眼图标（显示密码中 = 眼球圆环 + 瞳孔）— `眼睛图标同步系统` 按掩码布尔切换 Visibility
+#[derive(Component)]
+pub struct 眼睛睁眼图标;
+
+/// 眼睛按钮闭眼图标（掩码中 = 水平线）— `眼睛图标同步系统` 按掩码布尔切换 Visibility
+#[derive(Component)]
+pub struct 眼睛闭眼图标;
+
+// ── 昵称弹窗（全局 overlay）──
+/// 昵称弹窗根标记（spawn 在根级，非页面树下；`昵称弹窗_管理系统` 按 显示弹窗 管理）
+#[derive(Component)]
+pub struct 昵称弹窗根;
+
+/// 昵称输入锚点 — bevy_ui 预留视觉框（SURFACE_HIGH + BORDER_HIGH），egui 昵称 TextEdit 对齐
+#[derive(Component)]
+pub struct 昵称输入锚点;
+
+/// 昵称确认按钮标记 — `昵称弹窗_交互系统` 检测点击触发设置昵称
+#[derive(Component)]
+pub struct 昵称确认按钮;
+
+/// 昵称错误文本标记 — 同步系统每帧从 `昵称弹窗数据.错误消息` 回写（DANGER 红）
+#[derive(Component)]
+pub struct 昵称错误文本;
+
+/// 昵称提示文本标记（首次登录引导文案）
+#[derive(Component)]
+pub struct 昵称提示文本;
+
+// ── 玩家搜索页 ──
+#[derive(Component)]
+pub struct 玩家搜索根;
+
+#[derive(Component)]
+pub struct 搜索卡片;
+
+#[derive(Component)]
+pub struct 搜索输入锚点;
+
+/// 搜索按钮标记 — `搜索页_交互系统` 检测点击触发搜索
+#[derive(Component)]
+pub struct 搜索按钮;
+
+/// 搜索提示文本标记 — 初始/搜索中/空结果/无队伍提示 由 `搜索页_提示同步系统` 每帧回写
+#[derive(Component)]
+pub struct 搜索提示文本;
+
+/// 搜索结果容器标记 — `搜索页_数据同步系统` 按版本在其下重建结果行（scroll_y）
+#[derive(Component)]
+pub struct 搜索结果容器;
+
+/// 搜索结果已渲染数据版本（挂在结果容器上）— 同步系统据此判断是否重建行
+#[derive(Component)]
+pub struct 搜索渲染版本(pub u64);
+
+/// 搜索结果行标记（含 用户id）— `搜索页_交互系统` 按此识别行内按钮
+#[derive(Component)]
+pub struct 搜索行 {
+    pub 用户id: u64,
+}
+
+/// 行内「发起挑战」按钮标记（含 用户id）— `搜索页_交互系统` 按此识别点击发起挑战
+#[derive(Component)]
+pub struct 挑战按钮 {
+    pub 用户id: u64,
+}
+
+/// 搜索消息文本标记（发起挑战结果内联展示）
+#[derive(Component)]
+pub struct 搜索消息文本;
+
+/// 搜索页返回主页按钮标记
+#[derive(Component)]
+pub struct 搜索返回按钮;
+
+// ── 初始生灵选择弹窗（新账号 onboarding）──
+/// 初始生灵弹窗根标记（全局 overlay）
+#[derive(Component)]
+pub struct 初始生灵弹窗根;
+
+/// 初始生灵选项按钮标记（含模板编号）— 点击发送 `GUI指令::选择初始生灵(编号)`
+#[derive(Component)]
+pub struct 初始生灵选项按钮 {
+    pub 模板编号: u32,
+}
+
+/// 初始生灵弹窗提示文本标记（选择中/错误消息）
+#[derive(Component)]
+pub struct 初始生灵提示文本;
+
+// ── PVP 挑战邀请弹窗（接收方）──
+/// 挑战邀请弹窗根标记（全局 overlay）
+#[derive(Component)]
+pub struct 挑战邀请弹窗根;
+
+/// 挑战邀请主体文本标记（「玩家 X 向你发起了 1v1 挑战」）
+#[derive(Component)]
+pub struct 挑战邀请文本;
+
+/// 挑战倒计时文本标记（「剩余 X 秒」；30s 自动失效）
+#[derive(Component)]
+pub struct 挑战倒计时文本;
+
+/// 接受挑战按钮标记
+#[derive(Component)]
+pub struct 接受挑战按钮;
+
+/// 拒绝挑战按钮标记
+#[derive(Component)]
+pub struct 拒绝挑战按钮;

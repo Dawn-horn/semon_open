@@ -15,6 +15,8 @@ pub const 按钮_星域探索: &str = "星域探索";
 // T7-1 Phase 3a：主页入口（生灵列表 / 携行队伍管理）
 pub const 按钮_生灵列表: &str = "生灵列表";
 pub const 按钮_携行队伍: &str = "携行队伍";
+// Phase 5：玩家搜索页入口
+pub const 按钮_玩家搜索: &str = "玩家搜索";
 // T9-7：重连按钮（服务端 `有进行中对局` 时显示；点击重进 战斗中页 恢复对局）
 pub const 按钮_重连: &str = "重连对局";
 
@@ -83,6 +85,8 @@ pub fn on_enter_主页(
             // T7-1 Phase 3a: 生灵列表 / 携行队伍管理 入口
             spawn_扁平按钮(parent, 按钮_生灵列表, &字体, 按钮样式::次按钮, true);
             spawn_扁平按钮(parent, 按钮_携行队伍, &字体, 按钮样式::次按钮, true);
+            // Phase 5: 玩家搜索入口（PVP）
+            spawn_扁平按钮(parent, 按钮_玩家搜索, &字体, 按钮样式::次按钮, true);
 
             // ── PVE 状态栏（文本由 主页_PVE状态同步系统 每帧回写）──
             parent.spawn((
@@ -227,6 +231,8 @@ pub fn 主页_交互系统(
                     按钮_PVE挑战 => next_page.set(UiPage::PVE挑战),
                     按钮_生灵列表 => next_page.set(UiPage::生灵列表),
                     按钮_携行队伍 => next_page.set(UiPage::携行队伍管理),
+                    // Phase 5：玩家搜索页
+                    按钮_玩家搜索 => next_page.set(UiPage::玩家搜索页),
                     // T9-7：重连进行中对局 → 切 战斗中页（快照已由服务端重推、客户端
                     // 经 `会话数据.有进行中对局` 匹配写入 战斗中数据，切页即可展示）
                     按钮_重连 => next_page.set(UiPage::战斗中页),

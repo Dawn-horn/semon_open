@@ -1,9 +1,10 @@
 use bevy::prelude::*;
 
 use crate::client::network_task::GUI指令;
+use crate::client::ui::animation::{spawn_转场遮罩, 实况播放器, 转场方向, 转场遮罩};
 use crate::client::ui::components::{
     交互按钮, 战斗中出招按钮, 战斗中出招面板, 战斗中出招面板签名, 战斗中操作区, 战斗中根, 战斗中场地,
-    战斗中渲染版本, 战斗中回合文本, 战斗中状态文本, 战斗中生灵卡, 战斗中怒气文本,
+    战斗中渲染版本, 战斗中回合文本, 战斗中状态文本, 战斗中生灵卡, 战斗中怒气文本, 战斗中HP数值文本,
 };
 use crate::client::ui::resources::{字体句柄, 技巧缓存, 战斗结束信息, 战斗中数据, 网络通道};
 use crate::client::ui::theme::*;
@@ -25,6 +26,9 @@ const 战场最大宽度: f32 = 760.0;
 /// 战场区（`战斗中场地`）与 操作区（`战斗中操作区`）均为「渲染版本驱动」重建区：
 /// 二者挂 `战斗中渲染版本(u64::MAX)` 保证首次进入必重建（数据可能已由网络桥接在切页前回填）；
 /// 回合文本/状态文本位于两区外，由逐帧同步系统回写。
+///
+/// 阶段 1 动画：状态文本实体挂 `实况播放器`（实况事件滚动）；进入时 spawn 全屏
+/// 淡入转场遮罩（alpha 1 → 0，根级实体，GlobalZIndex 置顶、不拦截交互）。
 pub fn on_enter_战斗中(
     mut commands: Commands,
     战斗中数据: Res<战斗中数据>,
@@ -69,8 +73,10 @@ pub fn on_enter_战斗中(
                 TextColor(TEXT_SECONDARY),
             ));
             // 状态文本（NPC 行动 / 实况播报 / 等待 NPC 行动 / 结束信息；场地外稳定节点，逐帧回写）
+            // 阶段 1：挂 `实况播放器` 供实况事件逐条滚动
             parent.spawn((
                 战斗中状态文本,
+                实况播放器::default(),
                 Text::new(状态文案(&战斗中数据)),
                 TextFont {
                     font: 字体.clone(),
@@ -106,25 +112,77 @@ pub fn on_enter_战斗中(
                 },
             ));
         });
+
+    // 阶段 1 转场：进入 fade-in（全屏黑幕 alpha 1 → 0，根级实体；转场期间不拦截按钮）
+    spawn_转场遮罩(&mut commands, 转场方向::淡入, 0.25, None);
 }
 
-/// 战斗中页数据同步 System — `战斗中数据.版本` 变化时重建 战场区 + 操作区
+/// 战斗场地期望在场身份（纯逻辑，单测覆盖）— 排序后的 (我方, 实例id) 列表
 ///
-/// 首次进入（版本标记 = u64::MAX）与每次 回合结算/战斗结束 后重建：
+/// - 战斗进行中且双方在场 → `[(false, 敌方实例id), (true, 我方实例id)]`（`false < true` 排序）；
+/// - 结束态 / 数据未齐（任一方不在场）→ 空。
+fn 战斗期望身份(
+    结束: bool,
+    我方: Option<&战斗生灵快照>,
+    敌方: Option<&战斗生灵快照>,
+) -> Vec<(bool, u64)> {
+    if 结束 {
+        return Vec::new();
+    }
+    let (Some(我方), Some(敌方)) = (我方, 敌方) else {
+        return Vec::new();
+    };
+    let mut 身份 = vec![(false, 敌方.实例id), (true, 我方.实例id)];
+    身份.sort_unstable();
+    身份
+}
+
+/// 战斗场地是否需重建（纯逻辑，单测覆盖）
+///
+/// P0（HP 平滑）核心判定：按「内容」而非「版本号」。原实现按 `战斗中数据.版本`
+/// （每次回合结算 +1）重建整个场地，HP 条每次在权威终值重建 → bevy_tweening 补间
+/// 永远无法跨回合播放（观感「受击后瞬移」）。本判定仅当内容确需刷新时重建：
+/// - 结束态且场地仍有卡 → 清卡换结束视图（已换过则幂等不重建）；
+/// - 场地完全为空 → 初始/数据未到占位；
+/// - 战斗进行中且期望身份 ≠ 当前卡身份 → 换场/首次数据到达/占位补齐。
+/// 纯数值变化（HP/怒气，版本 bump 但身份不变）→ 不重建，由 数值同步系统 逐帧回写、
+/// `Hp条更新系统` 补间平滑下降。
+fn 战斗场地需重建(
+    结束: bool,
+    期望身份: &[(bool, u64)],
+    当前身份: &[(bool, u64)],
+    场地为空: bool,
+) -> bool {
+    (结束 && !当前身份.is_empty()) || 场地为空 || (!结束 && 期望身份 != 当前身份)
+}
+
+/// 战斗中页数据同步 System — 场地/操作区内容按需重建
+///
+/// 首次进入（场地空）与 换场/数据到达/战斗结束 时重建：
 /// - 战斗进行中：双方在场行 + 出招面板（`战斗中出招面板`，内容由 `战斗中_出招面板同步系统` 构建）；
 /// - 战斗结束：结束视图（胜利/战败 + 经验/能源/掉落），操作区仅保留「返回主页」；
 /// - 无战斗数据（桥接切页但数据未到）：占位提示，操作区无按钮（防死按钮）。
+///
+/// P0（HP 平滑）：重建判定由「版本号」改为「内容」（`战斗场地需重建`）。同一对生灵
+/// 的回合结算只更新 HP/怒气（数值同步系统逐帧回写 + Hp条更新系统补间），不重建场地。
 pub fn 战斗中_数据同步系统(
     mut commands: Commands,
     战斗中数据: Res<战斗中数据>,
     字体句柄: Res<字体句柄>,
     q_场地: Query<(Entity, &战斗中渲染版本), With<战斗中场地>>,
     q_操作区: Query<(Entity, &战斗中渲染版本), With<战斗中操作区>>,
+    q_卡: Query<&战斗中生灵卡>,
+    q_场地子: Query<&Children, With<战斗中场地>>,
 ) {
-    let (Ok((场地, 场地版本)), Ok((操作区, 操作区版本))) = (q_场地.single(), q_操作区.single()) else {
+    let (Ok((场地, _场地版本)), Ok((操作区, _操作区版本))) = (q_场地.single(), q_操作区.single()) else {
         return;
     };
-    if 场地版本.0 == 战斗中数据.版本 && 操作区版本.0 == 战斗中数据.版本 {
+    let 结束 = 战斗中数据.结束信息.is_some();
+    let 期望身份 = 战斗期望身份(结束, 战斗中数据.我方在场.as_ref(), 战斗中数据.敌方在场.as_ref());
+    let mut 当前身份: Vec<(bool, u64)> = q_卡.iter().map(|卡| (卡.我方, 卡.实例id)).collect();
+    当前身份.sort_unstable();
+    let 场地为空 = q_场地子.get(场地).map(|c| c.is_empty()).unwrap_or(true);
+    if !战斗场地需重建(结束, &期望身份, &当前身份, 场地为空) {
         return;
     }
     // 清空旧内容（despawn_children 级联子树）
@@ -392,12 +450,20 @@ pub fn 战斗中_回合文本同步系统(
 }
 
 /// 状态文本同步 System — 每帧从 `战斗中数据` 汇总状态（NPC 行动 / 实况播报 / 结束信息）
+///
+/// 阶段 1：实况事件逐条滚动播放中（`实况播放器` 序列非空且未播完）由 `实况播放系统`
+/// 驱动文本，本系统跳过常规文案；播完交还。
 pub fn 战斗中_状态文本同步系统(
     战斗中数据: Res<战斗中数据>,
-    mut q_状态: Query<&mut Text, With<战斗中状态文本>>,
+    mut q_状态: Query<(&mut Text, Option<&实况播放器>), With<战斗中状态文本>>,
 ) {
-    let 文案 = 状态文案(&战斗中数据);
-    for mut text in &mut q_状态 {
+    for (mut text, 播放器) in &mut q_状态 {
+        if let Some(播放器) = 播放器 {
+            if !播放器.摘要序列.is_empty() && !播放器.播完 {
+                continue;
+            }
+        }
+        let 文案 = 状态文案(&战斗中数据);
         if text.0 != 文案 {
             text.0 = 文案.clone();
         }
@@ -407,13 +473,16 @@ pub fn 战斗中_状态文本同步系统(
 /// 数值同步 System — 每帧将 战斗中数据 的 HP/怒气 回写至已生成的卡片
 ///
 /// 我方/敌方卡按 `战斗中生灵卡.我方` 定位对应快照；HP 条通过 `Hp条数据`
-/// （`Hp条更新系统` 侦测变化后刷新 fill）驱动，怒气文本直接回写。
+/// （`Hp条更新系统` 侦测变化后刷新 fill）驱动，怒气文本与 HP 数值文本直接回写。
 /// 实况同步（`战斗中数据.应用实况`）修改在场快照 HP/怒气后，本系统下帧生效。
+///
+/// P0（HP 平滑）：场地不再每个回合重建后，HP 数值文本（"HP 当前/最大"）也由本系统
+/// 逐帧回写（数值即时权威值，条由补间平滑），避免卡面数值停在上一回合。
 pub fn 战斗中_数值同步系统(
     战斗中数据: Res<战斗中数据>,
     mut q_卡: Query<(&战斗中生灵卡, &Children)>,
     mut q_hp: Query<&mut Hp条数据>,
-    mut q_怒气: Query<&mut Text, With<战斗中怒气文本>>,
+    mut q_数值文本: Query<(&mut Text, Option<&战斗中怒气文本>, Option<&战斗中HP数值文本>)>,
 ) {
     for (卡, children) in &mut q_卡 {
         let 在场 = if 卡.我方 {
@@ -433,10 +502,17 @@ pub fn 战斗中_数值同步系统(
                     hp.最大 = 最大;
                 }
             }
-            if let Ok(mut text) = q_怒气.get_mut(*child) {
-                let 文案 = format!("怒气 {}", 在场.当前怒气值);
-                if text.0 != 文案 {
-                    text.0 = 文案;
+            if let Ok((mut text, 怒气标记, hp数值标记)) = q_数值文本.get_mut(*child) {
+                if 怒气标记.is_some() {
+                    let 文案 = format!("怒气 {}", 在场.当前怒气值);
+                    if text.0 != 文案 {
+                        text.0 = 文案;
+                    }
+                } else if hp数值标记.is_some() {
+                    let 文案 = format!("HP {}/{}", 在场.当前生命值, 在场.最大生命值);
+                    if text.0 != 文案 {
+                        text.0 = 文案;
+                    }
                 }
             }
         }
@@ -449,12 +525,13 @@ pub fn 战斗中_数值同步系统(
 /// `提交出招请求{战斗id, 行动: 使用技巧{技巧id}}` 并置 `出招等待中`（防重复点击，
 /// 直到收到 回合结算 / 出招失败 才复位）；禁用态按钮无 `交互按钮` 标记，不会进入本查询。
 pub fn 战斗中_交互系统(
+    mut commands: Commands,
     mut q_按钮: Query<(Entity, &Interaction, &Children), (Changed<Interaction>, With<交互按钮>)>,
     q_出招: Query<&战斗中出招按钮>,
     q_text: Query<&Text>,
+    q_遮罩: Query<Entity, With<转场遮罩>>,
     mut 战斗中数据: ResMut<战斗中数据>,
     网络通道: Res<网络通道>,
-    mut next_page: ResMut<NextState<UiPage>>,
 ) {
     for (entity, interaction, children) in &mut q_按钮 {
         if *interaction != Interaction::Pressed {
@@ -481,6 +558,9 @@ pub fn 战斗中_交互系统(
                             行动: 战斗行动::使用技巧 { 技巧id: 出招.技巧id },
                         }));
                     战斗中数据.出招等待中 = true;
+                    // 记录出招时刻的数据版本：`提交出招结果(成功)` 到达时若版本已推进
+                    // （回合结算已应用），不得重新置 出招等待中（P0 死锁修复，见 ui/mod.rs）。
+                    战斗中数据.出招时版本 = Some(战斗中数据.版本);
                 }
             }
             continue;
@@ -501,7 +581,14 @@ pub fn 战斗中_交互系统(
                             }
                         }
                     }
-                    按钮_返回主页 => next_page.set(UiPage::主页),
+                    按钮_返回主页 => {
+                        // 阶段 1 转场：淡出黑幕（alpha 0 → 1）盖满后由 `转场遮罩系统` 切回主页。
+                        // 先清掉既有遮罩（如进入 fade-in 未完成），防叠层；转场期间不拦截交互。
+                        for 旧遮罩 in &q_遮罩 {
+                            commands.entity(旧遮罩).despawn();
+                        }
+                        spawn_转场遮罩(&mut commands, 转场方向::淡出, 0.3, Some(UiPage::主页));
+                    }
                     _ => {}
                 }
                 break;
@@ -520,6 +607,7 @@ pub fn 战斗中_交互系统(
 pub fn on_exit_战斗中(
     mut commands: Commands,
     q_root: Query<Entity, With<战斗中根>>,
+    q_遮罩: Query<Entity, With<转场遮罩>>,
     mut 战斗中数据: ResMut<战斗中数据>,
     mut PVE状态: ResMut<crate::client::ui::resources::PVE状态>,
     网络通道: Res<网络通道>,
@@ -537,6 +625,11 @@ pub fn on_exit_战斗中(
     // 主页 PVE 状态栏不再展示已离开战斗的进行中/结束文案
     PVE状态.状态文本 = String::new();
     for entity in &q_root {
+        commands.entity(entity).despawn();
+    }
+    // 清理残留转场遮罩（进入 fade-in 未完成即离开页面；淡出遮罩已完成并自我 despawn，
+    // 此处查询不到，不重复 despawn）
+    for entity in &q_遮罩 {
         commands.entity(entity).despawn();
     }
 }
@@ -590,6 +683,7 @@ fn spawn_战斗生灵卡(
             // HP 条（宽度 = 卡内容区 100%；fill 我方绿 / 敌方红，低血切 DANGER_FILL）
             spawn_hp条(card, Val::Percent(100.0), 快照.当前生命值 as f32, 快照.最大生命值 as f32, 我方);
             card.spawn((
+                战斗中HP数值文本,
                 Text::new(format!("HP {}/{}", 快照.当前生命值, 快照.最大生命值)),
                 TextFont {
                     font: 字体.clone(),
@@ -786,6 +880,7 @@ fn 胜败文案(胜利: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::ui::resources::{伤害记录, 回合伤害摘要};
     use crate::common::types::{
         临时属性修正, 属相, 战斗结束原因, 战斗实况快照, 技巧结算结果, 回合结算结果,
         PVE战斗结束推送,
@@ -879,6 +974,92 @@ mod tests {
             获得能源: Some(能源),
             掉落物品: Some(掉落),
         }
+    }
+
+    /// 带伤害的回合结算（用于 `回合伤害摘要` 提取测试）
+    #[allow(clippy::too_many_arguments)]
+    fn 带伤害结算(
+        战斗id: u64,
+        回合数: u32,
+        先手方实例id: u64,
+        先手伤害: u32,
+        先手超常: bool,
+        后手: Option<(u64, u32, bool)>, // (使用方实例id, 伤害, 超常发挥)
+        甲实例id: u64,
+        乙实例id: u64,
+    ) -> 回合结算结果 {
+        let 先手结算 = 技巧结算结果 {
+            使用方实例id: 先手方实例id,
+            伤害: 先手伤害,
+            超常发挥: 先手超常,
+            ..空技巧结算()
+        };
+        let 后手结算 = 后手.map(|(id, 伤害, 超常)| 技巧结算结果 {
+            使用方实例id: id,
+            伤害,
+            超常发挥: 超常,
+            ..空技巧结算()
+        });
+        回合结算结果 {
+            战斗id,
+            回合数,
+            先手方实例id,
+            先手结算,
+            后手结算,
+            回合结束状态: Vec::new(),
+            双方快照: (快照(甲实例id, 100), 快照(乙实例id, 100)),
+            实况快照列表: Vec::new(),
+            npc行动理由: None,
+        }
+    }
+
+    // ── 阶段 1 动画：回合伤害摘要（伤害数字产出数据源）──
+
+    #[test]
+    fn 回合伤害摘要_先后手归属正确() {
+        // 甲方实例id=1 = 我方；先手=我方打 42，后手=敌方打 67
+        let 摘要 = 回合伤害摘要::从结算(&带伤害结算(9001, 2, 1, 42, false, Some((2, 67, false)), 1, 2));
+        assert_eq!(摘要.战斗id, 9001);
+        assert_eq!(摘要.回合数, 2);
+        assert_eq!(摘要.伤害记录.len(), 2);
+        assert_eq!(摘要.伤害记录[0], 伤害记录 { 我方: true, 伤害: 42, 超常发挥: false });
+        assert_eq!(摘要.伤害记录[1], 伤害记录 { 我方: false, 伤害: 67, 超常发挥: false });
+    }
+
+    #[test]
+    fn 回合伤害摘要_先手秒杀后手None() {
+        // 后手 None（先手秒杀）→ 仅 1 条记录
+        let 摘要 = 回合伤害摘要::从结算(&带伤害结算(9001, 3, 2, 99, false, None, 1, 2));
+        assert_eq!(摘要.伤害记录.len(), 1);
+        // 先手=敌方(2) → 我方=false
+        assert_eq!(摘要.伤害记录[0], 伤害记录 { 我方: false, 伤害: 99, 超常发挥: false });
+    }
+
+    #[test]
+    fn 回合伤害摘要_伤害0不产出记录() {
+        let 摘要 = 回合伤害摘要::从结算(&带伤害结算(9001, 1, 1, 0, false, Some((2, 0, false)), 1, 2));
+        assert!(摘要.伤害记录.is_empty(), "伤害为 0 不应产出伤害数字记录");
+    }
+
+    #[test]
+    fn 回合伤害摘要_超常发挥标记() {
+        let 摘要 = 回合伤害摘要::从结算(&带伤害结算(9001, 4, 1, 85, true, None, 1, 2));
+        assert_eq!(摘要.伤害记录.len(), 1);
+        assert!(摘要.伤害记录[0].超常发挥);
+        assert_eq!(摘要.伤害记录[0].伤害, 85);
+    }
+
+    #[test]
+    fn 应用回合结算_填充最近回合摘要() {
+        let mut 数据 = 战斗中数据::default();
+        数据.应用回合结算(&带伤害结算(9001, 2, 1, 42, false, Some((2, 67, false)), 1, 2));
+        let 摘要 = 数据.最近回合摘要.as_ref().expect("应用回合结算应填充最近回合摘要");
+        assert_eq!(摘要.战斗id, 9001);
+        assert_eq!(摘要.回合数, 2);
+        assert_eq!(摘要.伤害记录.len(), 2);
+        // 重置清空
+        数据.重置();
+        assert!(数据.最近回合摘要.is_none());
     }
 
     /// 协议序：回合0快照（战斗状态推送）先于 发起PVE挑战响应 到达
@@ -1119,5 +1300,62 @@ mod tests {
         数据.重置();
         assert_eq!(数据.放弃中战斗id, None);
         assert_eq!(数据.战斗id, None);
+    }
+
+    // ── P0（HP 平滑）：战斗场地按需重建判定 ──
+
+    /// 核心修复：同一对生灵的回合结算（HP/怒气变化、版本 bump）不应重建场地 ——
+    /// 只有不重建，HP 条实体才会保留、`Hp条更新系统` 补间才能跨回合平滑播放。
+    #[test]
+    fn 战斗场地需重建_纯数值变化不重建() {
+        // 战斗进行中（非结束）、双方在场身份不变、场地非空 → 不重建
+        let 期望 = 战斗期望身份(false, Some(&快照(1, 60)), Some(&快照(2, 40)));
+        let 当前 = vec![(false, 2), (true, 1)]; // 场地现有卡（同身份）
+        assert_eq!(期望, 当前);
+        assert!(!战斗场地需重建(false, &期望, &当前, false));
+    }
+
+    /// 结束态且场地仍有卡 → 重建（清卡换结束视图）；已换过（无卡）→ 幂等不重建
+    #[test]
+    fn 战斗场地需重建_结束态重建且幂等() {
+        let 期望 = vec![]; // 结束态期望身份为空
+        let 当前 = vec![(false, 2), (true, 1)]; // 场地还有卡
+        assert!(战斗场地需重建(true, &期望, &当前, false));
+        // 已重建为结束视图（无卡）→ 不重复重建（防每帧重建闪烁）
+        assert!(!战斗场地需重建(true, &期望, &vec![], false));
+    }
+
+    /// 换场（在场生灵实例id 变化）→ 重建
+    #[test]
+    fn 战斗场地需重建_换场重建() {
+        let 期望 = 战斗期望身份(false, Some(&快照(1, 100)), Some(&快照(9, 100)));
+        let 当前 = vec![(false, 2), (true, 1)]; // 旧敌方实例id=2，新=9
+        assert!(战斗场地需重建(false, &期望, &当前, false));
+    }
+
+    /// 首次数据到达（期望非空 vs 场地无卡）→ 重建；场地空 → 重建（占位/初始）
+    #[test]
+    fn 战斗场地需重建_首次数据与空场地() {
+        // 数据已到但场地尚无卡 → 重建（补齐卡）
+        let 期望 = 战斗期望身份(false, Some(&快照(1, 100)), Some(&快照(2, 100)));
+        assert!(战斗场地需重建(false, &期望, &vec![], false));
+        // 场地完全为空（数据未到占位）→ 重建
+        assert!(战斗场地需重建(false, &vec![], &vec![], true));
+        // 占位态（数据未到、场地已有占位内容非空）→ 不重建
+        assert!(!战斗场地需重建(false, &vec![], &vec![], false));
+    }
+
+    /// 期望身份：结束/数据未齐 → 空；双方在场 → 排序后的 (false 敌方, true 我方)
+    #[test]
+    fn 战斗期望身份_结束与数据未齐为空() {
+        assert_eq!(战斗期望身份(true, Some(&快照(1, 100)), Some(&快照(2, 100))), vec![]);
+        // 我方数据未到 → 空（占位态）
+        assert_eq!(战斗期望身份(false, None, Some(&快照(2, 100))), vec![]);
+        assert_eq!(战斗期望身份(false, Some(&快照(1, 100)), None), vec![]);
+        // 双方在场 → 敌方(false) 在前、我方(true) 在后（排序稳定）
+        assert_eq!(
+            战斗期望身份(false, Some(&快照(1, 100)), Some(&快照(2, 100))),
+            vec![(false, 2), (true, 1)]
+        );
     }
 }

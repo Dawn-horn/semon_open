@@ -1138,4 +1138,126 @@ mod tests {
         }
         assert!(rx.try_recv().is_err(), "不应再有其他事件");
     }
+
+    // ── 熔断器测试（自旧 gui.rs tests 迁移，2026-08-16 旧 GUI 清理）──────────
+    // 原位于 src/client/gui.rs tests；gui.rs 删除后保留高价值测试，归属 network_task 熔断器本体。
+
+    #[test]
+    fn test_circuit_breaker_initial_state() {
+        let cb = 熔断器::新建(3, Duration::from_secs(30));
+        assert_eq!(cb.状态, 熔断状态::关闭);
+        assert_eq!(cb.连续失败次数, 0);
+    }
+
+    #[test]
+    fn test_circuit_breaker_blocks_during_cooldown() {
+        let mut cb = 熔断器::新建(2, Duration::from_secs(60));
+        cb.记录失败();
+        cb.记录失败(); // 达到阈值，进入开启
+        assert!(matches!(cb.状态, 熔断状态::开启 { .. }));
+        // 冷却期内不允许连接
+        assert!(!cb.允许连接());
+    }
+
+    // Feature: basic-communication, Property 9: 失败计数器行为（Validates: Requirements 7.1）
+    proptest! {
+        #[test]
+        fn prop_failure_counter(
+            失败次数 in 0u32..5u32,
+        ) {
+            let 阈值 = 10u32; // 设置高阈值，避免触发熔断
+            let mut cb = 熔断器::新建(阈值, Duration::from_secs(30));
+
+            // 记录若干次失败
+            for _ in 0..失败次数 {
+                cb.记录失败();
+            }
+            prop_assert_eq!(cb.连续失败次数, 失败次数);
+
+            // 记录成功后计数归零
+            cb.记录成功();
+            prop_assert_eq!(cb.连续失败次数, 0);
+            prop_assert!(matches!(cb.状态, 熔断状态::关闭), "成功后应回到关闭状态");
+        }
+    }
+
+    // Feature: basic-communication, Property 10: 熔断开启状态（Validates: Requirements 7.2, 7.3）
+    proptest! {
+        #[test]
+        fn prop_circuit_breaker_open(
+            阈值 in 1u32..=10u32,
+        ) {
+            let mut cb = 熔断器::新建(阈值, Duration::from_secs(60));
+
+            // 记录 阈值-1 次失败，不应触发熔断
+            for _ in 0..(阈值 - 1) {
+                cb.记录失败();
+            }
+            prop_assert!(matches!(cb.状态, 熔断状态::关闭), "未达阈值时应为关闭状态");
+            prop_assert!(cb.允许连接(), "未达阈值时应允许连接");
+
+            // 第 阈值 次失败，触发熔断
+            cb.记录失败();
+            prop_assert!(matches!(cb.状态, 熔断状态::开启 { .. }), "达到阈值后应进入开启状态");
+            // 冷却期内不允许连接（冷却时长 60s，不会立即到期）
+            prop_assert!(!cb.允许连接(), "熔断开启时应禁止连接");
+        }
+    }
+
+    // Feature: basic-communication, Property 11: 冷却到期进入半开（Validates: Requirements 7.4）
+    proptest! {
+        #[test]
+        fn prop_circuit_breaker_half_open(
+            阈值 in 1u32..=5u32,
+        ) {
+            // 使用极短冷却时长（0秒），触发熔断后立即到期
+            let mut cb = 熔断器::新建(阈值, Duration::from_secs(0));
+
+            for _ in 0..阈值 {
+                cb.记录失败();
+            }
+            prop_assert!(matches!(cb.状态, 熔断状态::开启 { .. }), "触发熔断后应为开启状态");
+
+            // 冷却时长为 0，调用 允许连接() 应立即转为半开并返回 true
+            let 允许 = cb.允许连接();
+            prop_assert!(matches!(cb.状态, 熔断状态::半开), "冷却到期后应进入半开状态");
+            prop_assert!(允许, "冷却到期后应允许连接（半开状态）");
+        }
+    }
+
+    // Feature: basic-communication, Property 12: 半开状态转换（Validates: Requirements 7.5, 7.6）
+    proptest! {
+        #[test]
+        fn prop_half_open_transitions(
+            成功 in any::<bool>(),
+        ) {
+            let mut cb = 熔断器::新建(1, Duration::from_secs(0));
+            // 触发熔断并等待冷却到期进入半开
+            cb.记录失败();
+            cb.允许连接(); // 转为半开
+            prop_assert!(matches!(cb.状态, 熔断状态::半开), "应进入半开状态");
+
+            if 成功 {
+                cb.记录成功();
+                prop_assert!(matches!(cb.状态, 熔断状态::关闭), "半开成功后应回到关闭");
+                prop_assert_eq!(cb.连续失败次数, 0);
+            } else {
+                cb.记录失败();
+                prop_assert!(matches!(cb.状态, 熔断状态::开启 { .. }), "半开失败后应重新开启");
+            }
+        }
+    }
+
+    // Feature: basic-communication, Property 13: 熔断参数可配置（Validates: Requirements 7.7）
+    proptest! {
+        #[test]
+        fn prop_circuit_breaker_config(
+            阈值 in 1u32..=20u32,
+            冷却秒数 in 1u64..=300u64,
+        ) {
+            let cb = 熔断器::新建(阈值, Duration::from_secs(冷却秒数));
+            prop_assert_eq!(cb.阈值, 阈值);
+            prop_assert_eq!(cb.冷却时长, Duration::from_secs(冷却秒数));
+        }
+    }
 }

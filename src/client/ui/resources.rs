@@ -1,4 +1,4 @@
-use crate::client::gui::登录状态;
+use crate::client::登录状态;
 use crate::client::network_task::{GUI指令, 网络事件};
 use crate::common::creature::字符串转属相;
 use crate::common::types::{
@@ -95,6 +95,59 @@ pub struct 战斗结束信息 {
     pub 掉落物品: Vec<u32>,
 }
 
+/// 单条伤害记录（动画系统消费：伤害数字归属/文案）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct 伤害记录 {
+    /// true = 我方（甲方=玩家）受到/造成的记录；决定挂在哪张生灵卡下
+    pub 我方: bool,
+    /// 伤害量（协议 u32）
+    pub 伤害: u32,
+    /// 是否超常发挥（红字 + 大字号）
+    pub 超常发挥: bool,
+}
+
+/// 最近一次回合结算的伤害摘要（动画系统消费：伤害数字产出）
+///
+/// 由 `战斗中数据.应用回合结算` 填充；`伤害数字产出系统` 以 (战斗id, 回合数)
+/// 指纹去重，避免页面重建后重复产出。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct 回合伤害摘要 {
+    pub 战斗id: u64,
+    pub 回合数: u32,
+    /// 先后手伤害记录（伤害 > 0 才产出数字）
+    pub 伤害记录: Vec<伤害记录>,
+}
+
+impl 回合伤害摘要 {
+    /// 从回合结算提取伤害摘要：先后手各一条（`先手结算` 非 Option，`后手结算` 可为 None）
+    pub fn 从结算(结算: &回合结算结果) -> Self {
+        let 我方实例id = 结算.双方快照.0.实例id;
+        let mut 伤害记录 = Vec::new();
+        let 先手 = &结算.先手结算;
+        if 先手.伤害 > 0 {
+            伤害记录.push(伤害记录 {
+                我方: 结算.先手方实例id == 我方实例id,
+                伤害: 先手.伤害,
+                超常发挥: 先手.超常发挥,
+            });
+        }
+        if let Some(后手) = &结算.后手结算 {
+            if 后手.伤害 > 0 {
+                伤害记录.push(伤害记录 {
+                    我方: 后手.使用方实例id == 我方实例id,
+                    伤害: 后手.伤害,
+                    超常发挥: 后手.超常发挥,
+                });
+            }
+        }
+        Self {
+            战斗id: 结算.战斗id,
+            回合数: 结算.回合数,
+            伤害记录,
+        }
+    }
+}
+
 /// 战斗中页数据 — 由网络桥接系统从 PVE 战斗消息流回填（T9-1 战斗中页骨架 + 战斗桥接）
 ///
 /// 数据来源与服务端协议（battle_core.rs / npc_battle_core.rs）对应：
@@ -124,6 +177,11 @@ pub struct 战斗中数据 {
     pub 结束信息: Option<战斗结束信息>,
     /// 出招等待中 — 点击出招按钮后置 true（防重复点击），收到回合结算/出招失败后复位
     pub 出招等待中: bool,
+    /// 出招时数据版本 — 点击出招按钮瞬间记录（版本 = 最近一次回合结算后的值）。
+    /// 收到 `提交出招结果(成功)` 时据此判断回合结算是否已到达：版本已推进 = 结算已应用
+    /// （出招等待已被复位）→ 不得重新置 true，否则 PVE 下卡「等待 NPC 行动」死锁
+    /// （服务端在返回出招响应**之前**已推送结算，见 ui/mod.rs `提交出招结果` 分支注释）。
+    pub 出招时版本: Option<u64>,
     /// 放弃中战斗 id — 点击「放弃战斗」按钮后置位（防重复点击 + ack 关联）；
     /// 收到 `放弃战斗响应` / `PVE战斗结束` / `重置` 后清除。
     ///
@@ -132,6 +190,8 @@ pub struct 战斗中数据 {
     pub 放弃中战斗id: Option<u64>,
     /// 数据版本 — 回合结算/战斗结束 +1，战斗中页同步系统据此重建场地
     pub 版本: u64,
+    /// 最近一次回合结算的伤害摘要（动画系统消费：伤害数字产出；`应用回合结算` 填充）
+    pub 最近回合摘要: Option<回合伤害摘要>,
 }
 
 impl 战斗中数据 {
@@ -154,6 +214,8 @@ impl 战斗中数据 {
         // （防御：放弃/结束后返回主页再开新战，旧 `PVE战斗结束` 不得污染新战斗的结束态展示）
         self.出招等待中 = false;
         self.结束信息 = None;
+        // 阶段 1 动画：保留本回合伤害摘要（伤害数字产出系统消费）
+        self.最近回合摘要 = Some(回合伤害摘要::从结算(结算));
         self.版本 = self.版本.wrapping_add(1);
     }
 
@@ -202,6 +264,8 @@ pub struct 登录输入数据 {
     pub 邮箱: String,
     pub 密码: String,
     pub 记住登录: bool,
+    /// 密码掩码开关（眼睛按钮语义，与注册页共享 helper）：true = 明文显示中（睁眼图标）
+    pub 显示密码: bool,
 }
 
 /// 登录页 UI 状态（错误消息等）
@@ -452,4 +516,81 @@ pub fn 加载技巧缓存(路径: &str) -> 技巧缓存 {
     }
     log::info!("已加载 {} 个技巧定义", 缓存.技巧.len());
     缓存
+}
+
+// ═══════════════════════════════════════════
+// Phase 5 overlay：注册页 / 昵称弹窗 / 玩家搜索页 / 初始生灵弹窗 / PVP 挑战邀请
+// ═══════════════════════════════════════════
+
+/// 注册页表单与提交状态（Phase 5；字段口径对齐旧 gui.rs 注册页字段）
+#[derive(Resource, Default)]
+pub struct 注册页面数据 {
+    pub 邮箱: String,
+    pub 密码: String,
+    pub 确认密码: String,
+    /// 注册请求在途（防重复提交；按钮禁用 + 「注册中…」）
+    pub 注册中: bool,
+    /// 内联错误消息（客户端校验失败 / 服务端注册失败原因；DANGER 红字展示）
+    pub 错误消息: Option<String>,
+    /// 密码掩码开关（眼睛按钮语义，HTML 主流密码组件）：true = 明文显示中（睁眼图标）
+    pub 显示密码: bool,
+    /// 确认密码掩码开关（眼睛按钮语义）：true = 明文显示中（睁眼图标）
+    pub 确认显示密码: bool,
+}
+
+/// 昵称弹窗状态（全局 overlay；登录成功且用户信息昵称为空时强制触发）
+#[derive(Resource, Default)]
+pub struct 昵称弹窗数据 {
+    /// 是否显示弹窗（触发检测系统置 true；昵称设置成功 / 断线 / 退出登录置 false）
+    pub 显示弹窗: bool,
+    /// 昵称输入（egui TextEdit 直接读写；触发时预填「玩家{id}」）
+    pub 昵称: String,
+    /// 内联错误消息（客户端校验 / 服务端昵称设置失败原因）
+    pub 错误消息: Option<String>,
+    /// 设置请求在途（防重复提交；确认按钮禁用 + 「设置中…」）
+    pub 设置中: bool,
+}
+
+/// 玩家搜索页数据 — 提交式搜索（点击搜索才发请求；结果由 bridge 回填）
+#[derive(Resource, Default)]
+pub struct 搜索数据 {
+    /// 搜索关键词（egui TextEdit 直接读写）
+    pub 关键词: String,
+    /// 搜索结果（服务端权威；`搜索玩家响应.结果列表` 回填）
+    pub 结果: Vec<crate::common::types::玩家搜索结果>,
+    /// 页面消息（发起挑战结果等；Toast 为主、此处作内联补充）
+    pub 消息: Option<String>,
+    /// 搜索请求在途（防重复提交；搜索按钮禁用 + 「搜索中…」）
+    pub 搜索中: bool,
+    /// 数据版本 — 每次响应 +1，搜索结果同步系统据此重建列表行
+    pub 版本: u64,
+}
+
+/// 初始生灵选择弹窗状态（新账号 onboarding：登录后无参战生灵强制触发）
+#[derive(Resource, Default)]
+pub struct 初始生灵弹窗数据 {
+    /// 是否显示弹窗（触发检测系统置 true；选择成功 / 断线置 false）
+    pub 显示弹窗: bool,
+    /// 选择请求在途（防重复点击；选项禁用 + 「正在获取生灵…」）
+    pub 选择中: bool,
+    /// 内联错误消息（服务端选择失败原因）
+    pub 错误消息: Option<String>,
+}
+
+/// PVP 挑战邀请弹窗状态（接收方；发起方收 挑战已取消 由 bridge 直接 Toast）
+#[derive(Resource)]
+pub struct 挑战邀请数据 {
+    /// 待处理的挑战邀请（bridge `挑战邀请` 事件填充；接受/拒绝/30s 超时清空）
+    pub 邀请: Option<crate::common::types::挑战邀请信息>,
+    /// 收到邀请的时刻（`std::time::Instant`）— 倒计时 30s 自动失效
+    pub 收到时刻: std::time::Instant,
+}
+
+impl Default for 挑战邀请数据 {
+    fn default() -> Self {
+        Self {
+            邀请: None,
+            收到时刻: std::time::Instant::now(),
+        }
+    }
 }

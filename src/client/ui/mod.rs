@@ -1,12 +1,14 @@
 use bevy::asset::Assets;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::text::Font;
 use bevy::ui::FocusPolicy;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
+use bevy_tweening::{AnimationSystem, TweeningPlugin};
 use tokio::sync::mpsc;
 
 use crate::client::network_task::{GUI指令, 指令类型, 网络事件, 运行网络任务};
-use crate::client::gui::登录状态;
+use crate::client::登录状态;
 use crate::client::audio::{SfxEvent, BgmEvent, 音频播放系统};
 use crate::common::config::{客户端节配置, 解密密码};
 use crate::common::协议版本;
@@ -16,6 +18,7 @@ use crate::client::ui::widgets::toast::{通知类型, Toast计时};
 pub mod theme;
 pub mod components;
 pub mod resources;
+pub mod animation;
 pub mod pages;
 pub mod widgets;
 
@@ -37,10 +40,13 @@ pub enum UiPage {
     PVE挑战,
     // T9-1 Phase 4：战斗中页（发起 PVE 挑战成功后切入；展示双方在场生灵 + HP + 出招面板占位）
     战斗中页,
+    // Phase 5 overlay：注册页 / 玩家搜索页（追加在枚举末尾，无破坏）
+    注册页,
+    玩家搜索页,
 }
 
 /// ═══════════════════════════════════════════
-/// 新 UI 入口：`客户端启动()` 在 `#[cfg(feature = "new-ui")]` 时调用此函数
+/// 新 UI 唯一入口：`main.rs` 在 client 特性下直调此函数（旧 `客户端启动` 已随 gui.rs 删除）
 /// ═══════════════════════════════════════════
 pub fn 启动新UI(配置: &客户端节配置) {
     // ── 加载全局配置获取服务器地址 ──
@@ -89,6 +95,9 @@ pub fn 启动新UI(配置: &客户端节配置) {
     // ── egui 文本输入 overlay（计划 §5.3 混排：Bevy 0.18 无 EditableText，文本输入保留 egui）──
     app.add_plugins(EguiPlugin::default());
 
+    // ── 阶段 1 动画：bevy_tweening 0.15（HP 条补间 / 后续统一缓动体系）──
+    app.add_plugins(TweeningPlugin);
+
     // ── 构建期同步加载字体（必须在 init_state 之前，因 OnEnter(主页) 立即触发）──
     {
         let 字体数据: &[u8] =
@@ -124,11 +133,18 @@ pub fn 启动新UI(配置: &客户端节配置) {
             邮箱: 预填邮箱,
             密码: 预填密码,
             记住登录: 预填记住,
+            显示密码: false,
         })
         .insert_resource(登录页面数据 {
             登录状态: 登录状态::未登录,
             错误消息: None,
         })
+        // ── Phase 5 overlay 数据 ──
+        .insert_resource(注册页面数据::default())
+        .insert_resource(昵称弹窗数据::default())
+        .insert_resource(搜索数据::default())
+        .insert_resource(初始生灵弹窗数据::default())
+        .insert_resource(挑战邀请数据::default())
         .insert_resource(动画状态 {
             总帧数: 0,
             当前帧索引: 0,
@@ -178,12 +194,20 @@ pub fn 启动新UI(配置: &客户端节配置) {
         // ctx.run() 内执行该调度）；在 Update 直接画会触发 "No fonts available until first
         // call to Context::run()" panic
         .add_systems(EguiPrimaryContextPass, pages::登录页_egui_输入框.run_if(in_state(UiPage::登录页)))
+        // ── 密码框内嵌眼睛按钮（bevy_ui Node，登录/注册页共享）：
+        // 交互系统在 Update 检测 Pressed 切换掩码布尔；图标同步系统按布尔回写睁眼/闭眼 Visibility。
+        // 无条件注册（无按钮实体时早退）；点击链路见 overlay_common::spawn_眼睛按钮 注释。──
+        .add_systems(Update, pages::眼睛按钮交互系统)
+        // 图标同步排在交互之后：点击同帧即回写睁眼/闭眼 Visibility（否则晚一帧）
+        .add_systems(Update, pages::眼睛图标同步系统.after(pages::眼睛按钮交互系统))
         .add_systems(OnEnter(UiPage::主页), pages::on_enter_主页)
         .add_systems(OnExit(UiPage::主页), pages::on_exit_主页)
         .add_systems(Update, pages::主页_交互系统)
         // ── 扁平 Widget 系统（hover/press 配色、HP 条 fill 同步）──
         .add_systems(Update, widgets::button::按钮悬停系统)
-        .add_systems(Update, widgets::hp_bar::Hp条更新系统)
+        // HP 条补间：在 bevy_tweening 动画步进之后重定向（读取当帧最新显示宽度作补间起点，
+        // 避免与 animator_system 竞争写 Node 的调度歧义）
+        .add_systems(Update, widgets::hp_bar::Hp条更新系统.after(AnimationSystem::AnimationUpdate))
         // ── PVE Toast（主页交互/网络桥接发送 PVE消息 → PVE消息系统 渲染；Toast 计时自动消失）──
         .add_systems(Update, PVE消息系统.after(pages::主页_交互系统))
         .add_systems(Update, Toast计时系统)
@@ -199,6 +223,56 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(OnEnter(UiPage::设置页), pages::on_enter_设置页)
         .add_systems(OnExit(UiPage::设置页), pages::on_exit_设置页)
         .add_systems(Update, pages::设置页_交互系统)
+        // ── Phase 5 overlay：注册页（登录页同款居中卡片 + egui 3 TextEdit，密码框内嵌眼睛按钮）──
+        .add_systems(OnEnter(UiPage::注册页), pages::on_enter_注册页)
+        .add_systems(OnExit(UiPage::注册页), pages::on_exit_注册页)
+        .add_systems(Update, pages::注册页_状态同步系统.run_if(in_state(UiPage::注册页)))
+        .add_systems(Update, pages::注册页_错误消息同步系统.run_if(in_state(UiPage::注册页)))
+        .add_systems(
+            Update,
+            pages::注册页_按钮禁用同步系统
+                .after(pages::注册页_交互系统)
+                .after(widgets::button::按钮悬停系统)
+                .run_if(in_state(UiPage::注册页)),
+        )
+        .add_systems(Update, pages::注册页_交互系统.run_if(in_state(UiPage::注册页)))
+        .add_systems(Update, pages::注册页_卡片尺寸同步系统.run_if(in_state(UiPage::注册页)))
+        .add_systems(EguiPrimaryContextPass, pages::注册页_egui_输入框.run_if(in_state(UiPage::注册页)))
+        // ── Phase 5 overlay：玩家搜索页（提交式搜索 + 结果行 + 行内发起挑战）──
+        .add_systems(OnEnter(UiPage::玩家搜索页), pages::on_enter_玩家搜索)
+        .add_systems(OnExit(UiPage::玩家搜索页), pages::on_exit_玩家搜索)
+        .add_systems(Update, pages::搜索页_提示同步系统.run_if(in_state(UiPage::玩家搜索页)))
+        .add_systems(Update, pages::搜索页_消息同步系统.run_if(in_state(UiPage::玩家搜索页)))
+        .add_systems(Update, pages::搜索页_数据同步系统.run_if(in_state(UiPage::玩家搜索页)))
+        .add_systems(
+            Update,
+            pages::搜索页_按钮禁用同步系统
+                .after(pages::搜索页_交互系统)
+                .after(widgets::button::按钮悬停系统)
+                .run_if(in_state(UiPage::玩家搜索页)),
+        )
+        .add_systems(Update, pages::搜索页_交互系统.run_if(in_state(UiPage::玩家搜索页)))
+        .add_systems(Update, pages::搜索页_挑战按钮系统.run_if(in_state(UiPage::玩家搜索页)))
+        .add_systems(Update, pages::搜索页_卡片尺寸同步系统.run_if(in_state(UiPage::玩家搜索页)))
+        .add_systems(EguiPrimaryContextPass, pages::搜索页_egui_输入框.run_if(in_state(UiPage::玩家搜索页)))
+        // ── Phase 5 overlay：昵称弹窗（全局，无条件运行；登录成功且昵称为空强制触发）──
+        // 触发为事件直连（`网络事件::用户信息已更新` 分支），无轮询检测系统
+        .add_systems(Update, pages::昵称弹窗_管理系统)
+        .add_systems(
+            Update,
+            pages::昵称弹窗_按钮禁用同步系统
+                .after(pages::昵称弹窗_交互系统)
+                .after(widgets::button::按钮悬停系统),
+        )
+        .add_systems(Update, pages::昵称弹窗_交互系统)
+        .add_systems(EguiPrimaryContextPass, pages::昵称弹窗_egui_输入框)
+        // ── Phase 5 overlay：初始生灵选择弹窗（新账号 onboarding，全局）──
+        // 触发为事件直连（`生灵列表已更新` / `昵称已更新` 分支），无轮询检测系统
+        .add_systems(Update, pages::初始生灵_管理系统)
+        .add_systems(Update, pages::初始生灵_交互系统)
+        // ── Phase 5 overlay：PVP 挑战邀请弹窗（接收方，全局 + 30s 倒计时）──
+        .add_systems(Update, pages::挑战邀请_管理系统)
+        .add_systems(Update, pages::挑战邀请_交互系统.after(pages::挑战邀请_管理系统))
         // T7-1 Phase 3a：生灵列表 / 生灵详情 / 携行队伍管理
         .add_systems(OnEnter(UiPage::生灵列表), pages::on_enter_生灵列表)
         .add_systems(OnExit(UiPage::生灵列表), pages::on_exit_生灵列表)
@@ -240,6 +314,14 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(Update, pages::战斗中_回合文本同步系统.after(pages::战斗中_数据同步系统).run_if(in_state(UiPage::战斗中页)))
         .add_systems(Update, pages::战斗中_状态文本同步系统.after(pages::战斗中_数据同步系统).run_if(in_state(UiPage::战斗中页)))
         .add_systems(Update, pages::战斗中_交互系统.run_if(in_state(UiPage::战斗中页)))
+        // ── 阶段 1 动画（HP 平滑由 widgets::hp_bar::Hp条更新系统 承载，已全局注册）──
+        // 伤害数字：结算后（数据同步重建卡片后）产出；生命周期驱动上浮/渐隐/despawn
+        .add_systems(Update, animation::伤害数字产出系统.after(pages::战斗中_数据同步系统).run_if(in_state(UiPage::战斗中页)))
+        .add_systems(Update, animation::伤害数字生命周期系统.run_if(in_state(UiPage::战斗中页)))
+        // 实况播放：状态文本逐条滚动（在 状态文本同步系统 之后覆盖；播放中前者跳过）
+        .add_systems(Update, animation::实况播放系统.after(pages::战斗中_状态文本同步系统).run_if(in_state(UiPage::战斗中页)))
+        // 转场遮罩：战斗页进入/退出全屏 alpha（根级实体，无条件运行以便跨页收尾）
+        .add_systems(Update, animation::转场遮罩系统)
         // ── 网络桥接（PreUpdate，先于所有 UI System）──
         .add_systems(PreUpdate, 网络桥接系统)
         // ── 窗口关闭 → AppExit（T9-5 + P0-2：显式兜底，保证点 X 可关闭，AppExit 可达）──
@@ -348,7 +430,9 @@ fn 启动自动登录(
     log::info!("已发送自动登录请求: {}", 登录输入数据.邮箱);
 }
 
-/// UI 层消息：触发 PVE 状态 Toast（主页交互 / 网络桥接 发送，`PVE消息系统` 渲染）
+// ═══════════════════════════════════════════
+// UI 层消息：触发 PVE 状态 Toast（主页交互 / 网络桥接 发送，`PVE消息系统` 渲染）
+// ═══════════════════════════════════════════
 #[derive(Message)]
 pub struct PVE消息 {
     pub 类型: 通知类型,
@@ -461,24 +545,57 @@ fn 回合结算属于当前PVE(
         || 重连对局id == Some(结算战斗id)
 }
 
+/// 提交出招成功响应是否应置 `出招等待中`。
+///
+/// 仅在出招后回合结算尚未到达（数据版本未推进）时置位。PVE 下服务端 `处理提交出招`
+/// 在返回响应**之前**已推送权威回合结算（battle_core.rs:3015 `战斗状态推送`；全灭走
+/// `结算战斗结束` 推 `PVE战斗结束`；同一条 TCP 流有序）——结算已应用（版本推进）
+/// 则 `应用回合结算`/`应用战斗结束` 已把 出招等待中 复位为 false，此处不得重置，
+/// 否则出招按钮被永禁 → 卡「等待 NPC 行动」死锁（无新结算到来）。
+/// PVP 下响应先于结算到达（等待对方出招）的语义由「版本未推进 → 置 true」保留。
+fn 提交出招成功是否置等待(出招时版本: Option<u64>, 当前版本: u64) -> bool {
+    出招时版本 == Some(当前版本)
+}
+
 /// 胜败文案（PVE 挑战结束 Toast / 状态文本共用）
 fn 胜败文案(胜利: bool) -> &'static str {
     if 胜利 { "胜利" } else { "战败" }
 }
 
+/// 网络桥接 System 参数分组 — Phase 5 overlay 资源较多，Bevy 系统参数上限 16，
+/// 归组为一个参数避免超限（字段名与资源同名，桥接内解构后既有分支代码不变）。
+#[derive(SystemParam)]
+struct Phase5桥接资源<'w> {
+    注册页面数据: ResMut<'w, 注册页面数据>,
+    昵称弹窗数据: ResMut<'w, 昵称弹窗数据>,
+    搜索数据: ResMut<'w, 搜索数据>,
+    初始生灵弹窗数据: ResMut<'w, 初始生灵弹窗数据>,
+    挑战邀请数据: ResMut<'w, 挑战邀请数据>,
+}
+
 fn 网络桥接系统(
     mut 会话数据: ResMut<会话数据>,
     mut 登录页面数据: ResMut<登录页面数据>,
+    mut 登录输入数据: ResMut<登录输入数据>,
     mut PVE状态: ResMut<PVE状态>,
     mut 战斗中数据: ResMut<战斗中数据>,
     mut 生灵列表数据: ResMut<生灵列表数据>,
     mut 生灵详情数据: ResMut<生灵详情数据>,
     mut 调整技巧数据: ResMut<调整技巧数据>,
     mut 队伍数据: ResMut<队伍数据>,
+    mut phase5: Phase5桥接资源,
     mut 网络通道: ResMut<网络通道>,
     mut pve消息: MessageWriter<PVE消息>,
     mut next_page: ResMut<NextState<UiPage>>,
 ) {
+    // 解构 Phase 5 资源（既有分支代码保持原名访问）
+    let Phase5桥接资源 {
+        注册页面数据,
+        昵称弹窗数据,
+        搜索数据,
+        初始生灵弹窗数据,
+        挑战邀请数据,
+    } = &mut phase5;
     // T9-5（P0）：单帧排空设上限，防止突发事件洪峰（如卡死战斗房间的实况推送）拖死主循环
     // ——保证 网络桥接系统 每帧必然返回，窗口事件（含 CloseRequested）可被正常处理。
     // 上限计数放在 match 之前统一累加：match 内 `continue` 分支（忽略非当前 PVE 结束推送等）
@@ -502,12 +619,30 @@ fn 网络桥接系统(
                 // 服务端登录时已通过 `处理玩家重连` 推送对局快照；本查询用于主页
                 // 「重连」按钮显隐，服务端查询响应后还会再推一次快照（保证客户端拿到）。
                 let _ = 网络通道.gui指令发送端.send(GUI指令::查询进行中对局);
+                // Phase 5：登录后请求生灵列表（初始生灵弹窗触发检测依赖 生灵列表数据.已加载；
+                // 新账号无参战生灵 → 强制选择初始生灵 onboarding）
+                let _ = 网络通道.gui指令发送端.send(GUI指令::请求生灵列表);
                 // 登录成功 → 切主页（State 切换在 StateTransition 生效，登录页在当帧 despawn）
                 next_page.set(UiPage::主页);
             }
             网络事件::用户信息已更新(信息) => {
                 // 用户信息（昵称/注册时间/id）由服务器按需推送，写入会话数据供主页/个人中心展示
-                会话数据.用户信息 = Some(信息);
+                会话数据.用户信息 = Some(信息.clone());
+                // Phase 5 原生触发昵称弹窗（替代轮询检测，nickname.rs 头部注释）：
+                // 真实协议顺序——服务端 core.rs:467 先发 登录响应、:474 后推 用户信息响应；
+                // 客户端 network_task.rs:456 先发 登录成功 事件、:463 才进入 已连接循环 收
+                // 用户信息已更新。mpsc FIFO ⇒ 此处 登录状态 必已 已登录，事件直连不会漏触发。
+                // 昵称为空（新账号）→ 立即弹窗 + 预填「玩家{id}」（决策 E）；老账号永不弹窗。
+                if 会话数据.登录状态 == 登录状态::已登录
+                    && 信息.昵称.is_empty()
+                    && !昵称弹窗数据.显示弹窗
+                {
+                    昵称弹窗数据.显示弹窗 = true;
+                    if 昵称弹窗数据.昵称.is_empty() {
+                        昵称弹窗数据.昵称 = format!("玩家{}", 信息.id);
+                    }
+                    log::info!("首次登录，触发昵称设置弹窗（预填 玩家{}）", 信息.id);
+                }
             }
             网络事件::登录失败 { 原因 } => {
                 登录页面数据.登录状态 = 登录状态::登录失败;
@@ -554,6 +689,17 @@ fn 网络桥接系统(
                 战斗中数据.重置();
                 登录页面数据.登录状态 = 登录状态::未登录;
                 登录页面数据.错误消息 = Some("连接已断开".into());
+                // Phase 5：断线复位全部 overlay 状态（昵称/初始生灵弹窗关、搜索/注册在途复位）
+                昵称弹窗数据.显示弹窗 = false;
+                昵称弹窗数据.设置中 = false;
+                昵称弹窗数据.昵称 = String::new();
+                昵称弹窗数据.错误消息 = None;
+                初始生灵弹窗数据.显示弹窗 = false;
+                初始生灵弹窗数据.选择中 = false;
+                初始生灵弹窗数据.错误消息 = None;
+                挑战邀请数据.邀请 = None;
+                注册页面数据.注册中 = false;
+                搜索数据.搜索中 = false;
                 // 断开 → 回登录页（与旧 egui 客户端一致）
                 next_page.set(UiPage::登录页);
             }
@@ -690,16 +836,47 @@ fn 网络桥接系统(
                     指令类型::提交出招 => {
                         战斗中数据.出招等待中 = false;
                     }
+                    // ── Phase 5 overlay 在途标记复位 ──
+                    指令类型::设置昵称 => {
+                        昵称弹窗数据.设置中 = false;
+                        昵称弹窗数据.错误消息 = Some("发送失败（连接异常）".to_string());
+                    }
+                    指令类型::选择初始生灵 => {
+                        初始生灵弹窗数据.选择中 = false;
+                        初始生灵弹窗数据.错误消息 = Some("发送失败（连接异常）".to_string());
+                    }
+                    指令类型::搜索玩家 => {
+                        搜索数据.搜索中 = false;
+                        搜索数据.消息 = Some("搜索请求发送失败（连接异常）".to_string());
+                    }
+                    指令类型::发起挑战 => {
+                        pve消息.write(PVE消息 {
+                            类型: 通知类型::失败,
+                            标题: "发起挑战失败".into(),
+                            详情: "请求发送失败，连接可能已断开".into(),
+                        });
+                    }
                     _ => {
                         log::warn!("指令发送失败（连接异常），指令类型: {:?}", 指令类型);
                     }
                 }
             }
             网络事件::提交出招结果(resp) => {
-                // T9-6：出招响应。成功 → 保持按钮禁用直至 回合结算 到达（状态文本「等待 NPC 行动…」）；
+                // T9-6 + P0 修复：出招响应。
+                // 成功 → 仅当回合结算尚未到达时保持按钮禁用（状态文本「等待 NPC 行动…」）；
                 // 失败 → 解除出招等待并提示原因（怒气不足/技巧未解锁等，服务端权威校验）。
+                //
+                // P0 根因（结算被「覆盖」而非丢失）：PVE 下服务端 `处理提交出招` 在返回本
+                // 响应**之前**已推送权威回合结算（battle_core.rs:3015 `战斗状态推送`；全灭
+                // 走 `结算战斗结束` 推 `PVE战斗结束`；同一条 TCP 流有序）。客户端先应用
+                // 结算（`应用回合结算`/`应用战斗结束` 置 出招等待中=false），随后本响应若
+                // 无条件再置 true → 出招按钮被永禁，卡「等待 NPC 行动」（无新结算到来）。
+                // 故成功分支仅在出招后版本未推进（结算未到达）时才置位——PVP 下等待对方
+                // 出招（响应先于结算到达）的语义保持不变。
                 if resp.成功 {
-                    战斗中数据.出招等待中 = true;
+                    if 提交出招成功是否置等待(战斗中数据.出招时版本, 战斗中数据.版本) {
+                        战斗中数据.出招等待中 = true;
+                    }
                 } else {
                     战斗中数据.出招等待中 = false;
                     pve消息.write(PVE消息 {
@@ -740,6 +917,19 @@ fn 网络桥接系统(
                 生灵列表数据.生灵列表 = 列表;
                 生灵列表数据.已加载 = true;
                 生灵列表数据.版本 = 生灵列表数据.版本.wrapping_add(1);
+                // Phase 5 原生触发初始生灵弹窗（替代轮询检测，initial_creature.rs 头部注释）：
+                // 依赖链确定——bridge 在 `登录成功` 分支发 `请求生灵列表`（本分支上一句注释），
+                // 本事件必在已登录之后到达；mpsc FIFO ⇒ 无乱序窗口。
+                // 触发条件与原轮询一致：已登录 && 列表空 && 昵称弹窗未显示（优先）&& 本弹窗未显示。
+                // 昵称弹窗显示中（新账号先设昵称）错过时，由 `昵称已更新` 分支补触发。
+                if 会话数据.登录状态 == 登录状态::已登录
+                    && 生灵列表数据.生灵列表.is_empty()
+                    && !昵称弹窗数据.显示弹窗
+                    && !初始生灵弹窗数据.显示弹窗
+                {
+                    初始生灵弹窗数据.显示弹窗 = true;
+                    log::info!("无参战生灵，触发初始生灵选择弹窗");
+                }
             }
             网络事件::生灵详情已更新(实例, 已解锁技巧) => {
                 生灵详情数据.实例 = Some(实例);
@@ -783,6 +973,138 @@ fn 网络桥接系统(
                 } else {
                     队伍数据.消息 = Some("服务器已确认，队伍已更新".to_string());
                 }
+            }
+            // ── Phase 5 overlay 网络事件 ──
+            网络事件::注册成功 => {
+                注册页面数据.注册中 = false;
+                注册页面数据.错误消息 = None;
+                // 预填登录表单（邮箱+密码都填，用户点「登录」即用；决策 A：不自动登录）
+                登录输入数据.邮箱 = 注册页面数据.邮箱.clone();
+                登录输入数据.密码 = 注册页面数据.密码.clone();
+                注册页面数据.邮箱.clear();
+                注册页面数据.密码.clear();
+                注册页面数据.确认密码.clear();
+                登录页面数据.错误消息 = None; // 避免残留旧错误文案
+                pve消息.write(PVE消息 {
+                    类型: 通知类型::成功,
+                    标题: "注册成功".into(),
+                    详情: "请登录新账号".into(),
+                });
+                next_page.set(UiPage::登录页);
+            }
+            网络事件::注册失败 { 原因 } => {
+                注册页面数据.注册中 = false;
+                注册页面数据.错误消息 = Some(原因);
+            }
+            网络事件::昵称已更新(昵称) => {
+                if let Some(用户信息) = &mut 会话数据.用户信息 {
+                    用户信息.昵称 = 昵称.clone();
+                }
+                昵称弹窗数据.显示弹窗 = false;
+                昵称弹窗数据.设置中 = false;
+                昵称弹窗数据.昵称 = String::new();
+                昵称弹窗数据.错误消息 = None;
+                // Phase 5 时序补全：昵称弹窗强制设置（无「稍后」）期间 `生灵列表已更新`
+                // 可能已到达（列表为空）但被「昵称弹窗优先」守卫跳过；此处昵称弹窗刚关闭，
+                // 再触发一次初始生灵检测（已登录 && 生灵列表已加载 && 空 && 本弹窗未显示），
+                // 保证新账号设置昵称后初始生灵弹窗必然出现。若列表尚未返回（已加载=false）
+                // 则跳过，稍后 `生灵列表已更新` 分支（此时昵称弹窗已关闭）会正常触发。
+                if 会话数据.登录状态 == 登录状态::已登录
+                    && 生灵列表数据.已加载
+                    && 生灵列表数据.生灵列表.is_empty()
+                    && !初始生灵弹窗数据.显示弹窗
+                {
+                    初始生灵弹窗数据.显示弹窗 = true;
+                    log::info!("昵称已设置，无参战生灵，触发初始生灵选择弹窗");
+                }
+                pve消息.write(PVE消息 {
+                    类型: 通知类型::成功,
+                    标题: "昵称已设置".into(),
+                    详情: 昵称,
+                });
+            }
+            网络事件::昵称设置失败 { 原因 } => {
+                昵称弹窗数据.设置中 = false;
+                昵称弹窗数据.错误消息 = Some(原因);
+            }
+            网络事件::搜索玩家结果(resp) => {
+                搜索数据.结果 = resp.结果列表;
+                搜索数据.搜索中 = false;
+                搜索数据.版本 = 搜索数据.版本.wrapping_add(1);
+            }
+            网络事件::发起挑战结果(resp) => {
+                if resp.成功 {
+                    let 挑战id = resp.挑战id.unwrap_or(0);
+                    搜索数据.消息 = Some(format!("挑战已发出，等待对方响应（挑战ID: {挑战id}）"));
+                    pve消息.write(PVE消息 {
+                        类型: 通知类型::成功,
+                        标题: "挑战已发出".into(),
+                        详情: format!("等待对方响应 · 挑战ID: {挑战id}"),
+                    });
+                } else {
+                    搜索数据.消息 = Some(format!("发起挑战失败：{}", resp.消息));
+                    pve消息.write(PVE消息 {
+                        类型: 通知类型::失败,
+                        标题: "发起挑战失败".into(),
+                        详情: resp.消息,
+                    });
+                }
+            }
+            网络事件::挑战邀请(邀请) => {
+                // 接收方收到邀请 → 记录 + 倒计时起点（挑战邀请_管理系统 spawn 弹窗）
+                挑战邀请数据.邀请 = Some(邀请);
+                挑战邀请数据.收到时刻 = std::time::Instant::now();
+            }
+            网络事件::挑战响应(resp) => {
+                // 发起方收到对方响应（接受 → 服务端开始战斗并推 战斗状态更新；
+                // 拒绝 → Toast 提示；PVP 战斗中展示复用现有 战斗中页，另行扩展）
+                if resp.成功 {
+                    if resp.接受 {
+                        pve消息.write(PVE消息 {
+                            类型: 通知类型::成功,
+                            标题: "对方已接受挑战".into(),
+                            详情: "战斗即将开始".into(),
+                        });
+                    } else {
+                        pve消息.write(PVE消息 {
+                            类型: 通知类型::警示,
+                            标题: "对方拒绝了挑战".into(),
+                            详情: resp.消息,
+                        });
+                    }
+                } else {
+                    pve消息.write(PVE消息 {
+                        类型: 通知类型::失败,
+                        标题: "响应挑战失败".into(),
+                        详情: resp.消息,
+                    });
+                }
+            }
+            网络事件::挑战已取消 { 挑战id } => {
+                // 发起方收到：邀请超时（服务端 30s 自动取消）
+                pve消息.write(PVE消息 {
+                    类型: 通知类型::警示,
+                    标题: "挑战已超时取消".into(),
+                    详情: format!("挑战ID: {挑战id} · 对方未在 30 秒内响应"),
+                });
+            }
+            网络事件::初始生灵选择成功(实例) => {
+                初始生灵弹窗数据.显示弹窗 = false;
+                初始生灵弹窗数据.选择中 = false;
+                初始生灵弹窗数据.错误消息 = None;
+                // 回填 生灵列表数据（新账号 onboarding 完成后 生灵列表 页可立即展示）
+                生灵列表数据.生灵列表.push(实例);
+                生灵列表数据.已加载 = true;
+                生灵列表数据.版本 = 生灵列表数据.版本.wrapping_add(1);
+                pve消息.write(PVE消息 {
+                    类型: 通知类型::成功,
+                    标题: "初始生灵已加入".into(),
+                    详情: "已选择你的第一只生灵伙伴".into(),
+                });
+            }
+            网络事件::初始生灵选择失败(原因) => {
+                初始生灵弹窗数据.选择中 = false;
+                初始生灵弹窗数据.错误消息 = Some(原因);
             }
             其他事件 => {
                 log::debug!("未处理的网络事件: {:?}", 其他事件);
@@ -865,5 +1187,29 @@ mod tests {
         // 无任何上下文匹配 → 丢弃（旧战斗/迟到推送不污染）
         assert!(!回合结算属于当前PVE(None, false, None, None, 9001));
         assert!(!回合结算属于当前PVE(Some(1001), false, None, None, 9001));
+    }
+
+    // ── P0 回归：提交出招成功响应不得覆盖已到达的回合结算复位（出招等待 死锁） ──
+
+    /// PVE 时序：点击出招(版本=V) → 服务端先推回合结算(版本=V+1) → 后发成功响应。
+    /// 版本已推进（结算已应用、出招等待已被复位）→ 不置等待，按钮保持可用。
+    #[test]
+    fn 提交出招_结算已到达则不置等待() {
+        // 回合1结算已应用：版本 1 → 2
+        assert!(!提交出招成功是否置等待(Some(1), 2));
+        // 多回合推进后响应才到（迟到响应）
+        assert!(!提交出招成功是否置等待(Some(1), 3));
+    }
+
+    /// PVP 时序（响应先于结算到达，等待对方出招）：版本未推进 → 置等待。
+    #[test]
+    fn 提交出招_结算未到达则置等待() {
+        assert!(提交出招成功是否置等待(Some(2), 2));
+    }
+
+    /// 防御：出招时版本缺失（异常路径）→ 不置等待（宁可按钮可用，不可死锁）。
+    #[test]
+    fn 提交出招_版本缺失不置等待() {
+        assert!(!提交出招成功是否置等待(None, 2));
     }
 }

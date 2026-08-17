@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::client::gui::登录状态;
+use crate::client::登录状态;
 use crate::client::network_task::GUI指令;
 use crate::client::ui::components::{个人中心根, 交互按钮};
 use crate::client::ui::resources::{网络通道, 会话数据, 登录页面数据, 字体句柄};

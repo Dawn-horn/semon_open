@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::client::gui::登录状态;
+use crate::client::登录状态;
 use crate::client::network_task::GUI指令;
 use crate::common::creature::属相转索引;
 use crate::common::types::{属相, 生灵实例, 战斗规模, 发起PVE挑战请求};

@@ -242,6 +242,28 @@ impl Default for 客户端节配置 {
     }
 }
 
+/// 已保存账号数量上限（超出时丢弃最旧记录；登录页仅展示首条，列表用于多账号快速切换）
+pub const 保存账号上限: usize = 10;
+
+/// 更新已保存账号列表：按邮箱去重 + 置顶 + 数量上限（Phase 5 任务 A 纯函数核心）
+///
+/// - 已存在同邮箱记录 → 先移除（更新密码/记住状态，不产生重复项）；
+/// - 新记录插入列表首位（登录页启动时预填 `已保存账号.first()`）；
+/// - 超出 `保存账号上限` → 截断丢弃最旧记录。
+///
+/// `加密密码` 传 `Some(加密后值)` 表示「记住登录」（保存密码），
+/// 传 `None` 表示仅保留邮箱（不保存密码，与「取消记住登录清除已保存密码」语义一致）。
+pub fn 更新已保存账号(列表: &mut Vec<已保存账号>, 邮箱: &str, 加密密码: Option<String>) {
+    列表.retain(|账号| 账号.邮箱 != 邮箱);
+    列表.insert(0, 已保存账号 {
+        邮箱: 邮箱.to_string(),
+        加密密码,
+    });
+    if 列表.len() > 保存账号上限 {
+        列表.truncate(保存账号上限);
+    }
+}
+
 // ── 加载配置 ────────────────────────────────────────────────────────────────
 
 pub fn 加载配置() -> 应用配置 {
@@ -719,5 +741,75 @@ mod tests {
             // 清理临时文件
             let _ = std::fs::remove_file(&临时路径);
         }
+    }
+
+    // ── Phase 5 任务 A：登录成功保存账号列表（更新已保存账号 纯函数） ──
+
+    fn 构造账号(邮箱: &str, 密码: Option<&str>) -> 已保存账号 {
+        已保存账号 {
+            邮箱: 邮箱.to_string(),
+            加密密码: 密码.map(|s| s.to_string()),
+        }
+    }
+
+    #[test]
+    fn 更新账号_新账号插入首位() {
+        let mut 列表 = vec![构造账号("a@x.com", Some("密文A"))];
+        更新已保存账号(&mut 列表, "b@x.com", Some("密文B".to_string()));
+        assert_eq!(列表.len(), 2);
+        assert_eq!(列表[0].邮箱, "b@x.com");
+        assert_eq!(列表[0].加密密码.as_deref(), Some("密文B"));
+        assert_eq!(列表[1].邮箱, "a@x.com");
+    }
+
+    #[test]
+    fn 更新账号_同邮箱去重置顶并更新密码() {
+        let mut 列表 = vec![
+            构造账号("a@x.com", Some("密文A旧")),
+            构造账号("b@x.com", Some("密文B")),
+        ];
+        // 再次登录 a@x.com（密码已变）
+        更新已保存账号(&mut 列表, "a@x.com", Some("密文A新".to_string()));
+        assert_eq!(列表.len(), 2, "同邮箱去重，不产生重复项");
+        assert_eq!(列表[0].邮箱, "a@x.com", "重复登录应置顶");
+        assert_eq!(列表[0].加密密码.as_deref(), Some("密文A新"), "密码应更新为最新值");
+        assert_eq!(列表[1].邮箱, "b@x.com");
+    }
+
+    #[test]
+    fn 更新账号_不记住登录则密码为None但保留邮箱() {
+        let mut 列表 = Vec::new();
+        更新已保存账号(&mut 列表, "a@x.com", None);
+        assert_eq!(列表.len(), 1);
+        assert_eq!(列表[0].邮箱, "a@x.com");
+        assert_eq!(列表[0].加密密码, None, "取消记住登录：仅保留邮箱，密码置空");
+    }
+
+    #[test]
+    fn 更新账号_超过上限截断最旧记录() {
+        let mut 列表: Vec<已保存账号> = (0..保存账号上限)
+            .map(|i| 构造账号(&format!("u{i}@x.com"), Some("密文")))
+            .collect();
+        // 新登录账号（第 上限+1 个）
+        更新已保存账号(&mut 列表, "new@x.com", Some("密文N".to_string()));
+        assert_eq!(列表.len(), 保存账号上限, "数量不得超过上限");
+        assert_eq!(列表[0].邮箱, "new@x.com", "新账号置顶");
+        // 最旧的 u9（原列表末尾）应被丢弃，其余记录相对顺序保持
+        assert!(列表.iter().all(|a| a.邮箱 != "u9@x.com"), "应丢弃最旧记录");
+        assert_eq!(列表[1].邮箱, "u0@x.com");
+        assert_eq!(列表[9].邮箱, "u8@x.com");
+    }
+
+    #[test]
+    fn 更新账号_空邮箱与空密码边界() {
+        let mut 列表 = Vec::new();
+        // 空邮箱也允许插入（由调用方保证非空；此处不 panic 即可）
+        更新已保存账号(&mut 列表, "", Some("密文".to_string()));
+        assert_eq!(列表.len(), 1);
+        assert_eq!(列表[0].邮箱, "");
+        // 空加密密码 None → 密码为 None
+        let mut 列表2 = Vec::new();
+        更新已保存账号(&mut 列表2, "a@x.com", None);
+        assert_eq!(列表2[0].加密密码, None);
     }
 }
