@@ -1,12 +1,36 @@
-# Bevy 新 UI 重构计划 v4.3
+---
+type: 客户端设计
+description: 客户端 UI 从 egui 迁移到 Bevy 0.18 原生 UI 的重构计划与执行现状（Phase 1-5 全部完成，11 页 + 昵称弹窗，gui.rs/battle_anim.rs 已删除，new-ui 唯一客户端）
+lang: zh
+title: Bevy 新 UI 重构计划
+tags: [客户端, Bevy, bevy_ui, egui, 重构, 扁平化]
+relates:
+  - 界面与交互.md
+  - 网络层.md
+  - 动画增强计划.md
+  - ../src/client/ui/mod.rs
+  - ../src/client/ui/pages/battle.rs
+  - ../../docs/design/ak-flat-ui-spec.md
+  - ../../docs/design/phase5-overlay规格.md
+generated:
+  by: agent/文策渊
+  at: '2026-08-15T00:00:00+08:00'
+status: stable
+---
+
+# Bevy 新 UI 重构计划 v5.0
 
 > **目标**: 将客户端 UI 从 egui immediate mode 全面迁移到 Bevy ECS 原生 UI 系统。
 >
 > **原则**: 纯 Bevy 优先，仅不可替代的功能保留 egui。
 >
+> **v5.0 现状更新（2026-08-17）**: **Phase 1-5 全部完成**——注册页/昵称弹窗/玩家搜索页/初始生灵弹窗/挑战邀请弹窗 + 密码框眼睛按钮（bevy_ui Node）+ 登录成功保存配置全部落地；`gui.rs`/`battle_anim.rs` 已删除（2026-08-16 用户拍板），`new-ui` 唯一客户端（无 feature 分支）；UiPage 状态机 11 页（+注册页/玩家搜索页）；egui 收敛为 8 处 Area（登录 3 / 注册 3 / 昵称 1 / 搜索 1，全部文本输入/checkbox 输入层，显示密码切换由 bevy_ui 眼睛按钮承载）。目录结构（§11）已按 `src/client/ui/` 实际文件更新。
+>
+> **v4.4 现状更新（2026-08-15）**: 基于真实代码全面核对——**Phase 1-3、登录衔接、Phase 4 战斗中页（B1）均已落地**；星域探索（B2）暂缓/后期重做；Phase 5（注册/昵称/搜索 egui overlay + 旧代码清理 + 性能验收 + 测试迁移）待排期。目录结构（§11）已按 `src/client/ui/` 实际文件更新；UiPage 状态机（§4.1）已同步为实际 9 页。本文档 v4.1-v4.3 为历史决策记录，保留供追溯。
+>
 > **v4.3 更新（2026-08-11）**: 视觉方向变更：霓虹 → 明日方舟扁平化（用户决策）。设计依据 `docs/design/ak-flat-ui-spec.md`；霓虹 UiMaterial / `发光脉冲` / 时间同步 System 全部**标注废弃移除**（保留历史），组件改用 `BackgroundColor` + `Border`/`BorderColor` + `BorderRadius` 扁平写法，颜色改为深灰中性系。涉及 §1/§3.2/§4.5/§5.1/§5.3/§5.5/§6.2/§7/§8/§9.2/§10.1/§11。时间线依据文策渊 T2-2 评估压缩（Phase 1 1-1.5 周，总工期约 9-12 周）。
 >
-> **2026-08-13 前置依赖修正（T6-3）**: 登录衔接排期提前——**登录页 egui overlay（邮箱/密码输入 + 登录按钮）从 Phase 5 前置到当前 Sprint**（Phase 2 后即做，**T6-2 已实现**）。理由：登录是所有页面的前置依赖（config 自动连接=false 时玩家无法登录 → 主页/个人中心/PVE 均不可达），原排期把登录放在 Phase 5 会造成新 UI 登录死锁。Phase 5 仅保留：注册页 overlay、昵称输入 overlay、搜索输入 overlay、旧代码清理、性能验收、测试迁移。涉及 §5.3/§6.2/§10.5。
+> **2026-08-13 前置依赖修正（T6-3）**: 登录衔接排期提前——**登录页 egui overlay（邮箱/密码输入 + 登录按钮）从 Phase 5 前置到当前 Sprint**（Phase 2 后即做，**T6-2 已实现**）。理由：登录是所有页面的前置依赖（config 自动连接=false 时玩家无法登录 → 主页/个人中心/PVE 均不可达），原排期把登录放在 Phase 5 会造成新 UI 登录死锁。Phase 5 仅保留：注册页 overlay、昵称输入 overlay、搜索输入 overlay、旧代码清理、性能验收、测试迁移。涉及 §5.3/§6.2/§10.5。**（v5.0：以上 Phase 5 内容已全部完成。）**
 >
 > **2026-08-13 分辨率铁律（T6-7）**: 用户铁律「**用户界面需要最大范围的分辨率支持和比例支持**」——所有 UI（bevy_ui 与 egui overlay）**不得固定像素锚定导致 resize 错位**；egui 锚点必须随窗口尺寸动态计算（bevy_ui 与 egui **同源函数**）；卡片尺寸随窗口收缩（理想尺寸 + min(窗口-边距)），窗口小于内容时允许溢出或收缩而非错位。登录页已落地（T6-5/T6-6：`登录页_卡片尺寸`/`登录页_锚点`/`Area::constrain(false)`/`登录页_卡片尺寸同步系统`，src/client/ui/pages/login.rs）。设计依据 `docs/design/ak-flat-ui-spec.md` §6。涉及 §5.3/§9.1。
 >
@@ -15,6 +39,28 @@
 > ⚠️ 凡 0.18 API 无法在本机依赖源码中确认的章节，一律标注 **「待验证」**，不做猜测。
 >
 > **版本现实（2026-08-11 已解决）**: 当前 `Cargo.toml` 已统一到 `bevy = "0.18"`（解析 0.18.1），`bevy_egui 0.39.1` + `egui 0.33.3` 配套，双版本并存已消除（`cargo tree -i bevy@0.15.1` 为空）。本文档按 **目标版本 Bevy 0.18.1** 撰写并已落地；执行记录见 **§12 版本漂移处置方案**。
+
+---
+
+## 〇、执行现状总览（v5.0，2026-08-17）
+
+> 以 `src/client/ui/` 实际代码为准核对。新 UI 由 `src/client/ui/mod.rs::启动新UI()` 承载（`main.rs` 在 client 特性下直调，**唯一入口，无 feature 分支**）；页面状态机 `UiPage` 共 **11 页**；网络桥接（PreUpdate）、窗口关闭处理、退出终止网络任务均已在 mod.rs 实现。`gui.rs`/`battle_anim.rs` 已删除（2026-08-16 用户拍板）；`登录状态` 迁移至 `src/client/mod.rs`（pub enum，cfg client）；`校验昵称` 提取至 `src/common/validation.rs`。
+
+| 阶段 | 内容 | 状态 | 依据 |
+|------|------|:----:|------|
+| Phase 1：基础设施 | theme.rs / components.rs / resources.rs / widgets / 网络桥接 / 初始化相机 / Toast 根 / 字体句柄 | ✅ 已完成 | `src/client/ui/mod.rs`、`theme.rs`、`components.rs`、`resources.rs`、`widgets/*` |
+| 登录衔接（前置） | 登录页 bevy_ui 卡片 + egui 输入 overlay（邮箱/密码/记住登录）+ 密码框眼睛按钮 + 自动登录 + 分辨率铁律 | ✅ 已完成 | `pages/login.rs`（T6-0/T6-2/T6-4/T6-5/T6-6 + v5.0 眼睛按钮） |
+| Phase 2：展示页 | 主页 / 个人中心 / 设置页 | ✅ 已完成 | `pages/home.rs`、`profile.rs`、`settings.rs` |
+| Phase 3a：列表/详情/队伍 | 生灵列表 / 生灵详情（含调整技巧弹窗）/ 携行队伍管理 | ✅ 已完成 | `pages/creatures.rs`、`creature_detail.rs`、`team.rs`（T7-1） |
+| Phase 3b：PVE 挑战页 | 难度/规模/参战生灵三级交互 + 发起预检 + 请求超时兜底 + 首发排序 | ✅ 已完成 | `pages/pve_challenge.rs`（T8-1、2026-08-14 用户验收规格） |
+| Phase 4：战斗中页（B1） | 双方在场卡 + HP 条 + 出招面板 + 放弃/结束/返回三分支操作区 + 实况/回合流转 + 结束视图 | ✅ 已完成 | `pages/battle.rs`（T9-1/T9-5/T9-6、P0 原生修复） |
+| Phase 4：星域探索（B2） | 地图格子 + 方向按钮 + 能源/旅行 | ⏸ 暂缓/后期重做 | 主页「星域探索」按钮为禁用态（`home.rs`「星域探索将在后续版本开放」） |
+| Phase 5：注册+收尾 | 注册页/昵称弹窗/玩家搜索页/初始生灵弹窗/挑战邀请弹窗 + 眼睛按钮 + 登录成功保存配置 + 旧代码清理（gui.rs/battle_anim.rs 删除）+ 单轨唯一客户端 | ✅ 已完成（2026-08-17） | `pages/register.rs`、`nickname.rs`、`player_search.rs`、`initial_creature.rs`、`challenge_invite.rs`、`overlay_common.rs`；`common/config.rs`、`common/validation.rs` |
+
+**关键结论**：
+1. **主体迁移已完成**——11 个页面全部为 bevy_ui 原生实现，egui 仅保留文本输入类控件（**8 处 Area**：登录 邮箱/密码/记住登录、注册 邮箱/密码/确认密码、昵称 1、搜索 1；显示密码切换由 bevy_ui 眼睛按钮承载）。
+2. **星域探索不在当前 11 页中**——B2 从 v4.3 时间线的「Phase 4 战斗+探索」中拆出暂缓，后期随探索系统一起重做。
+3. **battle_anim.rs 已删除（2026-08-16 用户拍板）**——P1 动画能力（伤害数字产出/生命周期/实况播放/转场遮罩）由 `ui/animation.rs` 承接；HP 插值由 `widgets/hp_bar.rs`（bevy_tweening）承载；屏幕震动未吸收（P3 扩展路径：`ui/animation.rs` 新增震动组件/系统，算法参考 git 历史 battle_anim.rs）。动画增强计划 v3.1 另述。
 
 ---
 
@@ -46,11 +92,11 @@
 
 ---
 
-## 二、现状分析：`客户端应用` 64 字段 → ECS 拆分
+## 二、现状分析：`客户端应用` 64 字段 → ECS 拆分（历史）
 
-> 本节为迁移蓝图，与 0.18 版本无关，v4.1 内容保留。
+> **v5.0 标注（2026-08-17）**: 本节为迁移蓝图（v4.1 内容），`gui.rs` 已于 2026-08 删除——`客户端应用` 巨型 Resource 已不存在，12 页面/弹窗均已由 `src/client/ui/` 的 ECS 页面/弹窗承载。以下字段映射表**已落地**，保留作追溯与字段命名参考；`登录状态` 现位于 `src/client/mod.rs`（pub enum，cfg client）。
 
-当前 `gui.rs` (~3000 行) 核心是一个 64 字段的巨型 `客户端应用` Resource。12 个页面 + 3 个弹窗通过 `match self.当前页面` 分发。`轮询网络消息` 处理 44 种 `网络事件` 并直接写 `self` 字段。
+当前（历史）`gui.rs` (~3000 行) 核心是一个 64 字段的巨型 `客户端应用` Resource。12 个页面 + 3 个弹窗通过 `match self.当前页面` 分发。`轮询网络消息` 处理 44 种 `网络事件` 并直接写 `self` 字段。
 
 ### 2.1 字段 → ECS 映射表
 
@@ -97,27 +143,28 @@
 
 ## 三、技术架构设计
 
-### 3.1 技术栈（0.18.1 校准）
+### 3.1 技术栈（v5.0：按最终 Cargo.toml）
+
+> v5.0（2026-08-17）：`new-ui` 保留为 **client 别名**（兼容历史 feature 名），`simple-easing` 已删除；唯一客户端无 feature 分支。最终形态：
 
 ```toml
 [features]
 default = ["server", "client", "tls", "new-ui"]
 server = []
-client = ["dep:bevy", "dep:bevy_egui", "dep:egui", "dep:fundsp", "dep:simple-easing"]
+client = ["dep:bevy", "dep:bevy_egui", "dep:egui", "dep:fundsp", "dep:bevy_tweening"]   # 新 UI 客户端（唯一客户端；含引擎依赖 + bevy_tweening）
 hybrid = ["server", "client"]
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rcgen", "dep:rustls-pemfile"]
-new-ui = ["dep:bevy_tweening"]        # 新增：UI 动画
+new-ui = ["client"]              # 兼容别名（旧 gui.rs/battle_anim.rs 已删除）
 
 [dependencies]
-bevy = { version = "0.18", optional = true, default-features = true }  # 目标 0.18.1（见版本现实）
-bevy_egui = "0.33"              # ⚠️ 待验证：0.33 仅兼容 bevy 0.15；升 0.18 后需同步升级
-egui = "0.31"                   # 保留（仅文本输入）
-bevy_tweening = "0.15.0"        # 依赖 Bevy 0.18.1（已核实）
-simple-easing = "1.0"           # 保留：战斗动画缓动
-fundsp = "0.14"                 # 保留：音频
+bevy = { version = "0.18", optional = true, default-features = true }  # 0.18.1
+bevy_egui = { version = "0.39", optional = true }   # 配套 Bevy 0.18 / egui 0.33
+egui = { version = "0.33", optional = true }        # 保留（仅文本输入层）
+bevy_tweening = { version = "0.15", optional = true }  # 依赖 Bevy 0.18.1（HP 插值/动画）
+fundsp = { version = "0.14", optional = true }      # 音频
 ```
 
-> v4.2 与 v4.1 差异：① `bevy` 目标版本 `0.15 → 0.18`；② 删除 `features = ["bevy_bloom"]`（bevy_bloom 是独立 crate，不是 bevy feature）；③ feature 定义对齐实际 `Cargo.toml`（`new-ui` 独立于 `client`）。
+> 编译模式：`cargo run --features client --no-default-features` = 纯客户端；`cargo run`（default） = server+client+tls。`new-ui` 不引入任何额外依赖，仅是 `client` 别名。
 
 ### 3.2 System 调度图（0.18.1 校准）
 
@@ -133,12 +180,13 @@ StateTransition:                                    ← OnEnter/OnExit 在此执
   └── 页面切换（on_enter → spawn 实体树 / on_exit → despawn）
 
 Update:
-  ├── [egui 输入 SystemSet]     — egui Window overlay 渲染（仅含输入框的页面）
+  ├── [egui 输入 SystemSet]     — egui Window overlay 渲染（登录/注册/昵称/搜索，EguiPrimaryContextPass）
   ├── [页面交互 SystemSet]      — 按钮 Interaction 检测 + GUI指令 发送（.run_if(in_state(...))）
   ├── [动画驱动 SystemSet]
-  │     ├── HP条插值 System    — 读取 目标hp → 平滑写入 HP条数据组件
-  │     ├── 实况序列播放 System — 帧索引推进
-  │     ├── ~~霓虹脉冲 System~~  — ⚠️ 已废弃（v4.3 移除）：扁平化后无 UiMaterial uniform 可同步
+  │     ├── HP条插值 System    — widgets/hp_bar.rs（bevy_tweening，after AnimationSystem::AnimationUpdate）
+  │     ├── 伤害数字产出/生命周期 System — ui/animation.rs（战斗中页）
+  │     ├── 实况播放 System     — ui/animation.rs（帧索引推进，after 状态文本同步）
+  │     ├── 转场遮罩 System      — ui/animation.rs（战斗页进出全屏 alpha，无条件运行）
   │     └── Toast 滑入/淡出
   └── 音频 System               — fundsp BGM/Sfx 写入                  ← 已在 mod.rs 验证
 
@@ -194,11 +242,16 @@ Bevy State::on_exit(页面A)
 #[derive(Resource)] struct 设置数据 { 菜单打开 }
 
 // ====== Bevy State 机（0.18.1：init_state 注册，已在 mod.rs 验证） ======
+// v5.0：实际落地 11 页（src/client/ui/mod.rs `UiPage`）——注册页/玩家搜索页为 Phase 5 追加；
+// 星域探索 B2 暂缓（不在状态机）。
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
 enum UiPage {
-    登录页, 注册页, 主页, 个人中心, 设置页,
-    生灵列表, 生灵详情, 携行队伍管理, 玩家搜索,
-    PVE挑战, 星域探索, 战斗中,
+    #[default]
+    登录页, 主页, 个人中心, 设置页,
+    生灵列表, 生灵详情, 携行队伍管理,
+    PVE挑战, 战斗中页,
+    // Phase 5 overlay：注册页 / 玩家搜索页（追加在枚举末尾，无破坏）
+    注册页, 玩家搜索页,
 }
 // 注册：
 // app.init_state::<UiPage>()
@@ -216,12 +269,11 @@ enum 主页面弹窗 { 无, 昵称设置, 初始生灵选择 }
 enum 战斗弹窗 { 无, 调整技巧, 战斗结束, 挑战邀请 }
 ```
 
-> **跨页面弹窗策略**: 昵称设置和初始生灵选择弹窗可能在任意页面触发（如 `用户信息已更新` 事件）。
-> 实现方案：弹窗状态存在独立 `Resource<弹窗数据>` 中，不绑 SubStates。`Update` 阶段检查弹窗数据非空时，独立 spawn 弹窗实体（`ZIndex::Global(n)` 覆盖在当前页面之上）。
+> **跨页面弹窗策略（v5.0 已落地）**: 昵称设置 / 初始生灵选择 / 挑战邀请 弹窗为**全局 overlay**（`pages/nickname.rs` / `initial_creature.rs` / `challenge_invite.rs`），非 UiPage 页面、不绑 SubStates——`Update` 阶段检查弹窗数据非空时 spawn 弹窗实体，覆盖在当前页面之上。**架构教训**：弹窗根必须带 `Node { width: Val::Percent(100.0), height: Val::Percent(100.0) }`——子遮罩 `spawn_弹窗_内容` 是 100%×100% Percent 尺寸，无 Node 根时父尺寸为 0 → 整棵弹窗树不渲染（用户实测问题，昵称/初始生灵/挑战邀请三弹窗根均已补 Node）。
 
 ### 4.2 页面 System 标准模板（0.18.1 校准，对照已验证代码）
 
-> **设计意图**: 为 AI 提供统一模板，确保 12 个页面遵循相同生命周期。每个 AI 生成的文件只需填充 `/* 页面特定内容 */`。
+> **设计意图**: 为 AI 提供统一模板，确保所有页面（v5.0：11 页 + 全局弹窗）遵循相同生命周期。每个 AI 生成的文件只需填充 `/* 页面特定内容 */`。
 > v4.2 校准点：`Text::new + TextFont + TextColor` 三件套、`BorderRadius::all`、`despawn_descendants().despawn()` 均来自 `src/client/ui/pages/login.rs` / `home.rs` 已验证写法。
 
 ```rust
@@ -382,11 +434,12 @@ Bevy State 切换是瞬时的（`on_exit` 立即 despawn）。新方案：
 
 | 分类 | 组件 | 用途 |
 |------|------|------|
-| **页面根**（12个） | `登录页根`~`战斗中根` | on_exit despawn 查询 |
-| **弹窗根**（5个） | `昵称弹窗根`、`初始生灵弹窗根`、`调整技巧弹窗根`、`战斗结束弹窗根`、`挑战邀请弹窗根` | 弹窗 despawn 查询 |
-| **egui 输入区**（5个） | `邮箱输入区域`、`密码输入区域`（✅ 已实现 T6-2，2026-08-13 前置修正）、`确认密码输入区域`、`昵称输入区域`、`搜索输入区域` | egui Window 位置锚定 |
+| **页面根**（11个） | `登录页根`~`战斗中根` + `注册页根` + `搜索页根` | on_exit despawn 查询 |
+| **弹窗根**（5个） | `昵称弹窗根`、`初始生灵弹窗根`、`调整技巧弹窗根`、`战斗结束弹窗根`、`挑战邀请弹窗根` | 弹窗 despawn 查询（昵称/初始生灵/挑战邀请为全局 overlay，根带全屏 Node——无 Node 根整树不渲染，v5.0 架构教训） |
+| **egui 输入区**（8 处 Area / 7 个输入锚点） | `邮箱输入区域`（登录/注册各 1）、`密码输入区域`（登录/注册各 1）、`确认密码输入区域`（注册）、`昵称输入区域`（弹窗）、`搜索输入区域`（搜索页）、`记住登录` checkbox 锚点（登录） | egui 位置锚定（`overlay_common.rs` 同源函数，分辨率铁律） |
+| **眼睛按钮**（3个） | `眼睛按钮(眼睛类型)` + `眼睛睁眼图标`/`眼睛闭眼图标` | 密码可见切换——bevy_ui Node（`overlay_common.rs::spawn_眼睛按钮`，30×32 Absolute right0 + FocusPolicy::Block）；睁眼=圆环+瞳孔 / 闭眼=圆环+瞳孔+45°斜线（`UiTransform::from_rotation(Rot2)`）；egui 密码 TextEdit 只留输入层（宽=输入框宽-30） |
 | **数据组件** | `按钮数据`（含 `按钮样式`，v4.3 扁平化新增）、`HP条数据`、`损伤徽章数据`、`入场动画`、`生灵卡片`、`玩家搜索结果行`、`携行队伍栏位`、`探索地图格子`、`实况序列行` | System 驱动写入，驱动 UI 渲染；~~`发光脉冲`~~ 已废弃（v4.3 移除：扁平化无脉冲），~~`霓虹按钮`~~ → `按钮样式` |
-| **按钮标记**（30+个） | `登录按钮`、`注册按钮`、`捕获生灵按钮`、`提交出招按钮`、`放弃战斗按钮`等 | 按钮交互 System 的 Query 过滤器 |
+| **按钮标记**（30+个） | `登录按钮`、`注册按钮`、`捕获生灵按钮`、`提交出招按钮`、`放弃战斗按钮`、`昵称确认按钮`、`接受挑战按钮`、`拒绝挑战按钮`等 | 按钮交互 System 的 Query 过滤器 |
 
 每页面平均 3-6 个按钮标记组件，总计约 60+ 标记组件。全部在 `src/client/ui/components.rs` 中统一定义。
 
@@ -538,9 +591,12 @@ commands.spawn(Camera2d);
 | 损伤徽章 | bevy_ui Node + Text + BackgroundColor | 文字（"轻:1"/"危:3"）+ 底色（橙/深红）三通道辨识，无需 shader |
 | Toast 通知 | bevy_ui Entity + tweening | 独立生命周期 |
 | Modal 遮罩弹窗 | bevy_ui 遮罩实体 + 弹出实体 | ZIndex 层级管理 |
-| **文本输入框** | **egui overlay** | IME/光标/选区/复制粘贴（**登录页已实现 T6-2，2026-08-13 前置修正**；注册/昵称/搜索仍 Phase 5） |
-| **密码输入** | **egui overlay** | 同上 + 掩码（**登录页已实现 T6-2，2026-08-13 前置修正**） |
-| **egui overlay 锚点** | **随窗口尺寸动态计算** | **铁律（2026-08-13）**：不得固定像素锚定导致 resize 错位；锚点与 bevy_ui **同源函数**（`登录页_锚点`/`登录页_卡片尺寸`），`Area::constrain(false)` 允许溢出负坐标，两图层始终对齐（登录页已落地 T6-5/T6-6，src/client/ui/pages/login.rs；注册/昵称/搜索必须复用此模式） |
+| **文本输入框** | **egui overlay** | IME/光标/选区/复制粘贴（**登录/注册/昵称/搜索 均已实现（Phase 5）**；设置页编辑未做，见下） |
+| **密码输入** | **egui overlay** | 同上 + 掩码（**登录/注册 均已实现**；掩码切换由 bevy_ui 眼睛按钮承载，egui 只留 TextEdit 输入层） |
+| **显示密码切换** | **bevy_ui 眼睛按钮** | **v5.0 新增**：密码框锚点内 Absolute right0 30×32 + `FocusPolicy::Block` 的 bevy_ui Node（`overlay_common.rs::spawn_眼睛按钮`）；睁眼=圆环+瞳孔 / 闭眼=圆环+瞳孔+45°斜线（`UiTransform::from_rotation(Rot2)`）；egui 密码 TextEdit 只占左段（`desired_width = 输入框宽 - 30`）——「egui 只作输入层」架构原则（登录/注册页共用） |
+| **egui overlay 锚点** | **随窗口尺寸动态计算** | **铁律（2026-08-13）**：不得固定像素锚定导致 resize 错位；锚点与 bevy_ui **同源函数**（`overlay_common.rs::卡片尺寸`/`居中卡片锚点`/`内容区输入框宽`，登录页为落地范例），`Area::constrain(false)` 允许溢出负坐标，两图层始终对齐（登录/注册/昵称/搜索均复用 `overlay_common.rs`，src/client/ui/pages/） |
+
+> **v5.0 egui 保留范围定稿（2026-08-17）**：egui 共 **8 处 Area**、7 个 TextEdit 输入锚点 + 1 个 checkbox（登录页记住登录）——登录 3（邮箱/密码/记住登录）、注册 3（邮箱/密码/确认密码）、昵称 1、搜索 1。显示密码切换（登录 1 + 注册 2 = 3 个）为 bevy_ui 眼睛按钮，**不再占用 egui**。设置页（服务器地址/自动连接）为 **bevy_ui 只读展示**，编辑未实现（原 Phase 5 内容，现不在已交付范围）。
 
 > ⚠️ **版本风险（重要）**：`bevy_egui 0.33` 明确依赖 bevy 0.15（动画增强计划 G2 已记录）。将 bevy 升到 0.18 后，**bevy_egui 必须同步升级**（0.34+），否则 `client` feature 无法编译。升级前需确认：① bevy_egui 0.34+ 是否存在；② 其对应 egui 版本；③ `EguiContexts`/`bevy_asset_id_to_egui_tex_id` 等 API 是否变化。若找不到兼容版本，备选方案：egui 独立于 bevy 运行（不经 bevy_egui 桥接），仅在每帧绘制时与 bevy 交换输入事件——实现成本较高，**待验证后决策**。
 
@@ -597,6 +653,8 @@ commands.spawn((
 
 ### 5.5 战斗界面特殊处理
 
+> **v5.0 状态**：本节的「旧实现（egui）」为迁移前历史；「新实现（bevy_ui）」已落地于 `pages/battle.rs` + `widgets/hp_bar.rs`（HP 条 Node.width 百分比 + `Hp条数据` 驱动 + bevy_tweening 补间）。伤害数字/实况序列播放/转场遮罩**已由 `ui/animation.rs` 激活**（注册于 mod.rs，见动画增强计划 v3.1）；battle_anim.rs 已删除，P3 屏幕震动为扩展路径。
+
 战斗页最大的迁移难点——当前依赖 egui `ctx.animate_value_with_time` 做 HP 平滑、`ctx.request_repaint()` 做序列帧播放、`layer_painter` 做伤害数字。
 
 | 功能 | 旧实现（egui） | 新实现（bevy_ui） |
@@ -640,22 +698,22 @@ fn 战斗HP条更新(
 
 ### 6.1 实施原则
 
-1. **双轨并行**: 旧 egui UI 与新 bevy_ui 同时存在，通过编译 feature flag 切换（`new-ui`，已在 Cargo.toml）
-2. **逐页迁移**: 完成一页、测试一页、交付一页
-3. **不变更网络层**: `network_task.rs` 和 `GUI指令`/`网络事件` 枚举保持不变
-4. **保留战斗动画引擎**: `battle_anim.rs` 的 `战斗动画状态` Resource 不变，仅 UI 读取方式从 `self.动画状态.xxx` 变为 `Res<战斗动画状态>.xxx`
+1. **单轨唯一客户端**: 旧 egui UI（`gui.rs`）已删除（2026-08-16 用户拍板），`new-ui` 唯一客户端——`客户端启动()` 唯一入口直接转入 `启动新UI()`，无 feature 分支切换
+2. **逐页迁移**: 完成一页、测试一页、交付一页（Phase 1-5 已全部完成）
+3. **不变更网络层**: `network_task.rs` 和 `GUI指令`/`网络事件` 枚举保持不变（v4.4：仅 T9-7 追加 `查询进行中对局` 指令/事件；`指令发送失败` 回传通道为 P0 原生修复新增；Phase 5 追加 注册/设置昵称/选择初始生灵/搜索玩家/发起挑战/响应挑战 的桥接臂）
+4. **战斗动画引擎**: ~~保留 `battle_anim.rs`~~（v4.4 已否一次，改用 `resources.rs` 独立占位 `动画状态`）——**v5.0 最终裁决：`battle_anim.rs` 已删除**，P1 能力由 `ui/animation.rs` 承接（伤害数字产出/生命周期/实况播放/转场遮罩），HP 插值由 `widgets/hp_bar.rs`（bevy_tweening）承载；P3 屏幕震动扩展路径 = `ui/animation.rs` 新增震动组件/系统（算法参考 git 历史 battle_anim.rs）。见 `okf/客户端/动画增强计划.md` v3.1。
 
 ### 6.2 时间线
 
-| 阶段 | 内容 | 时间（v4.3 压缩） | 交付物 |
+| 阶段 | 内容 | 时间（v4.3 压缩） | 状态（v4.4） |
 |------|------|------|--------|
-| **Phase 1**: 基础设施 | theme.rs（深灰中性系扁平色板）+ 扁平按钮 demo + 标记组件定义（`按钮样式`）+ App 注册骨架 + 页面切换系统 + 网络桥接 | **1-1.5 周**（原 2-3 周） | 独立 Bevy App：扁平按钮 demo（无辉光/无脉冲）+ 3 页空页面可切换 |
-| **Phase 2**: 展示页 | 主页 + 个人中心 + 设置页（纯信息展示，交互简单） | 1-1.5 周（原 1.5-2 周） | 3 页完整 bevy_ui 实现，含扁平按钮交互 |
-| **登录衔接（前置）** | 登录页 egui overlay（邮箱/密码输入 + 登录按钮） | 当前 Sprint（Phase 2 后即做；2026-08-13 前置依赖修正，T6-2 已实现） | 登录链路可用：输入 → 登录 → 进主页 |
-| **Phase 3**: 列表/详情页 | 生灵列表 + 生灵详情 + 携行队伍管理 + PVE + 搜索（滚动 + 表单 + 调整弹窗） | 2-2.5 周（原 2.5-3.5 周） | 5 页完整实现，含滚动列表和弹窗 |
-| **Phase 4**: 战斗+探索 | 战斗中（HP条/徽章/状态栏/实况序列/伤害数字，扁平化写法）+ 星域探索（地图格子 + 方向按钮） | 2.5-3.5 周（原 3-4 周） | 战斗页在全量测试中达 60fps |
-| **Phase 5**: 注册+收尾（原"登录+注册+收尾"，登录已前置） | egui 文本输入 overlay（注册页/昵称/搜索）+ 旧代码清理 + 性能验收 + 测试迁移 | 2-2.5 周（原 2-3 周） | 全页面 bevy_ui 完成，旧 gui.rs 中 12 页面函数移除 |
-| **合计** | | **约 9-12 周**（原 11-15.5 周；v4.3 依据文策渊 T2-2 评估，Phase 1 1-1.5 周；含约 0.5 周缓冲，具体以排期为准） | |
+| **Phase 1**: 基础设施 | theme.rs（深灰中性系扁平色板）+ 扁平按钮 demo + 标记组件定义（`按钮样式`）+ App 注册骨架 + 页面切换系统 + 网络桥接 | **1-1.5 周**（原 2-3 周） | ✅ 已完成 |
+| **Phase 2**: 展示页 | 主页 + 个人中心 + 设置页（纯信息展示，交互简单） | 1-1.5 周（原 1.5-2 周） | ✅ 已完成 |
+| **登录衔接（前置）** | 登录页 egui overlay（邮箱/密码输入 + 登录按钮） | 当前 Sprint（Phase 2 后即做；2026-08-13 前置依赖修正，T6-2 已实现） | ✅ 已完成（T6-0 自动登录 / T6-4 错误消息 bevy_ui / T6-5/T6-6 分辨率铁律） |
+| **Phase 3**: 列表/详情页 | 生灵列表 + 生灵详情 + 携行队伍管理 + PVE + 搜索（滚动 + 表单 + 调整弹窗） | 2-2.5 周（原 2.5-3.5 周） | ✅ 已完成（3a 生灵列表/详情/队伍 T7-1；3b PVE 挑战 T8-1；玩家搜索 Phase 5 完成） |
+| **Phase 4**: 战斗+探索 | 战斗中（HP条/徽章/状态栏/实况序列/伤害数字，扁平化写法）+ 星域探索（地图格子 + 方向按钮） | 2.5-3.5 周（原 3-4 周） | ⏸ 部分完成：**战斗中页（B1）✅ 已完成**（T9-1/T9-5/T9-6 + P0 原生修复）；**星域探索（B2）⏸ 暂缓/后期重做** |
+| **Phase 5**: 注册+收尾（原"登录+注册+收尾"，登录已前置） | egui 文本输入 overlay（注册页/昵称/搜索）+ 旧代码清理 + 性能验收 + 测试迁移 | 2-2.5 周（原 2-3 周） | ✅ **已完成（2026-08-17）**：注册/昵称/搜索/初始生灵/挑战邀请 overlay + 眼睛按钮 + 登录保存配置 + gui.rs/battle_anim.rs 删除 + new-ui 唯一客户端 |
+| **合计** | | **约 9-12 周**（原 11-15.5 周；v4.3 依据文策渊 T2-2 评估，Phase 1 1-1.5 周；含约 0.5 周缓冲，具体以排期为准） | **主体已全部落地**（Phase 1-5 + 登录衔接 + 战斗中页 B1）；剩余 B2 星域探索暂缓 |
 
 > **2026-08-13 前置依赖修正（T6-3）**: 登录页 egui overlay 从 Phase 5 前置到当前 Sprint（Phase 2 后即做，T6-2 已实现）——原 Phase 5 内容"egui 文本输入 overlay"改为仅含注册页/昵称/搜索，登录不再占用 Phase 5 工期；登录工作量计入当前 Sprint，总工期估算不变（约 9-12 周）。
 >
@@ -664,15 +722,14 @@ fn 战斗HP条更新(
 ### 6.3 Phase 衔接
 
 ```
-Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
+Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5（✅ 全部完成）
   │             │            │            │            │
-  │   编译期 feature flag: "new-ui" 控制是否启用 bevy_ui
-  │   未启用时所有 System 不注册，egui 原样运行
+  │  唯一入口：main.rs → 启动新UI()（无 feature 分支，gui.rs 已删）
   │
   └── 新增依赖 + theme.rs + App 框架 (main.rs 改动 <20 行)
 ```
 
-> **Phase 1 当前进度（v4.3 记录）**：`src/client/ui/` 已落地 mod.rs（App 注册 + 网络桥接 + 初始化相机）、theme.rs、components.rs、resources.rs、pages/{mod,login,home,settings}.rs、widgets/mod.rs；`assets/ui/shaders/neon_border.wgsl` 已存在但 **v4.3 起废弃**（扁平化移除，可移入 `_deprecated/` 留档）。与"3 页空页面可切换"目标接近，但**从未成功编译过**（工具链问题，见 `docs/architecture/构建环境.md`）——Phase 1 收尾第一步是修复构建环境并完成首次真实编译（按 v4.3 扁平色板与扁平按钮）。
+> **当前进度（v5.0 更新）**：`src/client/ui/` 已完整落地 mod.rs（App 注册 + 网络桥接 + 初始化相机 + Toast 根 + 自动登录 + 窗口关闭处理 + 退出终止网络任务）、theme.rs、components.rs、resources.rs、animation.rs、pages/（11 页 + 全局弹窗 overlay）、widgets/（button/hp_bar/info_card/injury_badge/modal/toast）。**v4.4 起可编译运行，v5.0 起为唯一客户端**（`cargo build` 通过；default features 下 11 页 + 弹窗可用）。`assets/ui/shaders/neon_border.wgsl` 已废弃（扁平化移除，可移入 `_deprecated/` 留档）。
 
 ---
 
@@ -695,11 +752,11 @@ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4 ──→ Phase 5
 |---|------|------|------|---------|
 | 1 | 战斗中 HP 条动画性能不达标 | 低（v4.3 已缓解） | 高 | 扁平化后 HP 条即 `Node.width` 百分比方案（无逐像素 shader），实体数更少；仍保留性能预算（战斗页实体数 <200） |
 | 2 | bevy_ui 滚动列表不流畅 | 中 | 中 | `ScrollPosition` 已验证可用；如不流畅可用 `Visibility` toggle 替代虚拟滚动 |
-| 3 | egui/bevy_ui 坐标对齐问题 | 高 | 低 | 仅 5 个 egui 区域，全部 full-width，对齐容错大 |
-| 4 | **Bevy 版本不一致（0.15 直接依赖 vs 0.18 传递依赖）** | **高** | **高** | **v4.2 新增**：统一 Cargo.toml 直接依赖到 0.18（diff 见构建环境.md §5.2）；升级 bevy_egui；工具链修复后立即做首次真实编译 |
-| 5 | **bevy_egui 0.33 与 bevy 0.18 不兼容** | **高** | **高** | **v4.2 新增**：升级 bevy_egui 至兼容版本；备选独立 egui 方案（待验证） |
-| 6 | 开发周期超预期 | 中 | 中 | 逐页交付，随时可停止；旧 egui 一直可用 |
-| 7 | `客户端应用` ~3000行改不动 | — | — | 这是重构动机而非风险——不改成更危险 |
+| 3 | egui/bevy_ui 坐标对齐问题 | 中 | 低 | 仅 8 个 egui Area（登录3/注册3/昵称1/搜索1），全部 full-width 同源锚点（`overlay_common.rs`），对齐容错大；显示密码切换为 bevy_ui 眼睛按钮（`desired_width = 输入框宽-30` 避免覆盖） |
+| 4 | **Bevy 版本不一致（0.15 直接依赖 vs 0.18 传递依赖）** | ~~高~~ 已消除 | 高 | **v4.2 新增**：统一 Cargo.toml 直接依赖到 0.18（diff 见构建环境.md §5.2）；升级 bevy_egui；工具链修复后立即做首次真实编译（**已落地**：0.18.1 / bevy_egui 0.39.1 / egui 0.33.3） |
+| 5 | **bevy_egui 0.33 与 bevy 0.18 不兼容** | ~~高~~ 已消除 | 高 | **v4.2 新增**：升级 bevy_egui 至兼容版本；备选独立 egui 方案（待验证）（**已落地**：bevy_egui 0.39 配套 0.18） |
+| 6 | 开发周期超预期 | 低（v5.0） | 中 | 逐页交付；~~旧 egui 一直可用~~ → **v5.0：gui.rs 已删、无回退，风险已消除** |
+| 7 | `客户端应用` ~3000行改不动 | — | — | 这是重构动机而非风险——**v5.0 已随 gui.rs 删除解决** |
 | 8 | UI 实体数膨胀 | 低 | 低 | 战斗中约100-150 Entity，总 App <800 Entity，远低于 Bevy 性能瓶颈 |
 | 9 | **0.18 API 未覆盖点（bevy_bloom / tweening / SubStates）** | 中 | 中 | **v4.2 新增**：文档标注「待验证」，实现前查 crates.io 最新示例 |
 
@@ -790,9 +847,9 @@ commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::
 
 | # | 操作序列 | 预期结果 | 可自动化? |
 |---|---------|---------|----------|
-| 1.1 | `cargo build --features client,new-ui` | 编译通过（双轨） | ✅ CI |
-| 1.2 | 启动 App，无 `new-ui` feature | egui 原有功能正常 | ✅ CI 无 panic |
-| 1.3 | 启动 App，有 `new-ui` feature | 新扁平按钮 demo 可见（无辉光/无脉冲，深灰中性底），3 页面可 State 切换 | ⚠️ 手动 |
+| 1.1 | `cargo build`（默认 features：server+client+tls+new-ui） | 编译通过（唯一客户端） | ✅ CI |
+| 1.2 | ~~启动 App，无 `new-ui` feature~~ | **v5.0 删除**（gui.rs 已删，无旧 egui 路径） | — |
+| 1.3 | 启动 App（默认 features） | 新扁平 UI 可用（无辉光/无脉冲，深灰中性底），**11 页 + 昵称弹窗**可 State 切换 | ⚠️ 手动 |
 
 > ⚠️ v4.2 前置条件：1.1 之前必须先修复构建环境（`docs/architecture/构建环境.md`）并统一 bevy 版本到 0.18。
 
@@ -823,13 +880,19 @@ commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::
 | 4.4 | 实况序列 8 帧播放完成 | 每帧可见，间隔均匀，播放完毕正确切换到结果 | ⚠️ 手动 |
 | 4.5 | 快速连续点击提交出招按钮 5 次 | 仅第一帧有效，后续不重复提交 | ✅ 集成测试 |
 
-### 10.5 Phase 5 验证
+### 10.5 Phase 5 验证（v5.0：已全部通过/落地）
 
 | # | 操作序列 | 预期结果 | 可自动化? |
 |---|---------|---------|----------|
 | 5.1 | ~~登录页输入邮箱 → 粘贴 (Ctrl+V) → 删除 (Ctrl+A + Backspace)~~ | IME/粘贴/选区正常 | ⚠️ 手动（**已随登录衔接前置修正提前验证，2026-08-13，见 §10.6**） |
-| 5.2 | 网络断开后 → 自动回到登录页 | 旧 egui 逻辑一致 | ✅ 集成测试 |
+| 5.2 | 网络断开后 → 自动回到登录页 | 复位全状态 + 回登录页（gui.rs 已删，无旧路径） | ✅ 集成测试 |
 | 5.3 | `cargo test` 通过 | 所有 proptest + 集成测试通过 | ✅ CI |
+| 5.4 | 登录页/注册页：点击密码框眼睛按钮 → 掩码切换 | 睁眼=圆环+瞳孔 / 闭眼=圆环+瞳孔+45°斜线；点击后 egui TextEdit 下一帧切换 password(true/false)；图标同帧回写（v5.0 眼睛按钮） | ✅ 集成测试 |
+| 5.5 | 注册成功 → 回登录页预填邮箱/密码 | 注册页清空、登录页预填，Toast「注册成功·请登录新账号」（网络桥接 `注册成功` 分支） | ✅ 集成测试 |
+| 5.6 | 新账号登录成功（昵称为空）→ 昵称弹窗强制弹出 | 登录成功 + 用户信息昵称空 → 强制设置（无「稍后」）；预填「玩家{id}」；提交经 `common/validation.rs::校验昵称`（与 core.rs:983 同规则） | ✅ 集成测试 |
+| 5.7 | 登录成功（已保存账号）→ 配置持久化 | `登录成功后保存配置`：去重/置顶/上限 10/截断；记住登录=保存密文、取消=仅邮箱清密码（用户拍板） | ✅ 单测 + 集成 |
+| 5.8 | 玩家搜索页：输入关键词 → 搜索 → 结果行 → 发起挑战 | 提交式搜索 + 结果行 + 行内发起挑战；挑战已发出 Toast；接收方 30s 倒计时自关（服务端 60s 口径差异 P2） | ✅ 集成测试 |
+| 5.9 | 旧代码清理验收 | `gui.rs`/`battle_anim.rs` 已删除；`登录状态` 迁移 `src/client/mod.rs`；`校验昵称` 提取 `src/common/validation.rs`；new-ui 唯一客户端编译通过 | ✅ rg + cargo build |
 
 ### 10.6 登录衔接（前置）验证（2026-08-13 新增）
 
@@ -843,51 +906,57 @@ commands.spawn((ImageNode::new(icon), Node { width: Val::Px(64.0), height: Val::
 
 ---
 
-## 十一、目录结构（v4.2：标注已实现 vs 计划）
+## 十一、目录结构（v5.0：标注已实现 vs 计划）
 
 ```
 src/client/
-├── gui.rs                          # 旧 egui（保留：文本输入 overlay + 网络消息轮询）
-├── audio.rs                        # 已实现：fundsp 音频
-├── battle_anim.rs                  # 已实现：战斗动画状态
-├── fonts.rs                        # 已实现：字体嵌入
-├── network_task.rs                 # 已实现：网络任务
-├── ui/                             # ✅ 已存在（v4.2 记录实际文件）
-│   ├── mod.rs                      # ✅ App 注册 + 网络桥接 + 初始化相机
-│   ├── theme.rs                    # ✅ 色彩/字体/间距常量
-│   ├── components.rs               # ✅ 标记组件定义
-│   ├── resources.rs                # ✅ Resource 定义
+├── audio.rs                        # ✅ 已实现：fundsp 音频（SfxEvent/BgmEvent/音频播放系统）
+├── fonts.rs                        # ✅ 已实现：字体嵌入（HarmonyOS Sans SC）
+├── network_task.rs                 # ✅ 已实现：网络任务（已连接循环/熔断/重连/健康检查/查询进行中对局）
+├── ui/                             # ✅ 新 UI（唯一客户端；main.rs 在 client 特性下直调 启动新UI，无 feature 分支）
+│   ├── mod.rs                      # ✅ App 注册 + 网络桥接（PreUpdate）+ 初始化相机 + Toast 根 + 自动登录 + 窗口关闭处理 + 退出终止网络任务 + 登录成功后保存配置 + 眼睛按钮系统注册
+│   ├── theme.rs                    # ✅ 深灰中性扁平色板/字号/间距/尺寸（明日方舟风）
+│   ├── components.rs               # ✅ 标记组件定义（11 页根 + 弹窗根 + 眼睛按钮 + 交互按钮 + 战斗/PVE/列表/详情/队伍 标记）
+│   ├── resources.rs                # ✅ Resource 定义（网络通道/会话数据/PVE状态/PVE数据/战斗中数据/动画状态/注册页面数据/昵称弹窗数据/搜索数据/初始生灵弹窗数据/挑战邀请数据/缓存）
+│   ├── animation.rs                # ✅ 动画（伤害数字产出/生命周期/实况播放/转场遮罩——承接 battle_anim.rs P1 能力）
 │   ├── pages/
-│   │   ├── mod.rs                  # ✅
-│   │   ├── login.rs                # ✅ 登录页（骨架；egui 登录 overlay 已实现 T6-2，2026-08-13 前置修正）
-│   │   ├── home.rs                 # ✅ 主页（扁平按钮 demo，v4.3 起；原霓虹按钮已废弃）
-│   │   ├── settings.rs             # ✅ 设置页
-│   │   ├── register.rs             # ⏳ 计划（注册页 + egui overlay）
-│   │   ├── profile.rs              # ⏳ 计划（个人中心）
-│   │   ├── creature_list.rs        # ⏳ 计划（生灵列表，滚动）
-│   │   ├── creature_detail.rs      # ⏳ 计划（生灵详情 + 调整技巧弹窗）
-│   │   ├── team.rs                 # ⏳ 计划（携行队伍管理）
-│   │   ├── player_search.rs        # ⏳ 计划（玩家搜索 + egui 搜索框）
-│   │   ├── pve.rs                  # ⏳ 计划（PVE 挑战）
-│   │   ├── exploration.rs          # ⏳ 计划（星域探索，地图格子）
-│   │   └── battle.rs               # ⏳ 计划（战斗中）
+│   │   ├── mod.rs                  # ✅ 页面模块 + System re-export
+│   │   ├── login.rs                # ✅ 登录页（bevy_ui 卡片 + egui 邮箱/密码/记住登录 overlay + 密码框眼睛按钮 + 分辨率铁律 T6-5/T6-6）
+│   │   ├── home.rs                 # ✅ 主页（入口 + 用户信息 + PVE 状态栏 + 重连按钮 T9-7）
+│   │   ├── profile.rs              # ✅ 个人中心（昵称/注册时间/用户ID + 退出登录）
+│   │   ├── settings.rs             # ✅ 设置页（服务器地址/自动连接只读展示，无 egui 依赖）
+│   │   ├── creatures.rs            # ✅ 生灵列表（滚动容器 + 行点击进详情）
+│   │   ├── creature_detail.rs      # ✅ 生灵详情（属性/技巧/克制/损伤 + 调整技巧弹窗）
+│   │   ├── team.rs                 # ✅ 携行队伍管理（勾选 + 保存/移除）
+│   │   ├── pve_challenge.rs        # ✅ PVE 挑战页（难度/规模/参战三级交互 + 预检 + 超时兜底 + 首发排序）
+│   │   ├── battle.rs               # ✅ 战斗中页（双方在场卡 + HP 条 + 出招面板 + 三分支操作区 + 结束视图）
+│   │   ├── register.rs             # ✅ 注册页（bevy_ui 卡片 + egui 3 TextEdit + 密码/确认密码眼睛按钮）
+│   │   ├── player_search.rs        # ✅ 玩家搜索页（提交式搜索 + 结果行 + 行内发起挑战 + egui 搜索框）
+│   │   ├── nickname.rs             # ✅ 昵称弹窗（全局 overlay，登录成功且昵称为空强制设置，无「稍后」）
+│   │   ├── initial_creature.rs     # ✅ 初始生灵弹窗（全局 overlay，新账号 onboarding）
+│   │   ├── challenge_invite.rs     # ✅ 挑战邀请弹窗（全局 overlay，接收方 30s 倒计时自关）
+│   │   ├── overlay_common.rs       # ✅ Phase 5 共享锚点/卡片尺寸（分辨率铁律同源函数）+ 密码框眼睛按钮（bevy_ui Node，30×32 + FocusPolicy::Block）
+│   │   └── exploration.rs          # ⏸ B2 暂缓（星域探索，地图格子）
 │   ├── widgets/
 │   │   ├── mod.rs                  # ✅
-│   │   ├── button.rs               # ⏳ 计划（扁平按钮工厂，v4.3 起，Node+Border）
-│   │   ├── hp_bar.rs               # ⏳ 计划（HP条）
-│   │   ├── injury_badge.rs         # ⏳ 计划（损伤徽章）
-│   │   ├── toast.rs                # ⏳ 计划（Toast）
-│   │   └── modal.rs                # ⏳ 计划（Modal）
-│   └── shaders/                    # ⚠️ v4.3 废弃：霓虹材质/时间同步 System 移除，目录可整体删除
-│       ├── mod.rs                  # ✅（历史）霓虹材质 + 时间同步 System → 已废弃（v4.3）
-│       └── neon_border.wgsl        # ✅（历史）位于 assets/ui/shaders/neon_border.wgsl → 已废弃（v4.3），可移入 _deprecated/ 留档
-└── mod.rs
+│   │   ├── button.rs               # ✅ 扁平按钮工厂（Node+Border+hover/press/禁用态）
+│   │   ├── hp_bar.rs               # ✅ HP 条（Node.width 百分比 + Hp条数据/Hp条更新系统 + bevy_tweening 补间）
+│   │   ├── info_card.rs            # ✅ 信息卡片
+│   │   ├── injury_badge.rs         # ✅ 损伤徽章
+│   │   ├── modal.rs                # ✅ Modal 弹窗（spawn_弹窗_内容；弹窗根须带全屏 Node）
+│   │   └── toast.rs                # ✅ Toast（生命周期计时）
+│   └── shaders/                    # ⚠️ v4.3 废弃：霓虹材质/时间同步 System 移除
+└── mod.rs                          # ✅ 唯一客户端：pub mod ui（cfg client）+ 登录状态（pub enum，旧 gui.rs 迁移）+ pub use audio/fonts
 ```
+
+> 补充：`src/common/validation.rs` = **校验昵称**（2026-08-16 旧 GUI 清理从 gui.rs 提取，客户端/服务端可复用；服务端 core.rs 规则同源但措辞不同未合并）；`src/common/config.rs` = 登录保存配置（`更新已保存账号` 去重/置顶/上限 10/截断）。
 
 ---
 
 ## 十二、版本漂移处置方案（Sprint 0 决策项）
 
+> **v5.0 标注**：本节为历史处置记录（§12.1 选项 A 已执行完毕，见下方处置状态）；其中 2026-08-11 的「迁移工作量 ③ `client/gui.rs` 中 bevy_egui 调用点适配」已随 gui.rs 删除（2026-08-16）成为历史。
+>
 > ✅ **处置状态（2026-08-11）：已执行选项 A**（T1-1 落地，T1-2 回归验证）。
 > 实际落地版本：`bevy = 0.18.1` / `bevy_egui = 0.39.1` / `egui = 0.33.3`（⚠️ **egui 最终为 0.33 而非本节下方原表格中的 0.34**——bevy_egui 0.39.1 只配套 egui 0.33，官方 CHANGELOG 核实）。
 > 验证结果：`cargo build` 0 error；`cargo tree -i bevy@0.15.1` / `egui@0.34.3` 均为空；客户端 9 文件（audio/gui/ui 等）完成 Message/WindowResolution/BorderRadius/despawn_children 适配。
