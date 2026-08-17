@@ -8,7 +8,7 @@ use semon::server::{服务器核心, 服务器配置};
 use semon::common::config::加载配置;
 
 #[cfg(feature = "client")]
-use semon::client::客户端启动;
+use semon::client::ui::启动新UI;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -71,7 +71,7 @@ async fn run_client() -> Result<(), Box<dyn std::error::Error>> {
     let 应用配置 = 加载配置();
     let 配置 = 应用配置.客户端;
 
-    客户端启动(&配置);
+    启动新UI(&配置);
 
     Ok(())
 }
@@ -114,7 +114,7 @@ async fn run_hybrid() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "client")]
     {
         let 客户端配置 = 应用配置.客户端;
-        客户端启动(&客户端配置);
+        启动新UI(&客户端配置);
     }
     
     // 客户端已关闭，终止服务器
