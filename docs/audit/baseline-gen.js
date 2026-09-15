@@ -25,7 +25,8 @@
      node docs/audit/baseline-gen.js --out <path>     # 换输出路径（配默认模式；可把基线写到私有副本）
 
    退出码：0 = 一致 / 成功；1 = **条目差异**（changed/missing/added）或两次扫描不一致（--selfcheck）；
-           **3 = 元信息失配**（B-17 生成器自哈希不符 / B-18 头部声明条目数不符）——
+           **3 = 元信息失配**（B-17 生成器自哈希不符 / B-18 头部声明条目数不符 /
+                ★ t3 判定面规模收缩：`COVERAGE-SHRINK` / `ENTRIES-SHRINK`）——
                与 exit 1 **独立**，便于把"内容变了"与"头部声明漂了/不是本生成器产的"分开判；
            2 = 用法或 IO 错误（含"生成模式下覆盖清单里有文件缺失"）。
            **优先级**：元信息失配(3) > 条目差异(1)；两者同时存在 ⇒ 返回 **3**，且**两侧读数都打印**。
@@ -66,6 +67,19 @@
        头部无条目数声明时同理 WARN。⇒ **旧基线仍可 `--check`**（不因本整改被"锁死"）。
      · **只读性未被破坏**：新增逻辑全在 `--check` 分支内；`--check` / `--selfcheck` / `--stdout`
        三条路径依旧**结构性不写盘**（唯一 `fs.writeFileSync` 仍在默认生成分支内）。
+   ★★★ t3 整改（波次 11 封口批；主上已批准立案）：**覆盖集扩容 ＋ 判定面规模预注册（P-23）**
+     缺口（波次 9 收口 `docs/audit/05 §7.192⑫` 登记）：覆盖集是**硬编码清单** ⇒ 波次 8~11 的**新载体
+     不在判定面内**（当场实测：`96-`/`97-`/`99-`/`101-`/`102-`/`103-` 命中行各 `0`）⇒ **被写坏时 `--check` 检不出**。
+     · **COVERAGE 扩容（只新增；既有 `13` 个条目的文本与顺序一字未动，`P-20` 历史不删）**：见 `COVERAGE` 注释块。
+     · **EXT 白名单增补 `.rs`**：波次 7~11 的探针（`examples/*.rs`）与实现（`src/render/*.rs`）是 `.rs`；
+       不增补则上述**目录条目扫不进任何文件**（`.rs` 会落进"非瞬态排除项"而**不入基线**）。
+       ★ 实测（开工当场）：既有覆盖目录内 `.rs` = `0` 件（`wrsk/**` 递归 `0`）⇒ 该扩宽
+       **不改变既有任一条目的成员资格**（控制臂 = 同一**冻结副本**上跑新旧两版生成器，条目集逐位相同）。
+     · **判定面规模预注册（`P-23`）**：`COVERAGE_MIN`（覆盖清单**条数**下界）＋ `ENTRIES_MIN`
+       （纳入基线的**文件路径条数**下界）⇒ **规模小于预注册值 ⇒ 响亮失败**（回显实际/预注册，
+       打印 `COVERAGE-SHRINK` / `ENTRIES-SHRINK`，返回 **退出码 3**）。确需收缩 ⇒ **必须**就地改写
+       这两个常量**并在本段登记「收缩项清单 / 理由 / 批准者」**（**不得静默**；未登记即当缺陷处理）。
+     · **判定面规模只印 stdout**；**不得**写入基线本体（自指处置：保持"基线文本 = 条目集的纯函数"）。
    ============================================================================ */
 
 const fs = require('fs');
@@ -93,11 +107,44 @@ const COVERAGE = [
   { rel: 'wrsk/tetra-ridge', kind: 'dir', why: '探针目录 ③' },
   { rel: 'wrsk/terrain-lab', kind: 'dir', why: '探针目录 ④' },
   { rel: 'wrsk/world-parity', kind: 'dir', why: '探针目录 ⑤（世界核逐值对照 harness：ref/dump-js/compare/digest）' },
-  { rel: 'docs/design/世界核MVP-接口契约.md', kind: 'file', why: '世界核 MVP 接口契约（D1/D2/D3 → 可跑核的签名、逐值对照矩阵与预注册容差）' }
+  { rel: 'docs/design/世界核MVP-接口契约.md', kind: 'file', why: '世界核 MVP 接口契约（D1/D2/D3 → 可跑核的签名、逐值对照矩阵与预注册容差）' },
+
+  // ★★ t3（波次 11 封口批；主上已批准立案）：**波次 8~11 的新载体**纳入判定面。
+  //   ★ 上列 `13` 个既有条目**一字未动**（只新增；`P-20` 历史不删）。
+  //   ★ 规则（**先预注册**，再取数）：① 波次 8~11 的**载体目录**（dir 递归）；② 波次 8~11 的**具名单件载体**。
+  //   ★ 目录条目会连带扫入同目录的**更早件**（如 `examples/` 的波次 2 示例、`okf/技术债/` 的 `T-22`~`T-35`）
+  //     —— 这是**目录递归**这一根治形态的必然代价：只**新增**条目，**不改变**既有任一条目的含义。
+  { rel: 'docs/audit/checks-r1', kind: 'dir', why: '波次 9~11 门禁目录（渲染判据面.check.js / m1-落地记录.md）' },
+  { rel: 'docs/architecture', kind: 'dir', why: 'AGENTS §11 证据台账目录（`t356` 搬移产物，5 件）' },
+  { rel: 'examples', kind: 'dir', why: '显式探针目录（含具名的 examples/w9t2_m5_probe.rs；★ 需 EXT 增 `.rs`）' },
+  { rel: 'src/render', kind: 'dir', why: '渲染自研实现模块（m1.rs / mod.rs；★ 需 EXT 增 `.rs`）' },
+  { rel: 'okf/技术债', kind: 'dir', why: 'okf 技术债出口登记目录（含波次 10 新增 T-36）' },
+  { rel: 'docs/design/渲染自研-判据面与里程碑.md', kind: 'file', why: '渲染自研判据面（被其 `§6` / `§11` 大量引用）' },
+  { rel: 'docs/audit/93-渲染自研M1独立验证.md', kind: 'file', why: '渲染自研线报告（此前不在判定面内）' },
+  { rel: 'docs/audit/94-渲染线重核.md', kind: 'file', why: '渲染线重核报告（此前不在判定面内）' },
+  { rel: 'docs/audit/95-U2U3探针核验.md', kind: 'file', why: '`U-2` / `U-3` 非作者核验报告' },
+  { rel: 'docs/audit/96-M5探针与登记源复核.md', kind: 'file', why: '`M5` 探针与登记源复核报告' },
+  { rel: 'docs/audit/97-t4落地与失锚订正复核.md', kind: 'file', why: '`t4` 落地与失锚订正复核报告' },
+  { rel: 'docs/audit/98-波次9收口写入复核.md', kind: 'file', why: '波次 9 收口写入复核报告' },
+  { rel: 'docs/audit/99-§8订正独立复核.md', kind: 'file', why: '`§8` 订正独立复核报告' },
+  { rel: 'docs/audit/100-本地提交基线与准备.md', kind: 'file', why: '本地提交基线与准备报告' },
+  { rel: 'docs/audit/101-t3落地非作者复核.md', kind: 'file', why: '`t3` 落地非作者复核报告' },
+  { rel: 'docs/audit/102-spec残项收口复核.md', kind: 'file', why: 'spec 残项收口复核报告' },
+  { rel: 'docs/audit/103-b1与修正口径复核.md', kind: 'file', why: '`B1` 与修正口径复核报告' }
 ];
 
+// ★★★ t3：判定面规模**预注册下界**（`P-23`：判据只允许由**预注册的集合**定义，**不得事后收缩**）
+//   `COVERAGE_MIN` = `COVERAGE` 清单**条数**下界；`ENTRIES_MIN` = 纳入基线的**文件路径条数**下界。
+//   ★ 小于下界 ⇒ `COVERAGE-SHRINK` / `ENTRIES-SHRINK` **响亮失败**（退出码 3），并回显实际值与预注册值。
+//   ★ 确需收缩 ⇒ **必须**就地改写下面两值，**并在文件头 ★★★ t3 段登记「收缩项清单 / 理由 / 批准者」**。
+const COVERAGE_MIN = 30;   // t3 改造后 = 13（既有）＋ 17（新增：目录 5 ＋ 具名文件 12）
+const ENTRIES_MIN = 108;   // t3 改造后 = 65（既有）＋ 43（新增；开工当场实测，口径 = 文件路径条数）
+
 // 扩展名白名单 = "源文件"的机器可读定义（**不用**"我认识的那些文件"这种口语定义）
-const EXT = ['.js', '.mjs', '.cjs', '.html', '.md', '.css', '.json'];
+// ★ t3：增补 `.rs` —— 波次 7~11 的探针（`examples/*.rs`）与实现（`src/render/*.rs`）是 `.rs`；
+//   不增补则相应**目录条目扫不进任何文件**（`.rs` 会落进"非瞬态排除项"而**不入基线**）。
+//   ★ 实测（开工当场）：既有覆盖目录内 `.rs` = `0` 件（`wrsk/**` 递归 `0`）⇒ 该扩宽**不改变既有条目的成员资格**。
+const EXT = ['.js', '.mjs', '.cjs', '.html', '.md', '.css', '.json', '.rs'];
 
 // ★ t107：**瞬态类**的机器可读定义 —— 命中者**静默排除**（不进文件本体；条数只进 stdout）
 //   理由：它们是"写者正在干活"的痕迹，不是被审内容；让它们进文件 = 让任何写者都能伪造"基线变了"。
@@ -267,6 +314,13 @@ function main(argv) {
   }
   const rootAbs = opt.root ? path.resolve(opt.root) : ROOT;
 
+  // ★ t3（P-23）：判定面规模下界 —— 覆盖清单**条数**（一切模式，含只读三路；收缩 ⇒ 响亮失败）
+  if (COVERAGE.length < COVERAGE_MIN) {
+    console.log('[COVERAGE] COVERAGE-SHRINK 实际=' + COVERAGE.length + ' 预注册下界=' + COVERAGE_MIN +
+      ' ⇒ 判定面被收缩（P-23）；未登记收缩即当缺陷处理（登记格式见文件头 ★★★ t3 段）。');
+    return 3;
+  }
+
   if (opt.selfcheck) {
     const si = selfInfo();
     const n = (isFinite(opt.samples) && opt.samples >= 2) ? opt.samples : 2;
@@ -307,6 +361,18 @@ function main(argv) {
   }
 
   const sc = scan(rootAbs);
+
+  // ★ t3（P-23）：判定面规模**断言 ＋ 常报**（口径 = 纳入基线的**文件路径条数**）
+  //   ★ `--stdout` 的契约 = "只把基线打到 stdout" ⇒ 该路径**只断言、不额外打印**（保持字节契约不变）。
+  if (!opt.stdout) {
+    console.log('[ENTRIES] 判定面规模=' + sc.entries.length + '（口径 = 纳入基线的文件路径条数；预注册下界 = ' + ENTRIES_MIN + '）');
+  }
+  if (sc.entries.length < ENTRIES_MIN) {
+    console.log('[ENTRIES] ENTRIES-SHRINK 实际=' + sc.entries.length + ' 预注册下界=' + ENTRIES_MIN +
+      ' ⇒ 判定面被收缩（P-23）；缺失/消失项见下；未登记收缩即当缺陷处理（登记格式见文件头 ★★★ t3 段）。');
+    for (const m of sc.missingCoverage) console.log('  MISSING-COVERAGE ' + m.rel + '  # ' + m.reason);
+    return 3;
+  }
 
   if (!opt.check) {
     if (sc.missingCoverage.length) {
@@ -424,7 +490,7 @@ function usage() {
   console.log('  --root <dir>    换扫描根（用于在私有副本上演示）');
   console.log('  --sub <前缀>    只比对 relpath 以该前缀开头的条目');
   console.log('  --base <path>   读另一份基线（默认 docs/audit/00-baseline.sha256）；私有副本判别力对照用；**支持绝对路径**（t124 修）');
-  console.log('退出码：0 一致 / 1 条目差异或自检不一致 / 3 元信息失配（B-17 生成器自哈希、B-18 头部条目数）/ 2 用法或 IO 错误');
+  console.log('退出码：0 一致 / 1 条目差异或自检不一致 / 3 元信息失配（B-17 生成器自哈希、B-18 头部条目数、★ t3 判定面规模收缩 COVERAGE-SHRINK／ENTRIES-SHRINK）/ 2 用法或 IO 错误');
 }
 
 process.exitCode = main(process.argv.slice(2));
