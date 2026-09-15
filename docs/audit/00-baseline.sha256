@@ -82,7 +82,7 @@ docs/design/三角形-四面体世界落地方案.md	da413a933979fb85eb84839353d
 docs/design/世界核MVP-接口契约.md	8e373d24d9b1e621382fc8dd97792a1534fbda48ac1a9159cde22daeb5f2317c	74872	Get-FileHash docs/design/世界核MVP-接口契约.md -Algorithm SHA256
 docs/design/决策记录（已定稿）.md	fcb1bd33933ddbf9035e4f159fe2fb48ef99cdd18dec7b52fe0701a6e599dc80	125853	Get-FileHash docs/design/决策记录（已定稿）.md -Algorithm SHA256
 docs/design/密度场与种子链规格.md	ad8c2749f38de9e204583029ce04c89ee0a965b7143f16b1322ba63c155c8a91	262311	Get-FileHash docs/design/密度场与种子链规格.md -Algorithm SHA256
-docs/design/渲染自研-判据面与里程碑.md	5c69fe34bdb59bbeb4c5b329505aed6438e20c984662b286a6fbc7e7219f0fa2	114377	Get-FileHash docs/design/渲染自研-判据面与里程碑.md -Algorithm SHA256
+docs/design/渲染自研-判据面与里程碑.md	9f107dda0c7c424a1ccc1e67253fdce268c064c5a702be123011318a8f1c63c1	118944	Get-FileHash docs/design/渲染自研-判据面与里程碑.md -Algorithm SHA256
 examples/check_creature_integrity.rs	7aa7f6ce9a8c63ac1f7dd59ed9feee21d82a0ef0c0d9d535e931d4f84a831c76	4597	Get-FileHash examples/check_creature_integrity.rs -Algorithm SHA256
 examples/import_creatures.rs	038389d8b5efe15f0f3d21dbc0b0461606a509bd66c8fd9edf387a27b35050a4	31574	Get-FileHash examples/import_creatures.rs -Algorithm SHA256
 examples/import_effect_templates.rs	1195e178eb9def0c5c152f2ac55a564a7b7c4bd781905de97c6ce32b48decbc8	13860	Get-FileHash examples/import_effect_templates.rs -Algorithm SHA256
@@ -92,7 +92,7 @@ examples/w11t2_common/anchor.rs	af31aa2885923ba59022ea206e9d97df962480fc306135f2
 examples/w11t2_v1v2_probe.rs	95d4e1fe55c07e027d08fda5dc49fe0dd665264e7868fba29689f6d6808f55f7	41711	Get-FileHash examples/w11t2_v1v2_probe.rs -Algorithm SHA256
 examples/w7t1_u2_window.rs	09f36319ced1c25cd7e90e1a76418a63480f4b0e807af99d63797c788926f6ec	8312	Get-FileHash examples/w7t1_u2_window.rs -Algorithm SHA256
 examples/w7t1_u3_vulkan.rs	bbac5665d5cef3bfb46937c8e86c3048abbb1cb9bd7cb83ada01df387d0e6d88	9722	Get-FileHash examples/w7t1_u3_vulkan.rs -Algorithm SHA256
-examples/w9t2_m5_probe.rs	08567fab86ac20e3e86072632a5143141d2c2378bdbbca208fb0bc489289e688	30849	Get-FileHash examples/w9t2_m5_probe.rs -Algorithm SHA256
+examples/w9t2_m5_probe.rs	e57946542def7200a381525dd1c30a6f04993ed174fc67a0e5249bcc93148ec5	36821	Get-FileHash examples/w9t2_m5_probe.rs -Algorithm SHA256
 examples/world_core.rs	9dd59f774750bf09ae705b081851aa16e645b6fe61994445ce9bf9af69c5beb1	5593	Get-FileHash examples/world_core.rs -Algorithm SHA256
 okf/技术债/T-22-会话令牌无呈递通道.md	999107b9214cb843d3c4219e40439c52621ceb9faafca03b8c7818f8524904ab	3842	Get-FileHash okf/技术债/T-22-会话令牌无呈递通道.md -Algorithm SHA256
 okf/技术债/T-23-传输抽象缺失.md	33704576f3b712b92a8a34e264f34a3326ede2d10947d6f7557dd32852306256	7577	Get-FileHash okf/技术债/T-23-传输抽象缺失.md -Algorithm SHA256
