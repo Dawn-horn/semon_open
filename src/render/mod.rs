@@ -28,3 +28,8 @@ pub mod m1;
 /// 「预注册项名 ↔ 实现常量」的一一对应（`P-15`）。★ 本行**不引入新的全局 `#![allow]`**。
 #[allow(non_snake_case, non_upper_case_globals)]
 pub mod m2;
+/// ★ `m3`（波次 13 `t20`；判据面 `§11.7`）—— 与 `m1`／`m2` **同体例**（逐字条目名 ⇒ 就地豁免，**不**改名）。
+/// ★ 预注册项名 `center.x`∕`center.y`∕`center.z`∕`half_extents.x`∕`half_extents.y`∕`half_extents.z`
+/// 的**分量后缀**是小写形态 ⇒ 实现侧常量沿用同一后缀，改名会破坏「预注册项名 ↔ 实现常量」的一一对应（`P-15`）。
+#[allow(non_snake_case, non_upper_case_globals)]
+pub mod m3;

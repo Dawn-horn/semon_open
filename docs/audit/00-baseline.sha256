@@ -54,7 +54,7 @@
 #   wrsk/terrain-lab/_acceptance-latest.txt   # ext-not-in-whitelist: .txt
 #   wrsk/terrain-lab/_final-snapshot.txt   # ext-not-in-whitelist: .txt
 [ENTRIES]
-# 计数对象 = 纳入基线的**文件路径条数**；本基线共 113 条
+# 计数对象 = 纳入基线的**文件路径条数**；本基线共 115 条
 AGENTS.md	a5ba04f1890233b9f3d1a413ae2058051933c5b8c458b7d53c8383679abf314c	31566	Get-FileHash AGENTS.md -Algorithm SHA256
 docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md	f67f20a71b3ebb7acfdc781cf835628e34bdc557482a86a3164f9ee7cc0b46d9	11915	Get-FileHash docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md -Algorithm SHA256
 docs/architecture/协作与写者纪律-现场台账（AGENTS§8证据）.md	d7da2fc81dbb7f45e8b8f72a63a62007f5bca9636081ed148bb4c942a515030f	20186	Get-FileHash docs/architecture/协作与写者纪律-现场台账（AGENTS§8证据）.md -Algorithm SHA256
@@ -82,7 +82,7 @@ docs/design/三角形-四面体世界落地方案.md	da413a933979fb85eb84839353d
 docs/design/世界核MVP-接口契约.md	8e373d24d9b1e621382fc8dd97792a1534fbda48ac1a9159cde22daeb5f2317c	74872	Get-FileHash docs/design/世界核MVP-接口契约.md -Algorithm SHA256
 docs/design/决策记录（已定稿）.md	fcb1bd33933ddbf9035e4f159fe2fb48ef99cdd18dec7b52fe0701a6e599dc80	125853	Get-FileHash docs/design/决策记录（已定稿）.md -Algorithm SHA256
 docs/design/密度场与种子链规格.md	ad8c2749f38de9e204583029ce04c89ee0a965b7143f16b1322ba63c155c8a91	262311	Get-FileHash docs/design/密度场与种子链规格.md -Algorithm SHA256
-docs/design/渲染自研-判据面与里程碑.md	7ef91c1c387504eba03cc7f59460b66bf537b6965765b201f1156a03658ece7d	139774	Get-FileHash docs/design/渲染自研-判据面与里程碑.md -Algorithm SHA256
+docs/design/渲染自研-判据面与里程碑.md	4559df958b856d33e2155380fd4e22f45ccd9265d65de9132c439be280765fd7	157083	Get-FileHash docs/design/渲染自研-判据面与里程碑.md -Algorithm SHA256
 examples/check_creature_integrity.rs	7aa7f6ce9a8c63ac1f7dd59ed9feee21d82a0ef0c0d9d535e931d4f84a831c76	4597	Get-FileHash examples/check_creature_integrity.rs -Algorithm SHA256
 examples/import_creatures.rs	038389d8b5efe15f0f3d21dbc0b0461606a509bd66c8fd9edf387a27b35050a4	31574	Get-FileHash examples/import_creatures.rs -Algorithm SHA256
 examples/import_effect_templates.rs	1195e178eb9def0c5c152f2ac55a564a7b7c4bd781905de97c6ce32b48decbc8	13860	Get-FileHash examples/import_effect_templates.rs -Algorithm SHA256
@@ -91,6 +91,7 @@ examples/skill_rating_demo.rs	a462c3fd98dc0954580f8665e30cc6be5add8508e2b9209f2b
 examples/w11t2_common/anchor.rs	af31aa2885923ba59022ea206e9d97df962480fc306135f2f73cb58211ac8455	9204	Get-FileHash examples/w11t2_common/anchor.rs -Algorithm SHA256
 examples/w11t2_v1v2_probe.rs	95d4e1fe55c07e027d08fda5dc49fe0dd665264e7868fba29689f6d6808f55f7	41711	Get-FileHash examples/w11t2_v1v2_probe.rs -Algorithm SHA256
 examples/w13m2_probe.rs	ceff7195c439d84e45a21e91d73b2473d39d822b3165faf90f105d31c32ec09e	28611	Get-FileHash examples/w13m2_probe.rs -Algorithm SHA256
+examples/w13m3_probe.rs	59e22379e5afd544958ff0ab708bd424397ad8f81c0503c37ffd8e835dd293e4	38830	Get-FileHash examples/w13m3_probe.rs -Algorithm SHA256
 examples/w7t1_u2_window.rs	09f36319ced1c25cd7e90e1a76418a63480f4b0e807af99d63797c788926f6ec	8312	Get-FileHash examples/w7t1_u2_window.rs -Algorithm SHA256
 examples/w7t1_u3_vulkan.rs	bbac5665d5cef3bfb46937c8e86c3048abbb1cb9bd7cb83ada01df387d0e6d88	9722	Get-FileHash examples/w7t1_u3_vulkan.rs -Algorithm SHA256
 examples/w9t2_m5_probe.rs	36fdf388a0bfde974ff298ca69252e4b328c3b9a541b3265b490763cb54785d9	37465	Get-FileHash examples/w9t2_m5_probe.rs -Algorithm SHA256
@@ -110,7 +111,8 @@ okf/技术债/log.md	852a7283f24bd5e63109e8d30020a8fdb724e7872b305a7e9b3e267f920
 okf/技术债/台账.md	61c864448f8b0774d18cb741ef389b8b27b2d3a6f0d12bda40c60f652d9cb47d	121886	Get-FileHash okf/技术债/台账.md -Algorithm SHA256
 src/render/m1.rs	3dd4e0ab006d5b8cbe9c5766c22fd0dada4856a8d89966861c78e73882b7d714	78427	Get-FileHash src/render/m1.rs -Algorithm SHA256
 src/render/m2.rs	e6547cd2c8e5e558e7975bc32181327c2bd2f46bbec85b3b1a58d63f499c5a29	18951	Get-FileHash src/render/m2.rs -Algorithm SHA256
-src/render/mod.rs	70e93f3e01627c39bc72a2a326112f9ba19f0b9c2eccb2f1672521fc53669251	2363	Get-FileHash src/render/mod.rs -Algorithm SHA256
+src/render/m3.rs	b66ed251c369cf1085e5f7ce83d89810bde001b6e4c1b6eda6d1dcbefb63ce9d	27748	Get-FileHash src/render/m3.rs -Algorithm SHA256
+src/render/mod.rs	c6ac1514fbaf2bdf77da45105c7397cbccdf7c4f79bf5344fea318d2842f5f0b	2853	Get-FileHash src/render/mod.rs -Algorithm SHA256
 wrsk/terrain-lab/README.md	734c47c36ae22dfb3f3d07da4a6e0a897239a73f6af38fd6ca3e01ef543d6787	8962	Get-FileHash wrsk/terrain-lab/README.md -Algorithm SHA256
 wrsk/terrain-lab/_recompute-by-domstub.js	2b80221cc88789bf4b1800d6e1f73d29cf0db79b734ef49eb4f80a75e0298915	13243	Get-FileHash wrsk/terrain-lab/_recompute-by-domstub.js -Algorithm SHA256
 wrsk/terrain-lab/app.js	1249899bed3e60488c663ffe092ea9819072ac99ca32100fa18a4e3b8c5076c2	108626	Get-FileHash wrsk/terrain-lab/app.js -Algorithm SHA256
