@@ -428,7 +428,13 @@ function main(argv) {
 
   console.log('[CHECK] root=' + rootAbs + '  base=' + opt.base + (opt.sub ? ('  sub=' + opt.sub) : ''));
   console.log('[CHECK] baseline-self-sha256=' + crypto.createHash('sha256').update(baseText, 'utf8').digest('hex') +
-    ' bytes=' + Buffer.byteLength(baseText, 'utf8') + '（对被读取的基线文本计算 ⇒ 可把 verdict 钉到唯一基线版本）');
+    ' bytes=' + Buffer.byteLength(baseText, 'utf8') + '（对被读取的基线文本计算 ⇒ 可把 verdict 钉到唯一基线版本）' +
+    // ★ `t45`（`#98`；★ **只加注，不改判定语义**）：本行是**自指字段** —— 基线件一旦被刷新（captain 职责），
+    //   本行 `sha` 即随之改变（★ **同为 `bytes` 亦可不同 `sha`**）⇒ ★ **（易失）**：引用必须**连带该 `sha` 整串**，
+    //   且**不得**主张「本输出逐字节可复现」；★ 可复现的是**结论** `result=IDENTICAL`。
+    //   ★ **规范化读数（剔除本行后比对）** = `node .w13-p2-preimage/规范化读数.js`（两次 `--check` 的原始输出
+    //   剔除本行后**逐位相同** ⇒ 证明**其余部分可复现**）。
+    '（★ **易失（`t45` ∕ `#98`）**：随基线刷新而变 ⇒ 引用须连带此 `sha` 整串、**不得**主张本行逐字节可复现；★ 规范化读数 = `node .w13-p2-preimage/规范化读数.js`）');
   console.log('[CHECK] 基线条目=' + parsed.map.size + '（含子范围内 ' + Array.from(parsed.map.keys()).filter(inSub).length + ' 条）');
   console.log('[CHECK] 计数对象：OK / CHANGED / MISSING / ADDED 均为**文件路径条数**');
   console.log('[CHECK] 本次扫描排除：transient=' + sc.transient.length + '（静默，不入基线）/ nontransient=' + sc.nonTransient.length + '（逐条列举）');

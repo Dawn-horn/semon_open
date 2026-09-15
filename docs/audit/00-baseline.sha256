@@ -8,7 +8,7 @@
 # columns: 1=relpath(repo-root-relative, POSIX 分隔符) 2=sha256(hex,len=64) 3=bytes 4=collect-cmd
 # 复现：node docs/audit/baseline-gen.js --check  （条目差异 ⇒ 退出码 1；元信息失配 ⇒ 退出码 3）
 # ⚠ 验证侧：--selfcheck / --check / --stdout 三种只读；**无参数默认模式 = 写盘**，验证禁用。
-# generator-sha256=1e7ab27dea451281c24bfbf3c72e24f9bd2d7d13b3185f787aa188cfe20a23fd
+# generator-sha256=dbdcde237b272ed626587badea90d81badca33ef02f2bcef33d26d52ecdb7151
 # ============================================================================
 [COVERAGE]
 # file AGENTS.md   # 项目级强制纪律（C-1 曾被指"一字未改"而不可证）
@@ -91,7 +91,7 @@ examples/skill_rating_demo.rs	a462c3fd98dc0954580f8665e30cc6be5add8508e2b9209f2b
 examples/w11t2_common/anchor.rs	af31aa2885923ba59022ea206e9d97df962480fc306135f2f73cb58211ac8455	9204	Get-FileHash examples/w11t2_common/anchor.rs -Algorithm SHA256
 examples/w11t2_v1v2_probe.rs	95d4e1fe55c07e027d08fda5dc49fe0dd665264e7868fba29689f6d6808f55f7	41711	Get-FileHash examples/w11t2_v1v2_probe.rs -Algorithm SHA256
 examples/w13m2_probe.rs	ceff7195c439d84e45a21e91d73b2473d39d822b3165faf90f105d31c32ec09e	28611	Get-FileHash examples/w13m2_probe.rs -Algorithm SHA256
-examples/w13m3_frustum_probe.rs	099af17e351539fd424ded4955983c90da8b78a8a2b71ef66cc60a03fe839b9c	28062	Get-FileHash examples/w13m3_frustum_probe.rs -Algorithm SHA256
+examples/w13m3_frustum_probe.rs	17a68b8c6a49572c79f8e46824b34b316543ff852e62903b72c8f3c1562019fd	28366	Get-FileHash examples/w13m3_frustum_probe.rs -Algorithm SHA256
 examples/w13m3_probe.rs	59e22379e5afd544958ff0ab708bd424397ad8f81c0503c37ffd8e835dd293e4	38830	Get-FileHash examples/w13m3_probe.rs -Algorithm SHA256
 examples/w13m4_report.rs	1a5d094e0956c3924e5c966b05b3e80116fc135953f7fc445422fa05c7b4e9de	14872	Get-FileHash examples/w13m4_report.rs -Algorithm SHA256
 examples/w7t1_u2_window.rs	09f36319ced1c25cd7e90e1a76418a63480f4b0e807af99d63797c788926f6ec	8312	Get-FileHash examples/w7t1_u2_window.rs -Algorithm SHA256
