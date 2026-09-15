@@ -114,7 +114,7 @@ const COVERAGE = [
   //   ★ 规则（**先预注册**，再取数）：① 波次 8~11 的**载体目录**（dir 递归）；② 波次 8~11 的**具名单件载体**。
   //   ★ 目录条目会连带扫入同目录的**更早件**（如 `examples/` 的波次 2 示例、`okf/技术债/` 的 `T-22`~`T-35`）
   //     —— 这是**目录递归**这一根治形态的必然代价：只**新增**条目，**不改变**既有任一条目的含义。
-  { rel: 'docs/audit/checks-r1', kind: 'dir', why: '波次 9~11 门禁目录（渲染判据面.check.js / m1-落地记录.md）' },
+  { rel: 'docs/audit/checks-93', kind: 'dir', why: '波次 9~11 门禁目录（渲染判据面.check.js / m1-落地记录.md）' },
   { rel: 'docs/architecture', kind: 'dir', why: 'AGENTS §11 证据台账目录（`t356` 搬移产物，5 件）' },
   { rel: 'examples', kind: 'dir', why: '显式探针目录（含具名的 examples/w9t2_m5_probe.rs；★ 需 EXT 增 `.rs`）' },
   { rel: 'src/render', kind: 'dir', why: '渲染自研实现模块（m1.rs / mod.rs；★ 需 EXT 增 `.rs`）' },

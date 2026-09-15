@@ -9,8 +9,8 @@
 // —— 它拦的是「有人只改一处凑绿」（`P-16`）。
 //
 // 用法:
-//   node docs/audit/checks-r1/渲染判据面.check.js            # 主判据（干净态 ⇒ exit 0）
-//   node docs/audit/checks-r1/渲染判据面.check.js --control  # 可失败对照（4 臂，全部在内存副本上做，**不写盘**）
+//   node docs/audit/checks-93/渲染判据面.check.js            # 主判据（干净态 ⇒ exit 0）
+//   node docs/audit/checks-93/渲染判据面.check.js --control  # 可失败对照（4 臂，全部在内存副本上做，**不写盘**）
 //
 // 口径（逐条写明，`P-19`；一切计数都给**计数对象**）:
 //   `E-1` **行识别口径**：首格**去内联标记（反引号 ∕ `**`）后**逐字等于 id 形态。
