@@ -62,7 +62,7 @@ docs/architecture/构建环境.md	c10729ace6edc35d21572902981498c5bd5db46ecb6862
 docs/architecture/环境事实现场实测（AGENTS§1原全文）.md	b5d88021fb3ecfab94cfaeac6d3098429b1914a339ff6f428152ad2316bb8397	29587	Get-FileHash docs/architecture/环境事实现场实测（AGENTS§1原全文）.md -Algorithm SHA256
 docs/architecture/策略与平台面-现场台账（AGENTS§11证据）.md	4c861adb4e84710b136ce071d2196c1c649053f49d542c97c1a55a93f4a5aa30	10777	Get-FileHash docs/architecture/策略与平台面-现场台账（AGENTS§11证据）.md -Algorithm SHA256
 docs/audit/04-波次一成果总结.md	6e030eac418d0862d1383b4e7577adcac456cb49ca4336e44a6aabec95eb066c	29518	Get-FileHash docs/audit/04-波次一成果总结.md -Algorithm SHA256
-docs/audit/05-波次一收口与续做清单.md	89c7a1dfab47af0aa05a153d9a9c09d97203cff488190559ba9fcc6de45c50eb	1484610	Get-FileHash docs/audit/05-波次一收口与续做清单.md -Algorithm SHA256
+docs/audit/05-波次一收口与续做清单.md	1556e1e4f70c23ae618b1073bc7f19faed99055efbce272b457351ee1a73846f	1494775	Get-FileHash docs/audit/05-波次一收口与续做清单.md -Algorithm SHA256
 docs/audit/100-本地提交基线与准备.md	d9bff546920698609157c44e859894116937da7733b1fcec317700f48eae0937	13460	Get-FileHash docs/audit/100-本地提交基线与准备.md -Algorithm SHA256
 docs/audit/101-t3落地非作者复核.md	47673cd940e076836f1396b1504cefcf6fb1d697f4a9863f9348d220acf45f35	28752	Get-FileHash docs/audit/101-t3落地非作者复核.md -Algorithm SHA256
 docs/audit/102-spec残项收口复核.md	a2ab623c2acdb8c37d30bbca4229d9f05ccc186dbd0218486434e880c672ff55	21584	Get-FileHash docs/audit/102-spec残项收口复核.md -Algorithm SHA256
@@ -82,7 +82,7 @@ docs/design/三角形-四面体世界落地方案.md	da413a933979fb85eb84839353d
 docs/design/世界核MVP-接口契约.md	8e373d24d9b1e621382fc8dd97792a1534fbda48ac1a9159cde22daeb5f2317c	74872	Get-FileHash docs/design/世界核MVP-接口契约.md -Algorithm SHA256
 docs/design/决策记录（已定稿）.md	fcb1bd33933ddbf9035e4f159fe2fb48ef99cdd18dec7b52fe0701a6e599dc80	125853	Get-FileHash docs/design/决策记录（已定稿）.md -Algorithm SHA256
 docs/design/密度场与种子链规格.md	ad8c2749f38de9e204583029ce04c89ee0a965b7143f16b1322ba63c155c8a91	262311	Get-FileHash docs/design/密度场与种子链规格.md -Algorithm SHA256
-docs/design/渲染自研-判据面与里程碑.md	9f107dda0c7c424a1ccc1e67253fdce268c064c5a702be123011318a8f1c63c1	118944	Get-FileHash docs/design/渲染自研-判据面与里程碑.md -Algorithm SHA256
+docs/design/渲染自研-判据面与里程碑.md	050a6a301c3b071bbc53c669ef5e39ed0eba0673615398ca5bb914a607fe5c49	121280	Get-FileHash docs/design/渲染自研-判据面与里程碑.md -Algorithm SHA256
 examples/check_creature_integrity.rs	7aa7f6ce9a8c63ac1f7dd59ed9feee21d82a0ef0c0d9d535e931d4f84a831c76	4597	Get-FileHash examples/check_creature_integrity.rs -Algorithm SHA256
 examples/import_creatures.rs	038389d8b5efe15f0f3d21dbc0b0461606a509bd66c8fd9edf387a27b35050a4	31574	Get-FileHash examples/import_creatures.rs -Algorithm SHA256
 examples/import_effect_templates.rs	1195e178eb9def0c5c152f2ac55a564a7b7c4bd781905de97c6ce32b48decbc8	13860	Get-FileHash examples/import_effect_templates.rs -Algorithm SHA256
@@ -92,7 +92,7 @@ examples/w11t2_common/anchor.rs	af31aa2885923ba59022ea206e9d97df962480fc306135f2
 examples/w11t2_v1v2_probe.rs	95d4e1fe55c07e027d08fda5dc49fe0dd665264e7868fba29689f6d6808f55f7	41711	Get-FileHash examples/w11t2_v1v2_probe.rs -Algorithm SHA256
 examples/w7t1_u2_window.rs	09f36319ced1c25cd7e90e1a76418a63480f4b0e807af99d63797c788926f6ec	8312	Get-FileHash examples/w7t1_u2_window.rs -Algorithm SHA256
 examples/w7t1_u3_vulkan.rs	bbac5665d5cef3bfb46937c8e86c3048abbb1cb9bd7cb83ada01df387d0e6d88	9722	Get-FileHash examples/w7t1_u3_vulkan.rs -Algorithm SHA256
-examples/w9t2_m5_probe.rs	e57946542def7200a381525dd1c30a6f04993ed174fc67a0e5249bcc93148ec5	36821	Get-FileHash examples/w9t2_m5_probe.rs -Algorithm SHA256
+examples/w9t2_m5_probe.rs	36fdf388a0bfde974ff298ca69252e4b328c3b9a541b3265b490763cb54785d9	37465	Get-FileHash examples/w9t2_m5_probe.rs -Algorithm SHA256
 examples/world_core.rs	9dd59f774750bf09ae705b081851aa16e645b6fe61994445ce9bf9af69c5beb1	5593	Get-FileHash examples/world_core.rs -Algorithm SHA256
 okf/技术债/T-22-会话令牌无呈递通道.md	999107b9214cb843d3c4219e40439c52621ceb9faafca03b8c7818f8524904ab	3842	Get-FileHash okf/技术债/T-22-会话令牌无呈递通道.md -Algorithm SHA256
 okf/技术债/T-23-传输抽象缺失.md	33704576f3b712b92a8a34e264f34a3326ede2d10947d6f7557dd32852306256	7577	Get-FileHash okf/技术债/T-23-传输抽象缺失.md -Algorithm SHA256

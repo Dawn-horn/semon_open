@@ -730,6 +730,8 @@ fn main() {
         );
         let 用量 = "★ 用量：设环境变量 `W9T2_M5_ARM={control|runtime-field|frame-delta|frozen-clock}` 后 `cargo run --example w9t2_m5_probe`（★ 每臂一个进程：`winit` 事件循环每进程只许建一次）";
         println!("{用量}");
+        // ★ 波次 13 `t8`：可发现面 = 可执行面（上一行用量串逐字未改，`P-20`）。
+        println!("★ 波次 13 `t8` 追加臂提示（★ 上面用量串**逐字未改**，本行是**新增 1 行**）：`W9T2_M5_ARM='scale-drop'` ⇒ 期望 `exit = 2`｜`W9T2_M5_ARM='scale-drop-all'` ⇒ 期望 `exit = 2`｜`W9T2_M5_ARM='scale-drop-first'` ⇒ 期望 `exit = 2`（★ 三者均为「判据 `III` 规模项必红」的**如期失败**）；★ **每臂一个进程** ⇒ 逐臂各跑一次 `cargo run --example w9t2_m5_probe`（★ 臂由**环境变量**选择；★ **不支持**把臂名当命令行参数）");
         std::process::exit(2);
     }
     println!("[臂] {臂}（★ 每臂一个独立进程）");
