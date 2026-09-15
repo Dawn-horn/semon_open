@@ -34,7 +34,7 @@ const 规模列表: [战斗规模; 3] = [战斗规模::一对一, 战斗规模::
 /// 与心跳/断开机制统一。本超时**未被完全取代**：健康检查的 `有在途请求` 标记会被任何
 /// 下行消息（含心跳）清除——「连接仍活但服务端仅丢该次响应」时（服务端继续回心跳 →
 /// 在途标记被心跳清除 → 连接回到 30s 空闲超时 → 心跳每 30s 续命 → 永不拆断），
-/// 30s UI 复位是唯一恢复路径（本系统与 `on_enter_PVE挑战` 的 `请求中=false` 相互配合）。
+/// 30s UI 复位是唯一恢复路径（本系统与 `on_enter_pve挑战` 的 `请求中=false` 相互配合）。
 const PVE请求超时上限: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// 规模 → 期望参战生灵数量（服务端 battle_core.rs 校验规则，客户端预检同源）
@@ -62,7 +62,7 @@ fn 规模名称(规模: &战斗规模) -> &'static str {
 /// | 未选中 | 选中（仅高亮） | 单选替换：旧清空，新选中即首发（绑定） |
 /// | 已选中 | 取消选中（若该行是首发，首发一并取消，规格5） | 取消（高亮与首发一并取消） |
 ///
-/// 勾选视觉由 `PVE挑战_勾选框同步系统` 从 Resource 回写。
+/// 勾选视觉由 `pve挑战_勾选框同步系统` 从 Resource 回写。
 fn 行点击迁移(
     规模: &战斗规模,
     选中参战: &mut Vec<u64>,
@@ -103,7 +103,7 @@ fn 行点击迁移(
 /// | 已是首发 | 取消打勾（降级为仅高亮，Q3 口径） | 取消（与行点击等价） |
 ///
 /// 首发唯一：设新首发时旧首发自动取消勾选（Option 顶替）；不按规模限数量（永远 1 只），
-/// 首发不参与数量校验（数量校验基准 = 高亮/参战，见 `发起PVE挑战`）。
+/// 首发不参与数量校验（数量校验基准 = 高亮/参战，见 `发起pve挑战`）。
 /// 不变量：`首发 ⊆ 高亮`（Some(id) ⇒ id ∈ 选中参战）；`|首发| ≤ 1`（唯一）。
 fn 勾选框点击迁移(
     规模: &战斗规模,
@@ -137,15 +137,15 @@ fn 勾选框点击迁移(
 /// 参战列表容器带 `PVE参战渲染版本(u64::MAX, u64::MAX)` 保证首次进入必重建。
 ///
 /// P0（第二轮验收）+ 第三轮修正：进入即复位 `PVE状态.请求中` —— 请求中 的唯一置位点在
-/// `发起PVE挑战`，复位点全部依赖网络事件（发起响应/战斗结束/放弃 ack/已断开）或
+/// `发起pve挑战`，复位点全部依赖网络事件（发起响应/战斗结束/放弃 ack/已断开）或
 /// `OnExit(战斗中页)`。第三轮原生修复已补上「指令发送失败 → 立即复位 + 拆断」闭环
 /// （`网络事件::指令发送失败` / `已断开`），本复位降级为跨页面残留的防御，**并不可冗余**：
 /// 连接健康检查只保证坏连接必拆断（3s 无下行），不保证好连接必有响应——「响应丢失但
 /// 服务端继续回心跳」时 `请求中` 可在活连接上残留（见 `PVE请求超时上限` 注释），
 /// 此时用户重进本页 = 新一轮挑战意图，立即清掉旧在途标记（否则需等 30s 超时）。
 /// `PVE状态.战斗id` 不清，保留 mod.rs `属于当前PVE` 对迟到结束推送的防御性匹配；
-/// `PVE请求超时检测系统` 兜底同页等待。
-pub fn on_enter_PVE挑战(
+/// `pve请求超时检测系统` 兜底同页等待。
+pub fn on_enter_pve挑战(
     mut commands: Commands,
     网络通道: Res<网络通道>,
     mut PVE数据: ResMut<PVE数据>,
@@ -248,7 +248,7 @@ pub fn on_enter_PVE挑战(
                             ))
                             .with_children(|btns| {
                                 for 难度 in 难度列表 {
-                                    spawn_PVE难度按钮(btns, 难度, &字体, &PVE数据.难度);
+                                    spawn_pve难度按钮(btns, 难度, &字体, &PVE数据.难度);
                                 }
                             });
                     });
@@ -281,7 +281,7 @@ pub fn on_enter_PVE挑战(
                             ))
                             .with_children(|btns| {
                                 for 规模 in 规模列表 {
-                                    spawn_PVE规模按钮(btns, &规模, &字体, &PVE数据.规模);
+                                    spawn_pve规模按钮(btns, &规模, &字体, &PVE数据.规模);
                                 }
                             });
                     });
@@ -350,7 +350,7 @@ pub fn on_enter_PVE挑战(
 /// 同时把 `PVE数据.选中参战` 中已不在当前携行队伍的实例 id 清洗掉、把 `首发参战`
 /// （唯一值）中不在携行队伍/不再选中的实例清空（服务端权威队伍），并维持
 /// 1v1「高亮必打勾」绑定不变量。
-pub fn PVE挑战_数据同步系统(
+pub fn pve挑战_数据同步系统(
     mut commands: Commands,
     mut PVE数据: ResMut<PVE数据>,
     生灵列表数据: Res<生灵列表数据>,
@@ -405,7 +405,7 @@ pub fn PVE挑战_数据同步系统(
         commands.entity(容器).with_children(|parent| {
             for id in &队伍ids {
                 if let Some(实例) = 全部实例.iter().find(|i| i.实例id == *id) {
-                    spawn_PVE参战行(
+                    spawn_pve参战行(
                         parent,
                         实例,
                         &模板缓存,
@@ -414,7 +414,7 @@ pub fn PVE挑战_数据同步系统(
                         PVE数据.首发参战 == Some(*id),
                     );
                 } else {
-                    spawn_PVE未知参战行(
+                    spawn_pve未知参战行(
                         parent,
                         *id,
                         &字体,
@@ -431,7 +431,7 @@ pub fn PVE挑战_数据同步系统(
 }
 
 /// 挑战状态文本同步 System — 每帧从 `PVE状态.状态文本` 回写（桥接响应到达时更新）
-pub fn PVE挑战_状态同步系统(
+pub fn pve挑战_状态同步系统(
     PVE状态: Res<PVE状态>,
     mut q_status: Query<&mut Text, With<PVE挑战状态文本>>,
 ) {
@@ -451,9 +451,9 @@ pub fn PVE挑战_状态同步系统(
 /// - 点击行主体 = 一级「选中（高亮）」toggle；取消选中时勾选一并取消。
 /// - 点击行内勾选框 = 二级「首发（✓+高亮）」toggle；非 1v1 取消打勾只降级为高亮（Q3）。
 /// - 1v1 下高亮必打勾，行与勾选框等价（绑定），取消一并取消。
-/// 行底色/边框随点击即时刷新；勾选框 ✓ 视觉由 `PVE挑战_勾选框同步系统` 从
+/// 行底色/边框随点击即时刷新；勾选框 ✓ 视觉由 `pve挑战_勾选框同步系统` 从
 /// `PVE数据.首发参战` 回写（本系统与勾选同步系统均在 Update，注册顺序保证同帧生效）。
-pub fn PVE挑战_交互系统(
+pub fn pve挑战_交互系统(
     mut q_难度: Query<(&Interaction, &PVE难度按钮), (Changed<Interaction>, With<交互按钮>)>,
     mut q_规模: Query<(&Interaction, &PVE规模按钮), (Changed<Interaction>, With<交互按钮>)>,
     mut q_行: Query<(&Interaction, &PVE参战行), (Changed<Interaction>, With<交互按钮>)>,
@@ -568,7 +568,7 @@ pub fn PVE挑战_交互系统(
             if let Ok(text) = q_text.get(*child) {
                 match text.0.as_str() {
                     按钮_发起挑战 => {
-                        发起PVE挑战(&mut *PVE状态, &*会话数据, &mut *PVE数据, &*网络通道, &mut pve消息)
+                        发起pve挑战(&mut *PVE状态, &*会话数据, &mut *PVE数据, &*网络通道, &mut pve消息)
                     }
                     按钮_返回主页 => next_page.set(UiPage::主页),
                     _ => {}
@@ -581,7 +581,7 @@ pub fn PVE挑战_交互系统(
 
 /// 刷新全部参战行视觉（底色/边框；选中/首发均高亮，差异由勾选框承载）与提示文案
 ///
-/// 勾选框 ✓ 视觉由 `PVE挑战_勾选框同步系统` 从 Resource 回写，此处不处理。
+/// 勾选框 ✓ 视觉由 `pve挑战_勾选框同步系统` 从 Resource 回写，此处不处理。
 fn 刷新行视觉与提示(
     q_行视觉: &mut Query<
         (&PVE参战行, &mut BackgroundColor, &mut BorderColor),
@@ -610,9 +610,9 @@ fn 刷新行视觉与提示(
 /// 首发勾选框视觉同步 System — 每帧从 `PVE数据.首发参战` 回写勾选框视觉
 ///
 /// 勾选态（✓ 显隐 + 勾选框底色/边框）由 Resource 驱动，行点击 / 规模切换后
-/// 下一帧自动生效；独立成系统以控制 `PVE挑战_交互系统` 的 SystemParam 数量
+/// 下一帧自动生效；独立成系统以控制 `pve挑战_交互系统` 的 SystemParam 数量
 /// （Bevy 函数系统参数上限 16）与查询互斥面。
-pub fn PVE挑战_勾选框同步系统(
+pub fn pve挑战_勾选框同步系统(
     PVE数据: Res<PVE数据>,
     mut q_勾选框: Query<(&PVE首发勾选框, &mut BackgroundColor, &mut BorderColor, &Children)>,
     mut q_勾选文本: Query<&mut Visibility, With<PVE首发勾选文本>>,
@@ -632,7 +632,7 @@ pub fn PVE挑战_勾选框同步系统(
 /// 构造参战生灵列表：首发排到第一位（服务端以列表首位为出战首位）
 ///
 /// 协议 `发起PVE挑战请求` 无首发字段（common/types.rs 结构不变）；服务端
-/// `处理发起PVE挑战`（battle_core.rs）按列表顺序构建参战快照并令
+/// `处理发起pve挑战`（battle_core.rs）按列表顺序构建参战快照并令
 /// `玩家在场索引 = 0`、`已参战索引: vec![0]`，因此「首发」= 列表第一位。
 /// 若 `首发参战` 为 Some(id) 将其排到第一位（其余按原顺序）；None 时按
 /// `选中参战` 原顺序返回。不变量 `首发 ⊆ 高亮` 由调用方保证。
@@ -656,7 +656,7 @@ fn 参战生灵按首发排序(选中参战: &[u64], 首发参战: Option<u64>) 
 /// 首发通过参战列表首位承载（协议无首发字段，服务端 battle_core.rs 以列表首位为
 /// 出战首位，`玩家在场索引 = 0` 消费）：构造请求时若 `首发参战` 为 Some(id) 将其
 /// 排到 `参战生灵` 第一位（其余按原顺序），None 时按 `选中参战` 原顺序发送。
-fn 发起PVE挑战(
+fn 发起pve挑战(
     PVE状态: &mut PVE状态,
     会话数据: &会话数据,
     PVE数据: &mut PVE数据,
@@ -752,7 +752,7 @@ fn 参战提示文案(PVE数据: &PVE数据, 已加载: bool) -> String {
 }
 
 /// State::PVE挑战 退出时调用 — despawn 整棵页面实体树
-pub fn on_exit_PVE挑战(
+pub fn on_exit_pve挑战(
     mut commands: Commands,
     q_root: Query<Entity, With<PVE挑战根>>,
 ) {
@@ -777,8 +777,8 @@ fn 是否请求超时(请求中: bool, 已等待: Option<std::time::Duration>, �
 /// `有在途请求` 标记被任何下行（含心跳）清除：服务端仅丢该次响应、继续回心跳时，
 /// 连接保持「健康」永不拆断，`请求中` 唯一恢复路径即本系统的 30s 复位（见 `PVE请求超时上限`）。
 /// 独立成系统（Update 无条件运行，`!请求中` 时零开销早退），不依赖
-/// `PVE挑战_交互系统` 的 SystemParam 槽位。
-pub fn PVE请求超时检测系统(
+/// `pve挑战_交互系统` 的 SystemParam 槽位。
+pub fn pve请求超时检测系统(
     mut 上次发起时刻: Local<Option<std::time::Instant>>,
     mut PVE状态: ResMut<PVE状态>,
     mut pve消息: MessageWriter<PVE消息>,
@@ -837,7 +837,7 @@ fn 参战行配色(选中: bool, 首发: bool) -> (Color, Color) {
 }
 
 /// 生成难度选项按钮（扁平按钮组，选中高亮）
-fn spawn_PVE难度按钮(
+fn spawn_pve难度按钮(
     parent: &mut ChildSpawnerCommands,
     难度: &str,
     字体: &Handle<Font>,
@@ -877,7 +877,7 @@ fn spawn_PVE难度按钮(
 }
 
 /// 生成战斗规模选项按钮（扁平按钮组，选中高亮）
-fn spawn_PVE规模按钮(
+fn spawn_pve规模按钮(
     parent: &mut ChildSpawnerCommands,
     规模: &战斗规模,
     字体: &Handle<Font>,
@@ -923,9 +923,9 @@ fn spawn_PVE规模按钮(
 /// - 选中（一级）：仅高亮（ACCENT 底 + 空勾选框）
 /// - 首发（二级）：高亮 + 勾选（ACCENT 底 + 勾选框打勾，仅非 1v1 生效）
 ///
-/// 勾选框的 ✓ 文本始终 spawn（`PVE首发勾选文本` 标记），由 `PVE挑战_交互系统`
+/// 勾选框的 ✓ 文本始终 spawn（`PVE首发勾选文本` 标记），由 `pve挑战_交互系统`
 /// 以 `Visibility` 控制显隐，保证点击后「高亮→打勾」即时反馈。
-fn spawn_PVE参战行(
+fn spawn_pve参战行(
     parent: &mut ChildSpawnerCommands,
     实例: &生灵实例,
     模板缓存: &生灵模板缓存,
@@ -974,7 +974,7 @@ fn spawn_PVE参战行(
                 ))
                 .with_children(|left| {
                     // 勾选框 = 独立交互区域（决策①）：挂 Button + 交互按钮，
-                    // 点击 → `PVE挑战_交互系统` 走 勾选框点击迁移（二级首发 toggle）。
+                    // 点击 → `pve挑战_交互系统` 走 勾选框点击迁移（二级首发 toggle）。
                     // 作为子 Button 会拦截指针事件，行主体不会同时触发（Bevy Button Block）。
                     left.spawn((
                         PVE首发勾选框 {
@@ -1071,7 +1071,7 @@ fn spawn_PVE参战行(
 }
 
 /// 未知参战行（生灵列表尚未到达或数据缺失时占位；仍可勾选）
-fn spawn_PVE未知参战行(
+fn spawn_pve未知参战行(
     parent: &mut ChildSpawnerCommands,
     实例id: u64,
     字体: &Handle<Font>,
@@ -1109,7 +1109,7 @@ fn spawn_PVE未知参战行(
                     },
                 ))
                 .with_children(|left| {
-                    // 勾选框 = 独立交互区域（决策①）：挂 Button + 交互按钮（同 spawn_PVE参战行）
+                    // 勾选框 = 独立交互区域（决策①）：挂 Button + 交互按钮（同 spawn_pve参战行）
                     left.spawn((
                         PVE首发勾选框 { 实例id },
                         Button,

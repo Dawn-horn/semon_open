@@ -15,7 +15,7 @@ pub enum 通知类型 {
     信息,
 }
 
-/// Toast 自动消失计时组件 — 由 `spawn_toast` 自动挂载，`Toast计时系统` 到期 despawn
+/// Toast 自动消失计时组件 — 由 `spawn_toast` 自动挂载，`toast计时系统` 到期 despawn
 #[derive(Component)]
 pub struct Toast计时 {
     pub 计时器: Timer,

@@ -8,7 +8,7 @@ use crate::client::ui::theme::*;
 // 扁平 HP 条（规范 §2.3）
 // ═══════════════════════════════════════════
 
-/// HP 条数据组件 — 战斗页 HP 插值 System 通过修改 `当前/最大` 驱动 `Hp条更新系统`
+/// HP 条数据组件 — 战斗页 HP 插值 System 通过修改 `当前/最大` 驱动 `hp条更新系统`
 #[derive(Component)]
 pub struct Hp条数据 {
     pub 我方: bool,
@@ -16,14 +16,14 @@ pub struct Hp条数据 {
     pub 最大: f32,
 }
 
-/// 内层 fill 标记（供 `Hp条更新系统` 定位）
+/// 内层 fill 标记（供 `hp条更新系统` 定位）
 #[derive(Component)]
 pub struct Hp条填充;
 
 /// 自定义 Lens：补间 `Node.width`（Percent 百分比，0.0~1.0 比例）
 ///
 /// bevy_tweening 0.15 未提供 Node.width 专用 Lens，自定义实现；
-/// 由 `Hp条更新系统` 在目标值变化时生成 `TweenAnim` 驱动 fill 平滑过渡。
+/// 由 `hp条更新系统` 在目标值变化时生成 `TweenAnim` 驱动 fill 平滑过渡。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeWidthLens {
     /// 起点比例（0.0~1.0，当前显示宽度）
@@ -138,7 +138,7 @@ pub fn 需启动补间(起点比例: f32, 目标比例: f32) -> bool {
 /// 补间起点读取 `Node.width` 而非 `Hp条数据.当前`：保证中途重定向时从当前显示值
 /// 继续（`bevy_tweening` 的 `animator_system` 每帧改写 fill 宽度，插值中 `Hp条数据`
 /// 保持权威目标值不变——表现值由补间承载，避免与数值同步系统竞争写同一字段）。
-pub fn Hp条更新系统(
+pub fn hp条更新系统(
     mut commands: Commands,
     mut 条: Query<(&Hp条数据, &Children), Changed<Hp条数据>>,
     mut 填充: Query<(&mut Node, &mut BackgroundColor), With<Hp条填充>>,

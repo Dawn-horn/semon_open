@@ -27,11 +27,11 @@ pub struct 个人中心根;
 pub struct 交互按钮;
 
 /// Toast 根标记 — 全屏绝对定位浮层（GlobalZIndex 提升到页面之上，FocusPolicy::Pass 不拦截点击）
-/// 由 `初始化Toast根`（Startup）spawn，`PVE消息系统` 将 Toast 挂其下
+/// 由 `初始化toast根`（Startup）spawn，`pve消息系统` 将 Toast 挂其下
 #[derive(Component)]
 pub struct Toast根;
 
-/// 主页 PVE 状态栏文本标记 — `主页_PVE状态同步系统` 每帧从 `PVE状态` 资源回写
+/// 主页 PVE 状态栏文本标记 — `主页_pve状态同步系统` 每帧从 `PVE状态` 资源回写
 #[derive(Component)]
 pub struct PVE状态文本;
 
@@ -312,7 +312,7 @@ pub struct 清空筛选按钮;
 #[derive(Component)]
 pub struct PVE挑战根;
 
-/// 难度选项按钮（含难度名）— `PVE挑战_交互系统` 点击设置 `PVE数据.难度`
+/// 难度选项按钮（含难度名）— `pve挑战_交互系统` 点击设置 `PVE数据.难度`
 /// 选中态高亮由按下时刷新（不挂 按钮数据，避免与 hover 配色冲突）
 #[derive(Component)]
 pub struct PVE难度按钮 {
@@ -337,7 +337,7 @@ pub struct PVE参战行 {
 ///
 /// 挂 `Button` + `交互按钮`，点击 = 二级「首发（✓+高亮）」toggle（唯一 1 只，
 /// `pve_challenge.rs::勾选框点击迁移`；设新首发顶替旧首发）；
-/// 勾选态视觉由 `PVE挑战_勾选框同步系统` 从 `PVE数据.首发参战` 即时回写
+/// 勾选态视觉由 `pve挑战_勾选框同步系统` 从 `PVE数据.首发参战` 即时回写
 /// （✓ 文本子节点用 `PVE首发勾选文本` 标记 + `Visibility` 控制显隐，
 /// 修复 0fad540 中“只高亮、勾选视觉不随点击更新”的问题）。
 #[derive(Component)]
@@ -345,11 +345,11 @@ pub struct PVE首发勾选框 {
     pub 实例id: u64,
 }
 
-/// 首发勾选 ✓ 文本（始终 spawn，`PVE挑战_勾选框同步系统` 按首发态切换 Visibility）
+/// 首发勾选 ✓ 文本（始终 spawn，`pve挑战_勾选框同步系统` 按首发态切换 Visibility）
 #[derive(Component)]
 pub struct PVE首发勾选文本;
 
-/// 参战生灵列表容器标记 — `PVE挑战_数据同步系统` 在其下重建选择行
+/// 参战生灵列表容器标记 — `pve挑战_数据同步系统` 在其下重建选择行
 #[derive(Component)]
 pub struct PVE参战容器;
 
@@ -357,7 +357,7 @@ pub struct PVE参战容器;
 #[derive(Component)]
 pub struct PVE参战渲染版本(pub u64, pub u64);
 
-/// 挑战状态文本标记 — `PVE挑战_状态同步系统` 每帧从 `PVE状态.状态文本` 回写
+/// 挑战状态文本标记 — `pve挑战_状态同步系统` 每帧从 `PVE状态.状态文本` 回写
 /// （挑战已发起/匹配中/失败原因/战斗已开始 等，由网络桥接系统更新 PVE状态）
 #[derive(Component)]
 pub struct PVE挑战状态文本;

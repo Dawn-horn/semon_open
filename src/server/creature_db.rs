@@ -423,6 +423,9 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
 /// 检查 data/生灵.db 是否存在且包含生灵模板数据，若不存在或为空则用内嵌默认数据初始化
 pub fn 确保生灵数据库存在(路径: &str) -> rusqlite::Result<()> {
     let 连接 = rusqlite::Connection::open(路径)?;
+    // ★ `t3`（`A-5`）：**写连接**统一经单一登记源（`db.rs::应用连接设置`）——
+    //   本函数会 `execute_batch` 建表/灌默认数据 ⇒ 属**写路径**，必须与外键开关同源。
+    crate::server::db::应用连接设置(&连接)?;
 
     // 检查生灵模板表和作用模板表是否都存在且有数据
     let 需要初始化 = |表名: &str| -> bool {
@@ -696,6 +699,29 @@ impl 生灵实例数据库 {
 
         match 行迭代器.next() {
             Some(Ok(实例)) => Ok(Some(实例)),
+            Some(Err(e)) => Err(错误类型::数据库错误(e.to_string())),
+            None => Ok(None),
+        }
+    }
+
+    /// ★ `t304`（`N8` · `T-27`）：**按资源 id 取所有者**（`None` = 该 id **不存在**）。
+    ///
+    /// **为什么需要它**：`查询生灵详情` 是**用户作用域**查询
+    /// （`WHERE id = ?1 AND 用户id = ?2`）⇒ 返回 `None` 时**无法区分**「该 id 不存在」与
+    /// 「存在但属于他人」；本查询**不带用户作用域**⇒ 与资源归属收口点
+    /// （`crate::server::creature_core::{校验归属, 判定归属}`）配合即可**三态可区分**（`P-24` ③）。
+    /// ★ 本查询**只读所有者列**，**不改**既有 5 条用户作用域查询的任何语义。
+    pub fn 查询生灵所有者(连接: &Connection, 实例id: u64) -> 结果<Option<u64>> {
+        let mut 语句 = 连接
+            .prepare("SELECT 用户id FROM 生灵 WHERE id = ?1")
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+
+        let mut 行迭代器 = 语句
+            .query_map(params![实例id as i64], |行| 行.get::<_, i64>(0))
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+
+        match 行迭代器.next() {
+            Some(Ok(所有者)) => Ok(Some(所有者 as u64)),
             Some(Err(e)) => Err(错误类型::数据库错误(e.to_string())),
             None => Ok(None),
         }

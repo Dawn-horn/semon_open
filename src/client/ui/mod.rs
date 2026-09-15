@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::client::network_task::{GUI指令, 指令类型, 网络事件, 运行网络任务};
 use crate::client::登录状态;
 use crate::client::audio::{SfxEvent, BgmEvent, 音频播放系统};
-use crate::common::config::{客户端节配置, 解密密码};
+use crate::common::config::{受保护口令, 客户端节配置, 读取旧密文口令};
 use crate::common::协议版本;
 use crate::client::ui::theme::{SPACING_MD, SPACING_SM};
 use crate::client::ui::widgets::toast::{通知类型, Toast计时};
@@ -45,10 +45,61 @@ pub enum UiPage {
     玩家搜索页,
 }
 
+// ── ★ `t188`（`VULN-013` ② 收尾）：旧弱加密副本的**退役**判据（纯函数 ⇒ 可单测）──────
+
+/// 是否**应当清除**旧弱加密副本（`已保存账号.加密密码`）。
+///
+/// **唯一判据 = 凭据是否已安全落到系统密钥库**：
+/// - `Ok` ⇒ 已落库 ⇒ 清除旧副本并回写配置（退役完成）；
+/// - `Err`（无后端 / 写入失败 / 解密失败）⇒ **保留**旧副本。
+///
+/// **为什么保留**：退役**不得**以"用户丢失唯一凭据"为代价 —— 留着旧副本最多是"弱存储仍在"，
+/// 删掉则可能变成"用户再也登不上"（`P-18`：不把"更安全"当作"更该冒险"）。
+fn 应清除旧密文(密钥库写入: &Result<(), String>) -> bool {
+    密钥库写入.is_ok()
+}
+
+/// 预填口令的**唯一取值顺序**（纯函数 ⇒ 可单测）：**系统密钥库优先 → 旧密文兜底 → 空**。
+///
+/// 返回 `(口令, 是否记住)`：`是否记住` 表达"这条口令来自可复用的凭据存储"（对应 UI 的记住登录框）。
+///
+/// ★ `t226`：第二个入参由「旧密文**串**」改为「**已解出的旧口令载体**」（[`受保护口令`]）——
+/// 解密动作**全部收进** `config::读取旧密文口令`（**全仓唯一解密入口**，`P-15`），
+/// UI 层**不再持有**任何解密调用点（`vuln006_ui层不得调用可逆原语` 门禁在测）。
+fn 预填口令_按来源(
+    密钥库口令: Option<String>,
+    旧密文口令: Option<受保护口令>,
+) -> (String, bool) {
+    if let Some(口令) = 密钥库口令 {
+        return (口令, true);
+    }
+    match 旧密文口令 {
+        Some(口令) => (口令.暴露().to_string(), true),
+        None => (String::new(), false),
+    }
+}
+
+/// ★ `t188`（**已知限制登记**，`t188` 裁定 = 维持 fail-closed、**不实现**）：
+/// **Linux 上自动登录结构性不可用**。
+///
+/// 逐字写明：`keyring` 的 Linux 后端传递依赖 `dbus-secret-service` 被上游钉在**预发布**
+/// `4.0.0-rc.2`（并拉入 `secret-service`/`zbus` 重型 DBus 栈）⇒ `Cargo.toml` **只启用**
+/// `windows-native`/`apple-native` ⇒ **Linux 上 `受保护存储可用 = false`、自动登录结构性不可用**
+///（`自动登录是否允许` 必返回 `E_CREDSTORE_UNAVAILABLE`；`读取/保存/删除口令从密钥库` 一律 `Err`）
+/// —— 这是**裁定后的 fail-closed**，不是静默降级。
+///
+/// **三条替代路径（待裁定）**：① 等上游出非 rc 版后启用 `sync-secret-service`；
+/// ② 平台各自后端（Linux 接 `secret-tool`/`libsecret`）；③ 手写平台 FFI
+///（Windows DPAPI `CryptProtectData`；Linux Secret Service over D-Bus）。
+///
+/// **禁止**：为 Linux 支持而引入上述**预发布**依赖（`t188` 的裁定原文）。
+pub const 已知限制_LINUX_自动登录: &str =
+    "Linux 上 `受保护存储可用 = false`、自动登录结构性不可用（keyring 的 Linux 后端传递依赖 dbus-secret-service 被上游钉在预发布 4.0.0-rc.2 ⇒ 不纳入依赖树）；替代路径：① 等上游非 rc 版 ② 平台各自后端 ③ 手写 DPAPI/Secret Service FFI";
+
 /// ═══════════════════════════════════════════
 /// 新 UI 唯一入口：`main.rs` 在 client 特性下直调此函数（旧 `客户端启动` 已随 gui.rs 删除）
 /// ═══════════════════════════════════════════
-pub fn 启动新UI(配置: &客户端节配置) {
+pub fn 启动新ui(配置: &客户端节配置) {
     // ── 加载全局配置获取服务器地址 ──
     let 全局配置 = crate::common::config::加载配置();
     let 服务器地址 = 全局配置.网络.完整地址();
@@ -63,11 +114,61 @@ pub fn 启动新UI(配置: &客户端节配置) {
     let 已保存账号列表 = 配置.已保存账号.clone();
     let (预填邮箱, 预填密码, 预填记住) = if let Some(最近账号) = 已保存账号列表.first() {
         let 邮箱 = 最近账号.邮箱.clone();
-        // T6-0: PVE 链路需要真实登录，提前解密已保存账号密码（原 Phase 5 项，此处为最小前置实现）
-        let (密码, 记住) = match &最近账号.加密密码 {
-            Some(密文) => (解密密码(密文).unwrap_or_default(), true),
-            None => (String::new(), false),
-        };
+        // ★ `t188`（`VULN-013` ② 收尾）：口令**只从可复用凭据存储取**，顺序 = 系统密钥库 → 旧密文兜底
+        //（纯函数 `预填口令_按来源`）；旧密文**不再新增写入**（全仓已无写入点，见交付报告的 count-only 读数）。
+        let 密钥库口令 = crate::common::config::读取口令从密钥库(&邮箱)
+            .ok()
+            .map(|口令| 口令.暴露().to_string());
+
+        // ★ `t226`：旧密文的**解出动作只在 `config::读取旧密文口令` 一处**（`P-15`）——
+        //   本层拿到的是"已解出的口令载体"，**不再自己解密**（解密实现已收回 `common/config.rs`）。
+        let 旧口令 = 读取旧密文口令(最近账号);
+
+        // ★ `t188`：**退役旧弱加密副本** —— 仅当凭据已经安全落进系统密钥库时才清除并回写配置；
+        //   否则**保留**（不得以"丢凭据"为退役代价）。这一步同时是**迁移**：旧用户第一次启动时
+        //   把旧密文里解出的口令搬进系统密钥库（把凭据从"机器可推导的密钥加密"换成"OS 保管"）。
+        if 最近账号.加密密码.is_some() {
+            let 写入 = match &密钥库口令 {
+                Some(明文) => crate::common::config::保存口令到密钥库(&邮箱, 明文),
+                None => match 旧口令.as_ref() {
+                    Some(载体) => {
+                        crate::common::config::保存口令到密钥库(&邮箱, 载体.暴露())
+                    }
+                    None => Err("旧密文读不出（缺失 / 损坏 / 异构密钥）⇒ 无从迁移".to_string()),
+                },
+            };
+            if 应清除旧密文(&写入) {
+                let mut 新列表 = 已保存账号列表.clone();
+                for 账号 in 新列表.iter_mut() {
+                    if 账号.邮箱 == 邮箱 {
+                        账号.加密密码 = None;
+                    }
+                }
+                let 新客户端节 = 客户端节配置 {
+                    已保存账号: 新列表,
+                    ..配置.clone()
+                };
+                match crate::common::config::保存客户端配置(&新客户端节) {
+                    Ok(()) => log::info!(
+                        "旧加密口令副本已退役（账号 {}）：凭据已改由系统密钥库持有",
+                        crate::common::network::脱敏邮箱(&邮箱)
+                    ),
+                    Err(e) => log::warn!(
+                        "旧加密口令副本回写失败（账号 {}）：{} —— 本次未落盘，下次启动会重试",
+                        crate::common::network::脱敏邮箱(&邮箱),
+                        e
+                    ),
+                }
+            } else {
+                log::warn!(
+                    "旧加密口令副本**保留**（账号 {}；迁移未成功 ⇒ 不以丢凭据为退役代价）: {:?}",
+                    crate::common::network::脱敏邮箱(&邮箱),
+                    写入
+                );
+            }
+        }
+
+        let (密码, 记住) = 预填口令_按来源(密钥库口令, 旧口令);
         (邮箱, 密码, 记住)
     } else {
         (配置.默认用户名.clone(), String::new(), false)
@@ -176,7 +277,7 @@ pub fn 启动新UI(配置: &客户端节配置) {
                 }),
         ))
         // ── 页面 System 注册 ──
-        .add_systems(Startup, (初始化相机, 初始化Toast根, 启动自动登录))
+        .add_systems(Startup, (初始化相机, 初始化toast根, 启动自动登录))
         .add_systems(Update, 加载egui字体系统)
         .add_systems(OnEnter(UiPage::登录页), pages::on_enter_登录页)
         .add_systems(OnExit(UiPage::登录页), pages::on_exit_登录页)
@@ -211,12 +312,12 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(Update, widgets::button::按钮悬停系统)
         // HP 条补间：在 bevy_tweening 动画步进之后重定向（读取当帧最新显示宽度作补间起点，
         // 避免与 animator_system 竞争写 Node 的调度歧义）
-        .add_systems(Update, widgets::hp_bar::Hp条更新系统.after(AnimationSystem::AnimationUpdate))
-        // ── PVE Toast（主页交互/网络桥接发送 PVE消息 → PVE消息系统 渲染；Toast 计时自动消失）──
-        .add_systems(Update, PVE消息系统.after(pages::主页_交互系统))
-        .add_systems(Update, Toast计时系统)
+        .add_systems(Update, widgets::hp_bar::hp条更新系统.after(AnimationSystem::AnimationUpdate))
+        // ── PVE Toast（主页交互/网络桥接发送 PVE消息 → pve消息系统 渲染；Toast 计时自动消失）──
+        .add_systems(Update, pve消息系统.after(pages::主页_交互系统))
+        .add_systems(Update, toast计时系统)
         // ── 主页 PVE 状态栏文本同步 ──
-        .add_systems(Update, pages::主页_PVE状态同步系统)
+        .add_systems(Update, pages::主页_pve状态同步系统)
         // ── 主页用户信息文本同步（登录后用户信息异步推送，on_enter 时可能未到达）──
         .add_systems(Update, pages::主页_用户信息同步系统)
         // ── T9-7：主页重连按钮同步（查询进行中对局 响应异步到达后动态显隐）──
@@ -322,20 +423,20 @@ pub fn 启动新UI(配置: &客户端节配置) {
         // GlobalTransform + ComputedNode（每帧查询，PostUpdate 布局完成后对齐，resize 不错位）
         .add_systems(EguiPrimaryContextPass, pages::队伍页_egui_搜索框.run_if(in_state(UiPage::携行队伍管理)))
         // T8-1 Phase 3b：PVE 挑战页
-        .add_systems(OnEnter(UiPage::PVE挑战), pages::on_enter_PVE挑战)
-        .add_systems(OnExit(UiPage::PVE挑战), pages::on_exit_PVE挑战)
-        .add_systems(Update, pages::PVE挑战_数据同步系统.run_if(in_state(UiPage::PVE挑战)))
-        .add_systems(Update, pages::PVE挑战_状态同步系统.run_if(in_state(UiPage::PVE挑战)))
-        .add_systems(Update, pages::PVE挑战_交互系统.run_if(in_state(UiPage::PVE挑战)))
+        .add_systems(OnEnter(UiPage::PVE挑战), pages::on_enter_pve挑战)
+        .add_systems(OnExit(UiPage::PVE挑战), pages::on_exit_pve挑战)
+        .add_systems(Update, pages::pve挑战_数据同步系统.run_if(in_state(UiPage::PVE挑战)))
+        .add_systems(Update, pages::pve挑战_状态同步系统.run_if(in_state(UiPage::PVE挑战)))
+        .add_systems(Update, pages::pve挑战_交互系统.run_if(in_state(UiPage::PVE挑战)))
         // 首发勾选框视觉回写（行点击/规模切换后同帧生效：注册在 交互系统 之后）
         .add_systems(
             Update,
-            pages::PVE挑战_勾选框同步系统
-                .after(pages::PVE挑战_交互系统)
+            pages::pve挑战_勾选框同步系统
+                .after(pages::pve挑战_交互系统)
                 .run_if(in_state(UiPage::PVE挑战)),
         )
         // P0-1（第二轮验收）：请求中 超时兜底——请求响应丢失时 30s 自动复位（无条件运行，零开销早退）
-        .add_systems(Update, pages::PVE请求超时检测系统)
+        .add_systems(Update, pages::pve请求超时检测系统)
         // T9-1 Phase 4：战斗中页（发起 PVE 挑战成功后切入）
         .add_systems(OnEnter(UiPage::战斗中页), pages::on_enter_战斗中)
         .add_systems(OnExit(UiPage::战斗中页), pages::on_exit_战斗中)
@@ -346,7 +447,7 @@ pub fn 启动新UI(配置: &客户端节配置) {
         .add_systems(Update, pages::战斗中_回合文本同步系统.after(pages::战斗中_数据同步系统).run_if(in_state(UiPage::战斗中页)))
         .add_systems(Update, pages::战斗中_状态文本同步系统.after(pages::战斗中_数据同步系统).run_if(in_state(UiPage::战斗中页)))
         .add_systems(Update, pages::战斗中_交互系统.run_if(in_state(UiPage::战斗中页)))
-        // ── 阶段 1 动画（HP 平滑由 widgets::hp_bar::Hp条更新系统 承载，已全局注册）──
+        // ── 阶段 1 动画（HP 平滑由 widgets::hp_bar::hp条更新系统 承载，已全局注册）──
         // 伤害数字：结算后（数据同步重建卡片后）产出；生命周期驱动上浮/渐隐/despawn
         .add_systems(Update, animation::伤害数字产出系统.after(pages::战斗中_数据同步系统).run_if(in_state(UiPage::战斗中页)))
         .add_systems(Update, animation::伤害数字生命周期系统.run_if(in_state(UiPage::战斗中页)))
@@ -406,7 +507,7 @@ fn 加载egui字体系统(mut contexts: EguiContexts, mut 已加载: Local<bool>
 }
 
 /// Startup System：初始化 Toast 根浮层（绝对定位 + 全局 Z 提升 + 不拦截点击）
-fn 初始化Toast根(mut commands: Commands) {
+fn 初始化toast根(mut commands: Commands) {
     commands.spawn((
         components::Toast根,
         Node {
@@ -447,23 +548,59 @@ fn 启动自动登录(
         return;
     }
     if 登录输入数据.密码.is_empty() {
-        log::warn!("预填账号 {} 无可用密码，跳过自动登录", 登录输入数据.邮箱);
+        log::warn!(
+            "预填账号 {} 无可用密码，跳过自动登录",
+            crate::common::network::脱敏邮箱(&登录输入数据.邮箱)
+        );
         登录页面数据.错误消息 = Some("已保存账号无可用密码".into());
+        return;
+    }
+    // ★ `t187`（`VULN-013` ② 的真解法）：口令**只从操作系统密钥库取**
+    //（不再用"机器密钥"加密的本地副本 —— 那种密钥本机任意进程都能推导，不是受保护存储）。
+    // 取不到 ⇒ **停手**（fail-closed）：不发明文、不降级、不猜。
+    let 配置 = crate::common::config::加载配置();
+    let 口令 = match crate::common::config::读取口令从密钥库(&登录输入数据.邮箱) {
+        Ok(口令) => 口令,
+        Err(原因) => {
+            log::warn!(
+                "自动登录跳过（取不到系统密钥库凭据，账号 {}）：{}",
+                crate::common::network::脱敏邮箱(&登录输入数据.邮箱),
+                原因
+            );
+            登录页面数据.错误消息 = Some("系统密钥库中没有该账号的口令，请手动登录一次".into());
+            return;
+        }
+    };
+    // ★ `t187`：**唯一判定点**（配置开关 ＋ 本地密钥解锁 ＋ 后端可用性），三个拒绝理由各给稳定码。
+    //   `已手势解锁 = true` 的依据 = 审计原文「需要**用户手势或本地密钥解锁**」：
+    //   这里的口令刚刚由**系统密钥库**解出（不是本地弱加密副本）。
+    if let Err(码) = crate::common::config::自动登录是否允许(&配置.客户端, true) {
+        log::warn!("自动登录被判定点拒绝（码={}）", 码);
+        if 码 == crate::common::config::码_无可信凭据存储 {
+            // ★ `t188`：把**已登记的已知限制**在拒绝现场一并打出来（运维一眼可查"为什么不可用"）
+            log::warn!("已知限制：{}", 已知限制_LINUX_自动登录);
+        }
+        登录页面数据.错误消息 = Some(format!("自动登录不可用（{}）", 码));
         return;
     }
     // 进入「登录中」过渡态：登录页据此展示「正在连接服务器并登录…」
     登录页面数据.登录状态 = 登录状态::登录中;
     登录页面数据.错误消息 = None;
-    let _ = 网络通道.gui指令发送端.send(GUI指令::登录 {
+    // ★ `t187`（`VULN-013` ④）：自动登录是**无手势**路径 ⇒ 用**独立变体** `自动登录`，
+    //   由网络任务改走 `连接传输_无手势凭据`（明文含回环**一律拒**）。
+    let _ = 网络通道.gui指令发送端.send(GUI指令::自动登录 {
         邮箱: 登录输入数据.邮箱.clone(),
-        密码: 登录输入数据.密码.clone(),
+        密码: 口令.暴露().to_string(),
         客户端版本: 协议版本::当前版本,
     });
-    log::info!("已发送自动登录请求: {}", 登录输入数据.邮箱);
+    log::info!(
+        "已发送自动登录请求（无手势路径；账号 {}）",
+        crate::common::network::脱敏邮箱(&登录输入数据.邮箱)
+    );
 }
 
 // ═══════════════════════════════════════════
-// UI 层消息：触发 PVE 状态 Toast（主页交互 / 网络桥接 发送，`PVE消息系统` 渲染）
+// UI 层消息：触发 PVE 状态 Toast（主页交互 / 网络桥接 发送，`pve消息系统` 渲染）
 // ═══════════════════════════════════════════
 #[derive(Message)]
 pub struct PVE消息 {
@@ -473,7 +610,7 @@ pub struct PVE消息 {
 }
 
 /// PVE 消息系统 — 消费 `PVE消息`，在 Toast 根下生成扁平 Toast（生命周期由 Toast计时 管理）
-pub fn PVE消息系统(
+pub fn pve消息系统(
     mut commands: Commands,
     字体句柄: Res<字体句柄>,
     mut 消息: MessageReader<PVE消息>,
@@ -491,7 +628,7 @@ pub fn PVE消息系统(
 }
 
 /// Toast 计时系统 — 到期自动 despawn
-fn Toast计时系统(
+fn toast计时系统(
     mut commands: Commands,
     time: Res<Time>,
     mut q_toast: Query<(Entity, &mut Toast计时)>,
@@ -552,7 +689,7 @@ fn 退出时终止网络任务(
 /// 旧战斗（放弃/断线后迟到）的结束推送不得清空新战斗的 `PVE状态.战斗id/请求中`；
 /// `on_exit_战斗中` 重置后两个 id 均为 None → 与任何迟到推送的 战斗id 都不相等
 /// → 返回 false（忽略）。抽出为纯函数便于单元测试锁定该不变量。
-fn 结束推送属于当前PVE(状态战斗id: Option<u64>, 战斗数据战斗id: Option<u64>, 推送战斗id: u64) -> bool {
+fn 结束推送属于当前pve(状态战斗id: Option<u64>, 战斗数据战斗id: Option<u64>, 推送战斗id: u64) -> bool {
     状态战斗id == Some(推送战斗id) || 战斗数据战斗id == Some(推送战斗id)
 }
 
@@ -564,7 +701,7 @@ fn 结束推送属于当前PVE(状态战斗id: Option<u64>, 战斗数据战斗id
 /// ③ `战斗中数据.战斗id` 已跟踪（续回合）；
 /// ④ **T9-7 重连恢复**：登录后 `会话数据.有进行中对局` 与结算一致
 ///   （断线重连时服务端重推的对局快照经此匹配写入 战斗中数据，供重连按钮切页展示）。
-fn 回合结算属于当前PVE(
+fn 回合结算属于当前pve(
     PVE战斗id: Option<u64>,
     PVE请求中: bool,
     战斗中战斗id: Option<u64>,
@@ -592,6 +729,15 @@ fn 提交出招成功是否置等待(出招时版本: Option<u64>, 当前版本:
 /// 胜败文案（PVE 挑战结束 Toast / 状态文本共用）
 fn 胜败文案(胜利: bool) -> &'static str {
     if 胜利 { "胜利" } else { "战败" }
+}
+
+/// ★ `t279`（`T-22`）④：**凭证无效的本层文案**（`P-15`：一处语义一处实现）。
+///
+/// **为什么必须在本层**（`A-15`）：服务端在 `判定身份 ⇒ 身份判定::被拒` 时下发的是
+/// `消息类型::错误(稳定码 ＋ 通用话术)`；那是**服务端内部文本**，**只许进 `warn!`**，
+/// 一旦直通 UI 就成了「服务端说什么界面就说什么」（对端可控文本 → 界面）。⇒ UI 侧**只**呈现本串。
+fn 凭证无效提示() -> &'static str {
+    "登录凭证已失效，请重新登录"
 }
 
 /// 网络桥接 System 参数分组 — Phase 5 overlay 资源较多，Bevy 系统参数上限 16，
@@ -643,6 +789,26 @@ fn 网络桥接系统(
             网络事件::登录成功 { 会话令牌, 携行队伍, .. } => {
                 会话数据.会话令牌 = Some(会话令牌);
                 会话数据.登录状态 = 登录状态::已登录;
+                // ★ `t187`（`VULN-013` ②/③）：**此刻刚发生过用户手势**（本地口令就在资源里）
+                // ⇒ 把凭据交给**系统密钥库**（下次自动登录只从那里取），并**立刻清零**本地明文副本。
+                //   写失败 ⇒ 只记日志、**不降级**为明文/弱加密存储（自动登录继续不可用 = fail-closed）。
+                if !登录输入数据.邮箱.is_empty() && !登录输入数据.密码.is_empty() {
+                    match crate::common::config::保存口令到密钥库(
+                        &登录输入数据.邮箱,
+                        &登录输入数据.密码,
+                    ) {
+                        Ok(()) => log::info!(
+                            "已将凭据写入系统密钥库（账号 {}）",
+                            crate::common::network::脱敏邮箱(&登录输入数据.邮箱)
+                        ),
+                        Err(原因) => log::warn!(
+                            "写入系统密钥库失败（账号 {}）：{} —— 自动登录将继续不可用（fail-closed）",
+                            crate::common::network::脱敏邮箱(&登录输入数据.邮箱),
+                            原因
+                        ),
+                    }
+                    crate::common::config::清零字符串(&mut 登录输入数据.密码);
+                }
                 // T6-0: 记录携行队伍（生灵实例 ID），PVE 挑战时作为参战生灵来源
                 会话数据.携行队伍 = 携行队伍;
                 登录页面数据.登录状态 = 登录状态::已登录;
@@ -684,6 +850,21 @@ fn 网络桥接系统(
                     类型: 通知类型::失败,
                     标题: "登录失败".into(),
                     详情: 原因,
+                });
+            }
+            网络事件::凭证被拒 => {
+                // ★ `t279`（`T-22`）④：提示**只**取本层文案（`凭证无效提示`）—— 服务端下发的原文
+                // 已在网络层进 `warn!`（`A-15`），**不经**本臂。凭据被拒 ⇒ 本机会话凭据不再可用，
+                // 一并清掉，避免 UI 拿一个已失效的凭据继续操作。
+                let 提示 = 凭证无效提示().to_string();
+                登录页面数据.登录状态 = 登录状态::登录失败;
+                登录页面数据.错误消息 = Some(提示.clone());
+                会话数据.会话令牌 = None;
+                会话数据.携行队伍.clear();
+                pve消息.write(PVE消息 {
+                    类型: 通知类型::失败,
+                    标题: "凭证无效".into(),
+                    详情: 提示,
                 });
             }
             网络事件::连接失败 { 原因 } => {
@@ -743,7 +924,7 @@ fn 网络桥接系统(
                     PVE状态.战斗id = resp.战斗id;
                     会话数据.有进行中对局 = resp.战斗id; // T9-7：新挑战即进行中对局
                     // T9-1：战斗中页数据初始化。回合0快照（战斗状态推送）可能先于
-                    // 本响应到达（battle_core.rs `处理发起PVE挑战` 先推回合0、core.rs 后发响应），
+                    // 本响应到达（battle_core.rs `处理发起pve挑战` 先推回合0、core.rs 后发响应），
                     // 若 战斗中数据.战斗id 已等于该战斗id（快照已写入）则保留快照，否则清旧数据。
                     if 战斗中数据.战斗id != resp.战斗id {
                         战斗中数据.重置();
@@ -773,7 +954,7 @@ fn 网络桥接系统(
                 // ① 战斗id 与 PVE状态.战斗id 一致；② 挑战刚发起尚未返回响应（回合0快照先到）；
                 // ③ 与 战斗中数据 已跟踪的战斗id 一致（续回合）；
                 // ④ T9-7 重连对局：`会话数据.有进行中对局` 与结算一致（服务端重推的快照）。
-                let 属于当前PVE = 回合结算属于当前PVE(
+                let 属于当前PVE = 回合结算属于当前pve(
                     PVE状态.战斗id,
                     PVE状态.请求中,
                     战斗中数据.战斗id,
@@ -812,7 +993,7 @@ fn 网络桥接系统(
                 // `战斗中数据.战斗id` 均为 None → 与任何迟到推送的 战斗id 都不相等 → 忽略，
                 // 新挑战上下文不受污染（结束视图期间 战斗中数据.战斗id 保留、`结束推送
                 // 属于当前PVE` 仍可匹配迟到重复推送并幂等覆盖，见 mod.rs 单测）。
-                let 属于当前PVE = 结束推送属于当前PVE(PVE状态.战斗id, 战斗中数据.战斗id, 推送.战斗id);
+                let 属于当前PVE = 结束推送属于当前pve(PVE状态.战斗id, 战斗中数据.战斗id, 推送.战斗id);
                 if !属于当前PVE {
                     log::debug!("忽略非当前 PVE 战斗结束推送: 战斗id={}", 推送.战斗id);
                     continue;
@@ -1174,19 +1355,24 @@ fn 网络桥接系统(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // 纯机械补全（captain，编译环兜底）：`t189` 的夹具 B 需要**结构体** `已保存账号` 本身，
+    // 而 `super` 只导入了 `客户端节配置` / `读取旧密文口令` / `受保护口令`（`ui/mod.rs` 顶部那条 `use`）。
+    // 放在**测试模块内**而非顶部：该名字只在 `#[cfg(test)]` 下使用 ⇒ 放顶部会让生产构建出
+    // `unused_imports` 警告（`M-18`：由编译器判，不靠启发式）。
+    use crate::common::config::已保存账号;
 
     /// on_exit_战斗中 重置后，PVE状态.战斗id 与 战斗中数据.战斗id 均为 None：
     /// 任何迟到的结束推送（战斗id 为 Some(x)）都必须被忽略，不得污染新挑战。
     #[test]
-    fn 结束推送_重置后两者为None则忽略迟到推送() {
+    fn 结束推送_重置后两者为none则忽略迟到推送() {
         // 模拟 on_exit_战斗中 重置后的状态
         let 状态战斗id: Option<u64> = None;
         let 战斗数据战斗id: Option<u64> = None;
         // 旧战斗 9001 的迟到推送
-        assert!(!结束推送属于当前PVE(状态战斗id, 战斗数据战斗id, 9001));
+        assert!(!结束推送属于当前pve(状态战斗id, 战斗数据战斗id, 9001));
         // 任意战斗 id 均不匹配
-        assert!(!结束推送属于当前PVE(状态战斗id, 战斗数据战斗id, 1));
-        assert!(!结束推送属于当前PVE(状态战斗id, 战斗数据战斗id, u64::MAX));
+        assert!(!结束推送属于当前pve(状态战斗id, 战斗数据战斗id, 1));
+        assert!(!结束推送属于当前pve(状态战斗id, 战斗数据战斗id, u64::MAX));
     }
 
     /// 结束视图展示期间 `战斗中数据.战斗id` 保留：`PVE战斗结束` 处理时清掉 `PVE状态.战斗id`，
@@ -1196,15 +1382,15 @@ mod tests {
     fn 结束推送_结束视图期间战斗中id仍可匹配迟到推送() {
         let 状态战斗id: Option<u64> = None; // PVE战斗结束 处理时已清
         let 战斗数据战斗id: Option<u64> = Some(9001); // 应用战斗结束 保留
-        assert!(结束推送属于当前PVE(状态战斗id, 战斗数据战斗id, 9001));
-        assert!(!结束推送属于当前PVE(状态战斗id, 战斗数据战斗id, 9002), "不同战斗 id 不误匹配");
+        assert!(结束推送属于当前pve(状态战斗id, 战斗数据战斗id, 9001));
+        assert!(!结束推送属于当前pve(状态战斗id, 战斗数据战斗id, 9002), "不同战斗 id 不误匹配");
     }
 
     /// 正常进行中：PVE状态.战斗id 匹配当前结束推送 → 处理。
     #[test]
     fn 结束推送_当前战斗id匹配() {
-        assert!(结束推送属于当前PVE(Some(9001), Some(9001), 9001));
-        assert!(!结束推送属于当前PVE(Some(9001), Some(9001), 9002));
+        assert!(结束推送属于当前pve(Some(9001), Some(9001), 9001));
+        assert!(!结束推送属于当前pve(Some(9001), Some(9001), 9002));
     }
 
     // ── T9-7: 回合结算属于当前PVE（重连恢复对局经 `有进行中对局` 匹配写入 战斗中数据） ──
@@ -1212,35 +1398,35 @@ mod tests {
     #[test]
     fn 回合结算_正常进行中匹配() {
         // ① PVE状态.战斗id 一致
-        assert!(回合结算属于当前PVE(Some(9001), false, Some(9001), None, 9001));
+        assert!(回合结算属于当前pve(Some(9001), false, Some(9001), None, 9001));
         // ③ 战斗中数据已跟踪
-        assert!(回合结算属于当前PVE(None, false, Some(9001), None, 9001));
+        assert!(回合结算属于当前pve(None, false, Some(9001), None, 9001));
     }
 
     #[test]
     fn 回合结算_请求中匹配回合0快照() {
         // ② 挑战刚发起、发起响应未到（回合0快照先到）：请求中且未知战斗id → 任意结算快照均接受
         // （客户端尚未拿到 `PVE状态.战斗id`，无法按 id 匹配，只能按「请求在途」接受回合0快照）
-        assert!(回合结算属于当前PVE(None, true, None, None, 9001));
+        assert!(回合结算属于当前pve(None, true, None, None, 9001));
         // 请求中但已持有已知战斗id 且不匹配 → 拒绝（旧战斗迟到推送不污染）
-        assert!(!回合结算属于当前PVE(Some(1001), true, None, None, 9002));
+        assert!(!回合结算属于当前pve(Some(1001), true, None, None, 9002));
     }
 
     #[test]
     fn 回合结算_重连对局匹配() {
         // ④ T9-7：断线重连后 `会话数据.有进行中对局` 与结算一致 → 快照写入 战斗中数据
-        assert!(回合结算属于当前PVE(None, false, None, Some(9001), 9001));
+        assert!(回合结算属于当前pve(None, false, None, Some(9001), 9001));
         // 不同战斗 id 不误匹配
-        assert!(!回合结算属于当前PVE(None, false, None, Some(9001), 9002));
+        assert!(!回合结算属于当前pve(None, false, None, Some(9001), 9002));
         // 重连对局匹配优先于其他条件
-        assert!(回合结算属于当前PVE(Some(1001), false, Some(1001), Some(9001), 9001));
+        assert!(回合结算属于当前pve(Some(1001), false, Some(1001), Some(9001), 9001));
     }
 
     #[test]
     fn 回合结算_完全无关不匹配() {
         // 无任何上下文匹配 → 丢弃（旧战斗/迟到推送不污染）
-        assert!(!回合结算属于当前PVE(None, false, None, None, 9001));
-        assert!(!回合结算属于当前PVE(Some(1001), false, None, None, 9001));
+        assert!(!回合结算属于当前pve(None, false, None, None, 9001));
+        assert!(!回合结算属于当前pve(Some(1001), false, None, None, 9001));
     }
 
     // ── P0 回归：提交出招成功响应不得覆盖已到达的回合结算复位（出招等待 死锁） ──
@@ -1265,5 +1451,159 @@ mod tests {
     #[test]
     fn 提交出招_版本缺失不置等待() {
         assert!(!提交出招成功是否置等待(None, 2));
+    }
+
+    // ── ★ `t188`：`VULN-013` ② 收尾（旧弱加密副本退役 ＋ 兼容读取）────────────────
+
+    /// 退役判据：**只有**凭据已安全落到系统密钥库时才允许清除旧密文（两个分支都可失败）
+    #[test]
+    fn vuln013_应清除旧密文只在密钥库写入成功时() {
+        assert!(
+            应清除旧密文(&Ok(())),
+            "已成功写入系统密钥库 ⇒ 旧弱加密副本**应当**清除（退役）"
+        );
+        assert!(
+            !应清除旧密文(&Err("E_CREDSTORE_UNAVAILABLE：本平台未启用后端".to_string())),
+            "密钥库写入失败 ⇒ **必须保留**旧副本（退役不得以丢凭据为代价）"
+        );
+        assert!(
+            !应清除旧密文(&Err("E_CREDSTORE_UNAVAILABLE：读取失败".to_string())),
+            "无后端/读失败同样是 Err ⇒ 一律保留"
+        );
+    }
+
+    /// 预填取值顺序：**系统密钥库优先 → 旧密文兜底 → 空**（三分支都可失败）
+    #[test]
+    fn vuln013_预填口令按来源取值顺序() {
+        // ① 密钥库有 ⇒ 用它，且与"旧口令"无关（**旧口令载体**即使存在也不影响这一支）
+        let (口令, 记住) = 预填口令_按来源(
+            Some("来自密钥库".to_string()),
+            Some(受保护口令::新("来自旧密文")),
+        );
+        assert_eq!(口令, "来自密钥库");
+        assert!(记住);
+        // ② 密钥库没有 + 有旧口令载体 ⇒ 用旧口令（★ `t226`：**解密动作不在此层** —— 入参已是
+        //    `config::读取旧密文口令` 解出的结果；"旧密文损坏 ⇒ 读取入口返回 `None`"这一情形
+        //    在 ③ 里表达，绝不 panic）
+        let (口令, 记住) = 预填口令_按来源(None, Some(受保护口令::新("来自旧密文")));
+        assert_eq!(口令, "来自旧密文");
+        assert!(记住);
+        // ③ 两个来源都没有（含"旧密文损坏 ⇒ 读取入口 fail-closed 为 None"）⇒ 空口令且不崩
+        let (口令, 记住) = 预填口令_按来源(None, None);
+        assert_eq!(口令, "");
+        assert!(!记住, "取不到口令时不得声称『记住』");
+    }
+
+    /// **旧配置兼容读取**：`已保存账号.加密密码` 是**存量字段** ⇒ 带该字段的 TOML 必须照常解析
+    /// （本单只是**不再写入**，**不得**让旧配置解析失败）。
+    ///
+    /// **可失败**：若把该字段从结构体里删掉（或改成必填）⇒ 旧配置解析失败 ⇒ 本测试红 ⇒
+    /// 用户升级后"配置读不动、账号消失"。
+    ///
+    /// ★ `t189` **更正夹具形态（原夹具是非法 TOML，不是产品读不动）**：
+    /// 原夹具手写 `[[已保存账号]]`（**裸非 ASCII 键**）⇒ 解析器报 `TomlError{ message: "invalid key",
+    /// span: Some(71..74) }`。**定性 = 夹具错**，两路机器证据：
+    /// ① **真实产物**（本机 `config/配置文件.toml`，由产品自己的 `toml::to_string_pretty` 写出）里
+    ///    同一字段的表头是 **`[["客户端"."已保存账号"]]`**（**带引号**、点分路径）；
+    /// ② **序列化器源码**（`toml_write 0.1.2` `src/string.rs:387-392`）：`unquoted = !s.is_empty()`
+    ///    之后，任何**不属于** `A-Za-z0-9-_` 的字节都把 `unquoted` 置 false ⇒
+    ///    `TomlKeyBuilder::as_default()`（同文件 `:123-131`）**加引号**输出；其上方 BNF 注释原文即
+    ///    `unquoted-key = 1*( ALPHA / DIGIT / %x2D / %x5F )` ⇒ **非 ASCII 键不可能是裸键**。
+    ///  ⇒ 本测试改为**双重夹具**：手工夹具用**合法引号形式**（与真实产物同形态）＋ 再用
+    ///  **真实序列化路径**（`toml::to_string(&客户端节配置)`）产出一份并**喂回解析器**。
+    #[test]
+    fn vuln013_旧配置含加密密码字段仍可解析() {
+        // 夹具 A：**合法引号形式**（真实序列化器对非 ASCII 键就是这个形态；`[[已保存账号]]` 裸键不合法）
+        let 旧配置 = r#"
+"自动连接" = true
+"默认用户名" = "legacy@example.invalid"
+
+[["已保存账号"]]
+"邮箱" = "legacy@example.invalid"
+"加密密码" = "bm90LWEtcmVhbC1jaXBoZXJ0ZXh0"
+"#;
+        let 配置 = toml::from_str::<客户端节配置>(旧配置)
+            .expect("旧配置（含 加密密码 字段）必须能解析 —— 退役写入点不等于让旧配置读不动");
+        assert_eq!(配置.已保存账号.len(), 1, "旧账号记录必须保留（不得因退役而丢账号）");
+        assert_eq!(配置.已保存账号[0].邮箱, "legacy@example.invalid");
+        assert!(
+            配置.已保存账号[0].加密密码.is_some(),
+            "旧字段必须照常读出来（读取兼容），只是**不再新增写入**"
+        );
+        // 且该字段的内容拿去读取不会崩（★ `t226`：读取**只有** `config::读取旧密文口令` 一处入口
+        // ⇒ 此处只可能得到 `None`，**不 panic**、不 `Err` 外泄）
+        assert!(
+            读取旧密文口令(&配置.已保存账号[0]).is_none(),
+            "损坏 / 异构的旧密文只降级为 None（不 panic）"
+        );
+
+        // 夹具 B（**真实序列化路径**）：由真实序列化器产出"旧配置形态"，再把产物喂回解析器。
+        // 这一条同时把「非 ASCII 键必须加引号」这一事实**变成可机检的断言**（原夹具错在凭空手写）。
+        let 密文 = "bm90LWEtcmVhbC1jaXBoZXJ0ZXh0";
+        let 待序列化 = 客户端节配置 {
+            已保存账号: vec![已保存账号 {
+                邮箱: "legacy@example.invalid".to_string(),
+                加密密码: Some(密文.to_string()),
+            }],
+            ..客户端节配置::default()
+        };
+        let 产物 = toml::to_string(&待序列化).expect("真实序列化路径必须成功");
+        assert!(
+            产物.contains("\"已保存账号\""),
+            "真实序列化器必须给非 ASCII 键加引号（否则这种配置根本没人写得出来）；实际产物 = {}",
+            产物
+        );
+        assert!(
+            !产物.contains("[[已保存账号]]") && !产物.contains("[已保存账号]"),
+            "真实序列化器**不得**输出裸非 ASCII 表头（TOML 1.0 裸键仅 A-Za-z0-9-_）；实际产物 = {}",
+            产物
+        );
+        let 还原 = toml::from_str::<客户端节配置>(&产物)
+            .expect("真实序列化产物必须能被解析回来（这正是『旧配置读得动』的运行期证据）");
+        assert_eq!(还原.已保存账号.len(), 1, "往返后账号记录数不变");
+        assert_eq!(
+            还原.已保存账号[0].加密密码.as_deref(),
+            Some(密文),
+            "往返后 加密密码 字段必须逐字保留"
+        );
+    }
+
+    /// ★ `t226`（`VULN-006` 残留 ＋ `T-24` 收口）：**UI 层不得出现可逆原语调用点**。
+    ///
+    /// 判定面 = **整个文件源码**（口径 = **出现次数**，`P-19`）；针串**分段拼接** ⇒ 判据不数到自己
+    /// （`AGENTS.md §3` 的 `t220` 条）。**可失败**：源尾追加一份同形文本 ⇒ 计数必须 +1。
+    ///
+    /// 注：这里用**原始源码**（不排注释/字符串）⇒ 任何位置出现该调用形态都算命中（比"只看代码区"
+    /// 更严）；也正因此**本文件（含本测试）不得出现该整串** ⇒ 针串必须拼接、不得写字面。
+    #[test]
+    fn vuln006_ui层不得调用可逆原语() {
+        let 源 = include_str!("mod.rs");
+        let 针 = format!("{}{}(", "加密", "密码");
+        let 数 = 源.matches(针.as_str()).count();
+        assert_eq!(
+            数, 0,
+            "★ UI 层不得再出现可逆原语调用点（`t226` 已删除该函数）；实际 {数} 处"
+        );
+        // 判别力对照（可失败）：追加一份同形文本 ⇒ 计数必须恰好 +1
+        let 变体 = format!("{}{}", 源, 针);
+        assert_eq!(
+            变体.matches(针.as_str()).count(),
+            数 + 1,
+            "判别力对照失败：计数不随输入变化 ⇒ 本判据恒真（`AGENTS.md §3`）"
+        );
+    }
+
+    /// `t188` 已知限制登记：文本必须**逐字**含"结构性不可用"与"fail-closed"语义关键点，
+    /// 且列出三条替代路径（防止登记被后来的改写稀释成"能跑就行"）。
+    #[test]
+    fn vuln013_已知限制登记文本完整() {
+        for 必需 in ["Linux 上", "受保护存储可用 = false", "结构性不可用", "替代路径"] {
+            assert!(
+                已知限制_LINUX_自动登录.contains(必需),
+                "已知限制登记必须含 `{}`；实际 = {}",
+                必需,
+                已知限制_LINUX_自动登录
+            );
+        }
     }
 }

@@ -56,7 +56,7 @@ pub fn on_enter_个人中心(
             // ── 内容区：用户信息卡片 ──
             spawn_信息卡片(parent, &字体, "昵称", &昵称文本(&会话数据));
             spawn_信息卡片(parent, &字体, "注册时间", &注册时间文本(&会话数据));
-            spawn_信息卡片(parent, &字体, "用户 ID", &用户ID文本(&会话数据));
+            spawn_信息卡片(parent, &字体, "用户 ID", &用户id文本(&会话数据));
 
             // ── 操作区 ──
             parent.spawn(Node {
@@ -85,7 +85,7 @@ fn 注册时间文本(会话数据: &会话数据) -> String {
 }
 
 /// 用户 ID 展示文本
-fn 用户ID文本(会话数据: &会话数据) -> String {
+fn 用户id文本(会话数据: &会话数据) -> String {
     match &会话数据.用户信息 {
         Some(信息) => 信息.id.to_string(),
         None => "未获取".to_string(),

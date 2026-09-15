@@ -230,14 +230,14 @@ pub fn 合成到音频源(unit: &mut Box<dyn AudioUnit64>, 时长秒: f64) -> Au
         let s = unit.get_mono().clamp(-1.0, 1.0);
         样本.push((s * i16::MAX as f64) as i16);
     }
-    let wav_bytes = 编码WavI16(&样本, 1);
+    let wav_bytes = 编码wavi16(&样本, 1);
     AudioSource {
         bytes: std::sync::Arc::from(wav_bytes.into_boxed_slice()),
     }
 }
 
 /// 将 16-bit PCM 样本编码为 WAV 格式字节（无外部依赖）
-fn 编码WavI16(样本: &[i16], 声道数: u16) -> Vec<u8> {
+fn 编码wavi16(样本: &[i16], 声道数: u16) -> Vec<u8> {
     let 数据字节数 = (样本.len() * 2) as u32;
     let 采样率 = SAMPLE_RATE as u32;
     let mut wav = Vec::with_capacity(44 + 数据字节数 as usize);
@@ -326,13 +326,13 @@ pub fn 构建换场音效() -> Box<dyn AudioUnit64> {
     Box::new(env * An(SweepOscillator::new(Waveform::Sine, 200.0, 400.0, 1.0)) * 0.4)
 }
 
-pub fn 构建Ui点击音效() -> Box<dyn AudioUnit64> {
+pub fn 构建ui点击音效() -> Box<dyn AudioUnit64> {
     let env = adsr_live(0.002, 0.01, 0.0, 0.02);
     // 计划: 正弦脉冲, 800Hz 固定
     Box::new(env * sine_hz(800.0) * 0.3)
 }
 
-pub fn 构建按钮Hover音效() -> Box<dyn AudioUnit64> {
+pub fn 构建按钮hover音效() -> Box<dyn AudioUnit64> {
     let env = adsr_live(0.005, 0.02, 0.2, 0.03);
     // 计划: 正弦, 600Hz 固定
     Box::new(env * sine_hz(600.0) * 0.2)
@@ -342,7 +342,7 @@ pub fn 构建按钮Hover音效() -> Box<dyn AudioUnit64> {
 // BGM 合成器工厂 — 五声音阶步进音序器
 // =============================================================================
 
-pub fn 构建BGM(bpm: f64, 循环拍数: usize) -> Box<dyn AudioUnit64> {
+pub fn 构建bgm(bpm: f64, 循环拍数: usize) -> Box<dyn AudioUnit64> {
     Box::new(An(MelodySequencer::new(bpm, 循环拍数)))
 }
 
@@ -392,8 +392,8 @@ pub fn 音频播放系统(
             SfxId::技能雷 => 构建技能雷音效(),
             SfxId::受伤 => 构建受伤音效(),
             SfxId::换场 => 构建换场音效(),
-            SfxId::Ui点击 => 构建Ui点击音效(),
-            SfxId::按钮Hover => 构建按钮Hover音效(),
+            SfxId::Ui点击 => 构建ui点击音效(),
+            SfxId::按钮Hover => 构建按钮hover音效(),
         };
         let source = 合成到音频源(&mut unit, ev.0.时长秒());
         let handle = asset_server.add(source);
@@ -411,7 +411,7 @@ pub fn 音频播放系统(
             commands.entity(entity).despawn();
         }
 
-        let mut unit = 构建BGM(bpm, 16);
+        let mut unit = 构建bgm(bpm, 16);
         let source = 合成到音频源(&mut unit, 60.0 / bpm * 16.0);
         let handle = asset_server.add(source);
         let entity = commands

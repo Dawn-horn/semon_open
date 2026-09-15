@@ -132,7 +132,7 @@ fn 计算命中概率(技巧: &技巧) -> f32 {
     }
 }
 
-fn 计算UI_内部(是攻法: bool, 怒气消耗: u32, 配置: &Spi配置) -> f32 {
+fn 计算ui_内部(是攻法: bool, 怒气消耗: u32, 配置: &Spi配置) -> f32 {
     let 命中回怒 = if 是攻法 { 配置.怒气_攻法命中 } else { 0.0 };
     let 净怒气流 = 配置.怒气_每回合 + 命中回怒 - 怒气消耗 as f32;
     if 净怒气流 >= 0.0 {
@@ -143,7 +143,7 @@ fn 计算UI_内部(是攻法: bool, 怒气消耗: u32, 配置: &Spi配置) -> f3
 }
 
 pub fn 计算实际强度分(nev: f32, 是攻法: bool, 怒气消耗: u32, 配置: &Spi配置) -> f32 {
-    let ui = 计算UI_内部(是攻法, 怒气消耗, 配置);
+    let ui = 计算ui_内部(是攻法, 怒气消耗, 配置);
     if ui > 0.0 { nev / ui } else { nev }
 }
 
@@ -196,7 +196,7 @@ struct 评估中间 {
     未注册效果: Vec<String>,
 }
 
-fn 计算EDO(技巧: &技巧, 配置: &Spi配置, p_命中: f32, edo乘数积: f32, stab倍率: f32) -> f32 {
+fn 计算edo(技巧: &技巧, 配置: &Spi配置, p_命中: f32, edo乘数积: f32, stab倍率: f32) -> f32 {
     if 技巧.类型 == 技巧类型::妙窍 || 技巧.攻击性 == 0 {
         return 0.0;
     }
@@ -232,7 +232,7 @@ fn 计算中间结果(
         }
     }
 
-    let edo = 计算EDO(技巧, 配置, p_命中, edo乘数积, stab倍率);
+    let edo = 计算edo(技巧, 配置, p_命中, edo乘数积, stab倍率);
 
     let mut uv_明细 = Vec::new();
     let mut 总uv = 0.0f32;
@@ -393,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn 高怒气消耗不影响主SPI但影响实际强度分() {
+    fn 高怒气消耗不影响主spi但影响实际强度分() {
         let 低怒气 = 基线技巧();
         let 高怒气 = 技巧 { 怒气消耗: 35, ..基线技巧() };
         let 配置 = Spi配置::default();
@@ -457,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn 连击倍增EDO() {
+    fn 连击倍增edo() {
         let 单击 = 基线技巧();
         let 连击技 = 技巧 {
             id: 4, 名称: "连击".to_string(),

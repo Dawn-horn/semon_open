@@ -88,7 +88,7 @@ pub fn on_enter_主页(
             // Phase 5: 玩家搜索入口（PVP）
             spawn_扁平按钮(parent, 按钮_玩家搜索, &字体, 按钮样式::次按钮, true);
 
-            // ── PVE 状态栏（文本由 主页_PVE状态同步系统 每帧回写）──
+            // ── PVE 状态栏（文本由 主页_pve状态同步系统 每帧回写）──
             parent.spawn((
                 PVE状态文本,
                 Text::new(PVE状态.状态文本.clone()),
@@ -245,7 +245,7 @@ pub fn 主页_交互系统(
 }
 
 /// 主页 PVE 状态栏同步 — 每帧从 `PVE状态` 资源回写状态文本（状态由网络桥接更新）
-pub fn 主页_PVE状态同步系统(
+pub fn 主页_pve状态同步系统(
     PVE状态: Res<PVE状态>,
     mut q_status: Query<&mut Text, With<PVE状态文本>>,
 ) {

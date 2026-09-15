@@ -24,7 +24,7 @@ pub use login::{
     登录页_交互系统, 登录页_按钮禁用同步系统, 登录页_卡片尺寸同步系统, 登录页_egui_输入框,
 };
 pub use home::{
-    on_enter_主页, on_exit_主页, 主页_交互系统, 主页_PVE状态同步系统, 主页_用户信息同步系统,
+    on_enter_主页, on_exit_主页, 主页_交互系统, 主页_pve状态同步系统, 主页_用户信息同步系统,
     主页_重连按钮同步系统,
 };
 pub use profile::{on_enter_个人中心, on_exit_个人中心, 个人中心_交互系统};
@@ -40,8 +40,8 @@ pub use team::{
     候选筛选_交互系统, 候选筛选_选中态同步系统, 队伍页_egui_搜索框,
 };
 pub use pve_challenge::{
-    on_enter_PVE挑战, on_exit_PVE挑战, PVE挑战_交互系统, PVE挑战_数据同步系统,
-    PVE挑战_状态同步系统, PVE挑战_勾选框同步系统, PVE请求超时检测系统,
+    on_enter_pve挑战, on_exit_pve挑战, pve挑战_交互系统, pve挑战_数据同步系统,
+    pve挑战_状态同步系统, pve挑战_勾选框同步系统, pve请求超时检测系统,
 };
 pub use battle::{
     on_enter_战斗中, on_exit_战斗中, 战斗中_数据同步系统, 战斗中_出招面板同步系统,
