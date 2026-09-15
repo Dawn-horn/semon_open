@@ -62,7 +62,7 @@ docs/architecture/构建环境.md	c10729ace6edc35d21572902981498c5bd5db46ecb6862
 docs/architecture/环境事实现场实测（AGENTS§1原全文）.md	b5d88021fb3ecfab94cfaeac6d3098429b1914a339ff6f428152ad2316bb8397	29587	Get-FileHash docs/architecture/环境事实现场实测（AGENTS§1原全文）.md -Algorithm SHA256
 docs/architecture/策略与平台面-现场台账（AGENTS§11证据）.md	4c861adb4e84710b136ce071d2196c1c649053f49d542c97c1a55a93f4a5aa30	10777	Get-FileHash docs/architecture/策略与平台面-现场台账（AGENTS§11证据）.md -Algorithm SHA256
 docs/audit/04-波次一成果总结.md	6e030eac418d0862d1383b4e7577adcac456cb49ca4336e44a6aabec95eb066c	29518	Get-FileHash docs/audit/04-波次一成果总结.md -Algorithm SHA256
-docs/audit/05-波次一收口与续做清单.md	d7b6a7d65757d890be302c0d65328b7078ccbcfac2146c8655d7c9657a38e543	1570927	Get-FileHash docs/audit/05-波次一收口与续做清单.md -Algorithm SHA256
+docs/audit/05-波次一收口与续做清单.md	a71269305df8306d9817f9882928eb1564860e2a8169254938e0c49c89c34098	1592496	Get-FileHash docs/audit/05-波次一收口与续做清单.md -Algorithm SHA256
 docs/audit/100-本地提交基线与准备.md	d9bff546920698609157c44e859894116937da7733b1fcec317700f48eae0937	13460	Get-FileHash docs/audit/100-本地提交基线与准备.md -Algorithm SHA256
 docs/audit/101-t3落地非作者复核.md	47673cd940e076836f1396b1504cefcf6fb1d697f4a9863f9348d220acf45f35	28752	Get-FileHash docs/audit/101-t3落地非作者复核.md -Algorithm SHA256
 docs/audit/102-spec残项收口复核.md	a2ab623c2acdb8c37d30bbca4229d9f05ccc186dbd0218486434e880c672ff55	21584	Get-FileHash docs/audit/102-spec残项收口复核.md -Algorithm SHA256
