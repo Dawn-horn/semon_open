@@ -22,3 +22,9 @@
 /// （`P-15`：不另立第二套命名；改名会让"实现 ↔ 条目"的对应凭空多一层转写）。
 #[allow(non_snake_case)]
 pub mod m1;
+/// ★ `m2`（波次 13 `t14`；判据面 `§11.6`）—— 与 `m1` **同体例**（逐字条目名 ⇒ 就地豁免 `non_snake_case`，**不**改名）。
+/// ★ `non_upper_case_globals` 一并豁免：`§11.6.1` 的预注册项名**逐字**是小写形态
+/// （`fov` ∕ `aspect_ratio` ∕ `near` ∕ `far`），实现侧常量沿用同一后缀 ⇒ 改名会破坏
+/// 「预注册项名 ↔ 实现常量」的一一对应（`P-15`）。★ 本行**不引入新的全局 `#![allow]`**。
+#[allow(non_snake_case, non_upper_case_globals)]
+pub mod m2;
