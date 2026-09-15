@@ -18,3 +18,38 @@ Thumbs.db
 
 # rar
 /wrsk.rar
+
+# 本地配置与凭据（含账号口令密文；不得入库）
+config/
+
+# ★ 本仓项目级状态与审计产物（不入库；语义由 AGENTS 纪律界定）
+/.agent-teams/
+/*-preimage/
+/*-audit/
+/*-probe/
+/.agents-split/
+/.git-files.txt
+/%TEMP%/
+
+# ★ 金丝雀 / 临时测试件（不入库）
+*.canary
+*.canary.md
+CANARY-*.md
+
+# ★ 生成的数据库（由 tools/galaxy-db-gen 产出；不入库）
+/data/*.db
+
+# ★★ 主上裁定（2026-09-15）：`wrsk/` 整体不入库（**它不是 semon 的代码**）
+/wrsk/
+
+# ★★ 主上裁定（2026-09-15）：**首字为 `.` 的文件夹一律不入库**
+#   ⇒ 覆盖 `.agent-teams/`、`.t*-preimage/`、`.t*-audit/`、`.w*-preimage/`、
+#      `.codebuddy/`、`.kiro/`、`.vscode/`、`.workbuddy/`、`.agents-split/` 等。
+#   ★ 已跟踪文件**不受**本规则影响（忽略只作用于「未跟踪」路径）。
+#   ★ 已知取舍：本规则**也会排除 `.github/`**（CI 门禁 `依赖门禁.yml`）—— 若要保留，须加白名单 `!.github/workflows/**`（**待主上定**）。
+.*/
+
+# ★ 保留 `.github/`（主上裁定：按正常项目习惯，CI 门禁文件**应当入库**）——
+#   规则须写在 `.*/` **之后**（gitignore 后写者胜）。
+!.github/
+!.github/**
