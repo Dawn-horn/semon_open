@@ -8,7 +8,7 @@
 # columns: 1=relpath(repo-root-relative, POSIX 分隔符) 2=sha256(hex,len=64) 3=bytes 4=collect-cmd
 # 复现：node docs/audit/baseline-gen.js --check  （条目差异 ⇒ 退出码 1；元信息失配 ⇒ 退出码 3）
 # ⚠ 验证侧：--selfcheck / --check / --stdout 三种只读；**无参数默认模式 = 写盘**，验证禁用。
-# generator-sha256=dbdcde237b272ed626587badea90d81badca33ef02f2bcef33d26d52ecdb7151
+# generator-sha256=18f059e2494493ba6af9b94d713c57f2c954f67bf75e7f5892518d2ac56c4d45
 # ============================================================================
 [COVERAGE]
 # file AGENTS.md   # 项目级强制纪律（C-1 曾被指"一字未改"而不可证）
@@ -41,6 +41,17 @@
 # file docs/audit/101-t3落地非作者复核.md   # `t3` 落地非作者复核报告
 # file docs/audit/102-spec残项收口复核.md   # spec 残项收口复核报告
 # file docs/audit/103-b1与修正口径复核.md   # `B1` 与修正口径复核报告
+# file docs/AGENTS.md   # docs 分区纪律载体（§2~§8 ＋ §8.1 波次 13 增补；t43 ∕ t2 ∕ t3 改动后须入判定面）
+# file docs/audit/104-U1残余非作者独立重写复算.md   # `U1` 残余非作者独立重写复算报告（`E-1` 扩容）
+# file docs/audit/105-禁则入册复核.md   # 禁则入册复核报告（`E-1` 扩容）
+# file docs/audit/106-出口45非作者复核.md   # 出口 `45` 非作者复核报告（`E-1` 扩容）
+# file docs/audit/107-§12判别力闭环复核.md   # `§12` 判别力闭环复核报告（`E-1` 扩容）
+# file docs/audit/108-基线覆盖集改造复核.md   # 基线覆盖集改造复核报告（`E-1` 扩容）
+# file docs/audit/109-U1核提取层非作者独立重写.md   # `U1` 核提取层非作者独立重写报告（`E-1` 扩容）
+# dir  docs/audit/checks-82   # 波次门禁目录（a5 ∕ a16 ∕ b1 ∕ t11 ∕ t13 ∕ t14 判据脚本；`E-1` 扩容）
+# dir  docs/audit/checks-86   # `S0` 数据面门禁目录（s0-第一组 ＋ probe；`E-1` 扩容）
+# dir  docs/audit/checks-88   # 复用需求面门禁目录（`E-1` 扩容）
+# dir  docs/audit/checks-89   # 复用需求到代码门禁目录（`E-1` 扩容）
 [EXCLUDE]
 # self-reference（自引用，永不入基线）：docs/audit/00-baseline.sha256, docs/audit/baseline-gen.js
 # 扩展名白名单（"源文件"的机器可读定义）：.js .mjs .cjs .html .md .css .json .rs
@@ -54,8 +65,9 @@
 #   wrsk/terrain-lab/_acceptance-latest.txt   # ext-not-in-whitelist: .txt
 #   wrsk/terrain-lab/_final-snapshot.txt   # ext-not-in-whitelist: .txt
 [ENTRIES]
-# 计数对象 = 纳入基线的**文件路径条数**；本基线共 117 条
+# 计数对象 = 纳入基线的**文件路径条数**；本基线共 134 条
 AGENTS.md	a5ba04f1890233b9f3d1a413ae2058051933c5b8c458b7d53c8383679abf314c	31566	Get-FileHash AGENTS.md -Algorithm SHA256
+docs/AGENTS.md	3f31877ec01ae22fcd3373cb1c633f8a678fdfab59daad15cdc5983f33b3ad8e	30051	Get-FileHash docs/AGENTS.md -Algorithm SHA256
 docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md	f67f20a71b3ebb7acfdc781cf835628e34bdc557482a86a3164f9ee7cc0b46d9	11915	Get-FileHash docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md -Algorithm SHA256
 docs/architecture/协作与写者纪律-现场台账（AGENTS§8证据）.md	d7da2fc81dbb7f45e8b8f72a63a62007f5bca9636081ed148bb4c942a515030f	20186	Get-FileHash docs/architecture/协作与写者纪律-现场台账（AGENTS§8证据）.md -Algorithm SHA256
 docs/architecture/构建环境.md	c10729ace6edc35d21572902981498c5bd5db46ecb686295312297454c0486b7	22095	Get-FileHash docs/architecture/构建环境.md -Algorithm SHA256
@@ -67,6 +79,12 @@ docs/audit/100-本地提交基线与准备.md	d9bff546920698609157c44e8598941169
 docs/audit/101-t3落地非作者复核.md	47673cd940e076836f1396b1504cefcf6fb1d697f4a9863f9348d220acf45f35	28752	Get-FileHash docs/audit/101-t3落地非作者复核.md -Algorithm SHA256
 docs/audit/102-spec残项收口复核.md	a2ab623c2acdb8c37d30bbca4229d9f05ccc186dbd0218486434e880c672ff55	21584	Get-FileHash docs/audit/102-spec残项收口复核.md -Algorithm SHA256
 docs/audit/103-b1与修正口径复核.md	64bb7b3b4c25c39c8d66b0fe8d91e1f4947171406c22e6327d64629c674a0ca6	7314	Get-FileHash docs/audit/103-b1与修正口径复核.md -Algorithm SHA256
+docs/audit/104-U1残余非作者独立重写复算.md	dca691208f605dda5b49e1fa74a4448445b48359ea104a03e5b5ed42c07f0551	25209	Get-FileHash docs/audit/104-U1残余非作者独立重写复算.md -Algorithm SHA256
+docs/audit/105-禁则入册复核.md	e935f51f574067e2d93722bb9137f4d88cbdc7ba7436bb4d871b3b81410d5159	27837	Get-FileHash docs/audit/105-禁则入册复核.md -Algorithm SHA256
+docs/audit/106-出口45非作者复核.md	9934f324992840c78791cab64178865396055edf7ff4d9d5a638b610c03e346b	34539	Get-FileHash docs/audit/106-出口45非作者复核.md -Algorithm SHA256
+docs/audit/107-§12判别力闭环复核.md	6e199a1d654381f3fd3a8ca1aaf197c5e2ed6471f8f1be8cfe85dea9a73c064f	24883	Get-FileHash docs/audit/107-§12判别力闭环复核.md -Algorithm SHA256
+docs/audit/108-基线覆盖集改造复核.md	917b972dbda552c20ff471aed2472ef281999a8fcb4e75b1a10694241f1ec7b5	13547	Get-FileHash docs/audit/108-基线覆盖集改造复核.md -Algorithm SHA256
+docs/audit/109-U1核提取层非作者独立重写.md	4d875f42cc03aa044e6d4e104d4d97cd971bd411c0e45a5af3a8b43b06a00e22	21566	Get-FileHash docs/audit/109-U1核提取层非作者独立重写.md -Algorithm SHA256
 docs/audit/93-渲染自研M1独立验证.md	1ffabedbbbb3176a66fe2cd98fdff100174e50b44363129858715323c55096e6	44062	Get-FileHash docs/audit/93-渲染自研M1独立验证.md -Algorithm SHA256
 docs/audit/94-渲染线重核.md	2e780e1d3a7994516388655fe676657bf48f0bdd6cd56dac2befaee5ac9431b7	40002	Get-FileHash docs/audit/94-渲染线重核.md -Algorithm SHA256
 docs/audit/95-U2U3探针核验.md	67733871c6e9b5a4e679dd36c85402a129ccffb5f747a7b2df324deb5d061a6c	34236	Get-FileHash docs/audit/95-U2U3探针核验.md -Algorithm SHA256
@@ -74,6 +92,16 @@ docs/audit/96-M5探针与登记源复核.md	06ea1402ee0d2eb9587f3cc48ec8a6b78191
 docs/audit/97-t4落地与失锚订正复核.md	cfb3f83866ba5dd3e169e153af652acf8f5f6dd5a102772ba1014df1cbaa807d	17377	Get-FileHash docs/audit/97-t4落地与失锚订正复核.md -Algorithm SHA256
 docs/audit/98-波次9收口写入复核.md	ad7817cb43792448ed465444b960f909afba5770e95b2f320092f097e7446a3e	18120	Get-FileHash docs/audit/98-波次9收口写入复核.md -Algorithm SHA256
 docs/audit/99-§8订正独立复核.md	59d30767536889daf585c40331c333c819573714ddf89359bc2857981068f422	30563	Get-FileHash docs/audit/99-§8订正独立复核.md -Algorithm SHA256
+docs/audit/checks-82/a16-config.check.js	ba2cb8908d1470cb74b97f774c7d838ee176676e861c59ec3c39a49e7d607684	15376	Get-FileHash docs/audit/checks-82/a16-config.check.js -Algorithm SHA256
+docs/audit/checks-82/a5-fk-t36.check.js	080504c64c86b74face46fe5f0eda962fca8397d3c872bda28f96fa0824dc2db	19167	Get-FileHash docs/audit/checks-82/a5-fk-t36.check.js -Algorithm SHA256
+docs/audit/checks-82/b1-吊销接线.check.js	75fe06b84bae7ec370a9d4bcea0a875e5d0b816297e27c601732ef3178c35da5	16030	Get-FileHash docs/audit/checks-82/b1-吊销接线.check.js -Algorithm SHA256
+docs/audit/checks-82/t11-补登.check.js	1fe77e501dc3b5e160c6c76613e18b61c62063dba7c22de4bf58d28824d5b734	11613	Get-FileHash docs/audit/checks-82/t11-补登.check.js -Algorithm SHA256
+docs/audit/checks-82/t13-83补正.check.js	9aca5f576cfe118dcb259f3ce9171974287077cd2016cf82cd8e954f17b1be2b	7183	Get-FileHash docs/audit/checks-82/t13-83补正.check.js -Algorithm SHA256
+docs/audit/checks-82/t14-第9第10项.check.js	e3f3f081f32d6046a83229d2fb96b2f76f64e5a95fca29219f8353a307fa5c3e	11958	Get-FileHash docs/audit/checks-82/t14-第9第10项.check.js -Algorithm SHA256
+docs/audit/checks-86/probe.js	8cad641cd513ac5796189ee2172ae61830a4ebc7641c3b09db2506ccdff5bbfa	43154	Get-FileHash docs/audit/checks-86/probe.js -Algorithm SHA256
+docs/audit/checks-86/s0-数据面-第一组.check.js	8a4c2a4121998a2ac47a1135849929e32b125424e1a8a5a13ff4e7f6f4357525	42838	Get-FileHash docs/audit/checks-86/s0-数据面-第一组.check.js -Algorithm SHA256
+docs/audit/checks-88/复用需求面.check.js	88396280d109a0a109cd5576780ba7bdc9f06e0cd36a079ed425bfdbae7c7742	14709	Get-FileHash docs/audit/checks-88/复用需求面.check.js -Algorithm SHA256
+docs/audit/checks-89/复用需求到代码.check.js	29173783e871506b22e2ac835ed1cfe981e70944b4ceb6ab40ab7f1bb82b4501	29409	Get-FileHash docs/audit/checks-89/复用需求到代码.check.js -Algorithm SHA256
 docs/audit/checks-93/m1-落地记录.md	fda098843828555cf6860832aec59d129ba123ea2ebe3d90ae38d6ec0d19c906	55528	Get-FileHash docs/audit/checks-93/m1-落地记录.md -Algorithm SHA256
 docs/audit/checks-93/t6-F2定域剥离.对照.js	c8dbea11d89fab1d47bbfc9155ebe0028f9f615b0ccd01276c6e5234c68b3e06	12665	Get-FileHash docs/audit/checks-93/t6-F2定域剥离.对照.js -Algorithm SHA256
 docs/audit/checks-93/渲染判据面.check.js	72627dba064f266a9e28f2c3734843a94f93b01866948f7f9bc7f884fea5d357	38789	Get-FileHash docs/audit/checks-93/渲染判据面.check.js -Algorithm SHA256

@@ -131,14 +131,29 @@ const COVERAGE = [
   { rel: 'docs/audit/101-t3落地非作者复核.md', kind: 'file', why: '`t3` 落地非作者复核报告' },
   { rel: 'docs/audit/102-spec残项收口复核.md', kind: 'file', why: 'spec 残项收口复核报告' },
   { rel: 'docs/audit/103-b1与修正口径复核.md', kind: 'file', why: '`B1` 与修正口径复核报告' }
+
+  // ★★ t5（波次 13 续做新队；出口 `E-1`，来源 = `docs/audit/05 §7.208⑥`）：基线判定面扩容。
+  //   ★ **只追加** —— 上列既有 `30` 个条目的文本与顺序**一字未动**（`P-20` 历史不删；`P-23`：判定面只允许扩张，不得收缩）；★ 首条新条目用**前导逗号**形态 ⇒ `103` 行行尾保持无逗号、既有行零字节变动。
+  //   ★ 新增 = `docs/AGENTS.md`（1）＋ 报告件 `104-*`~`109-*`（6）＋ 门禁目录 `checks-82` ∕ `86` ∕ `88` ∕ `89`（dir 递归 4）= **11 条**。
+  ,{ rel: 'docs/AGENTS.md', kind: 'file', why: 'docs 分区纪律载体（§2~§8 ＋ §8.1 波次 13 增补；t43 ∕ t2 ∕ t3 改动后须入判定面）' },
+  { rel: 'docs/audit/104-U1残余非作者独立重写复算.md', kind: 'file', why: '`U1` 残余非作者独立重写复算报告（`E-1` 扩容）' },
+  { rel: 'docs/audit/105-禁则入册复核.md', kind: 'file', why: '禁则入册复核报告（`E-1` 扩容）' },
+  { rel: 'docs/audit/106-出口45非作者复核.md', kind: 'file', why: '出口 `45` 非作者复核报告（`E-1` 扩容）' },
+  { rel: 'docs/audit/107-§12判别力闭环复核.md', kind: 'file', why: '`§12` 判别力闭环复核报告（`E-1` 扩容）' },
+  { rel: 'docs/audit/108-基线覆盖集改造复核.md', kind: 'file', why: '基线覆盖集改造复核报告（`E-1` 扩容）' },
+  { rel: 'docs/audit/109-U1核提取层非作者独立重写.md', kind: 'file', why: '`U1` 核提取层非作者独立重写报告（`E-1` 扩容）' },
+  { rel: 'docs/audit/checks-82', kind: 'dir', why: '波次门禁目录（a5 ∕ a16 ∕ b1 ∕ t11 ∕ t13 ∕ t14 判据脚本；`E-1` 扩容）' },
+  { rel: 'docs/audit/checks-86', kind: 'dir', why: '`S0` 数据面门禁目录（s0-第一组 ＋ probe；`E-1` 扩容）' },
+  { rel: 'docs/audit/checks-88', kind: 'dir', why: '复用需求面门禁目录（`E-1` 扩容）' },
+  { rel: 'docs/audit/checks-89', kind: 'dir', why: '复用需求到代码门禁目录（`E-1` 扩容）' }
 ];
 
 // ★★★ t3：判定面规模**预注册下界**（`P-23`：判据只允许由**预注册的集合**定义，**不得事后收缩**）
 //   `COVERAGE_MIN` = `COVERAGE` 清单**条数**下界；`ENTRIES_MIN` = 纳入基线的**文件路径条数**下界。
 //   ★ 小于下界 ⇒ `COVERAGE-SHRINK` / `ENTRIES-SHRINK` **响亮失败**（退出码 3），并回显实际值与预注册值。
 //   ★ 确需收缩 ⇒ **必须**就地改写下面两值，**并在文件头 ★★★ t3 段登记「收缩项清单 / 理由 / 批准者」**。
-const COVERAGE_MIN = 30;   // t3 改造后 = 13（既有）＋ 17（新增：目录 5 ＋ 具名文件 12）
-const ENTRIES_MIN = 108;   // t3 改造后 = 65（既有）＋ 43（新增；开工当场实测，口径 = 文件路径条数）
+const COVERAGE_MIN = 41;   // t3 改造后 = 13（既有）＋ 17（新增：目录 5 ＋ 具名文件 12）；★ t5 扩容后 = 30 ＋ 11（`docs/AGENTS.md` 1 ＋ 报告 6 ＋ 门禁目录 4）
+const ENTRIES_MIN = 134;   // t3 改造后 = 65（既有）＋ 43（新增；开工当场实测，口径 = 文件路径条数）；★ t5 扩容后 = 117（t3 后现役）＋ 17（文件 7 ＋ 目录递归 10；按覆盖清单**先于运行**推导的预注册值）
 
 // 扩展名白名单 = "源文件"的机器可读定义（**不用**"我认识的那些文件"这种口语定义）
 // ★ t3：增补 `.rs` —— 波次 7~11 的探针（`examples/*.rs`）与实现（`src/render/*.rs`）是 `.rs`；
@@ -472,6 +487,9 @@ function main(argv) {
   for (const m of missing) console.log('  MISSING ' + m);
   for (const a of added) console.log('  ADDED   ' + a);
   console.log('[CHECK] summary: ok=' + ok + ' changed=' + changed.length + ' missing=' + missing.length + ' added=' + added.length);
+  // ★ t5（`E-2`；★ **只加新输出行，不改既有任何行**）：内容级检出量 —— N = 实际逐项比对（SHA256 ＋ 字节数双比对）的条目数 ∕ M = COVERAGE 声明的总条目数。
+  console.log('[CHECK] 内容级检出量 = ' + (ok + changed.length) + ' ∕ ' + COVERAGE.length +
+    '（口径 = 逐项 SHA256 ＋ 字节数双比对；N = 实际逐项比对的条目数 = ok ＋ changed ∕ M = COVERAGE 声明的总条目数；MISSING 未比对故不计入 N）');
   const bad = changed.length + missing.length + added.length;
   // ★ t122：**元信息失配优先**（exit 3 > exit 1）；两者同时存在 ⇒ 返回 3，且两侧读数都已打印
   if (metaBad) {
