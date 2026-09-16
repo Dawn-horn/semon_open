@@ -20,17 +20,13 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 
 use semon::render::app::build_terrain_app;
 use semon::render::chunk::ChunkCoord;
-use semon::render::density::{sample_and_extract, 地形密度场, NoiseDensity};
+use semon::render::density::{sample_and_extract, 体积密度场};
 
-/// 位移噪声参数（`frequency ∕ amplitude ∕ octaves`；`amp=2 ∕ freq=0.05` ⇒ y 向梯度保守上界
-/// `≈ 0.321·amp = 0.64 < 1` ⇒ `地形密度场` y 向严格单调 ⇒ 零悬浮块 ∕ 零内部空腔 ∕ 零底面透空
-/// （`t4` A1~A4 源头修复；见 `density.rs` 测试 ⑦~⑨））。
-const 位移频率: f32 = 0.05;
-const 位移振幅: f32 = 2.0;
-const 位移倍频: u32 = 3;
-/// 高度基准（表面平均海拔）。
+/// ★ `t6` 接线：密度构造由旧 2.5D 高度场（`地形密度场`，`t4`）⇒ **真 3D `体积密度场`**
+/// （`t5` 产物：地形基准 ＋ 两层域扭曲 ＋ 洞穴雕刻；★ `density.rs` 零改动，只接线）。
+/// 参数取 `体积密度场::new` 的 Sprint 1 调校缺省（位移 ±3 ∕ 扭曲 8+4 ∕ 洞穴阈值 0.12 深 6）。
 const 高度基准: f32 = 0.0;
-/// 位移噪声种子（同 `seed` 确定性）。
+/// 噪声种子（同 `seed` ⇒ 三台 Perlin 排列确定 ⇒ 逐位可复现）。
 const 密度种子: u64 = 42;
 /// 块世界尺寸（与 `plugin::CHUNK_WORLD_SIZE` 同值；此处直调 `sample_and_extract` 自管）。
 const 块尺寸: f32 = 8.0;
@@ -38,8 +34,8 @@ const 块尺寸: f32 = 8.0;
 const 体素: f32 = 0.25;
 /// 采样维度（= `CHUNK_DIMS + 2` 共享边界圈，与 `chunk::SAMPLE_DIMS` 同口径）。
 const 采样维度: [usize; 3] = [34, 34, 34];
-/// 截图落盘路径（`t4` A7：修复后截图；相对工作目录 = 仓库根；★ `.dsh/work/` 纪律）。
-const 截图路径: &str = ".dsh/work/p1fix/screenshot-fix.png";
+/// 截图落盘路径（`t6` A2：真 3D 洞穴上屏截图；相对工作目录 = 仓库根；★ `.dsh/work/` 纪律）。
+const 截图路径: &str = ".dsh/work/p2/screenshot-3d.png";
 /// 墙钟兜底（秒）：地形未全部就绪也强制进入截图流程（截图内容如实反映当时状态）。
 const 兜底秒: u64 = 90;
 
@@ -54,8 +50,8 @@ struct 截图状态 {
 }
 
 fn main() {
-    if let Err(e) = std::fs::create_dir_all(".dsh/work/p1fix") {
-        panic!("创建 .dsh/work/p1fix 失败：{e}");
+    if let Err(e) = std::fs::create_dir_all(".dsh/work/p2") {
+        panic!("创建 .dsh/work/p2 失败：{e}");
     }
     println!("=== Phase 1 地形上屏 MVP（examples/render_demo.rs；截图 → {截图路径}）===");
     let mut app = build_terrain_app();
@@ -85,8 +81,8 @@ fn main() {
 
 /// 首帧校正（`t4` A5 ∕ A6；★ 位置控制：`app.rs` 本单 `outOfScope`，派单 §二 3-4 指定在本件改
 /// ⇒ 用 `Local` 首帧一次性覆盖：`Update` 必然晚于 `Startup` ⇒ 相机实体已存在，无序不确定）。
-/// ① 视角：抬到地形上方高角俯瞰（地形 `x ∕ z ∈ [-16,16]` ∕ 表面 `y ∈ [-2,2]` ⇒
-///    `(-26, 30, -26)` 朝原点 ⇒ 俯角约 40°，不再看到底面 ∕ 内壁）；
+/// ① 视角：`t6` 调低至斜上方（(-26,20,-26) 朝原点）—— 真 3D 洞穴多在地下 ∕ 崖壁，
+///    纯俯瞰只见洞口；斜视角可见崖壁剖面 ∕ 悬垂 ∕ 洞穴口（采样箱侧壁为开剖面）。
 /// ② 环境光：`brightness` `300 → 500`（暗部死黑改善；契约口沿「0.3 → 0.5」× `10³`）。
 fn 首帧校正(
     mut 完成: Local<bool>,
@@ -97,9 +93,9 @@ fn 首帧校正(
     }
     *完成 = true;
     if let Ok((mut tf, mut 环境光)) = 相机.single_mut() {
-        *tf = Transform::from_xyz(-26.0, 30.0, -26.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
+        *tf = Transform::from_xyz(-26.0, 20.0, -26.0).looking_at(Vec3::new(0.0, -1.0, 0.0), Vec3::Y);
         环境光.brightness = 500.0;
-        println!("[首帧校正] 视角 → (-26,30,-26) 俯瞰原点｜环境光 300 → 500");
+        println!("[首帧校正] 视角 → (-26,20,-26) 斜上朝 (0,-1,0)｜环境光 300 → 500");
     }
 }
 
@@ -111,7 +107,7 @@ fn 生成地形(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut 状态: ResMut<截图状态>,
 ) {
-    let field = 地形密度场::new(高度基准, NoiseDensity::new(位移频率, 位移振幅, 位移倍频, 0.0, 密度种子));
+    let field = 体积密度场::new(高度基准, 密度种子);
     let 材质句柄 = materials.add(StandardMaterial {
         base_color: Color::srgb(0.38, 0.52, 0.26), // 绿棕（草地基调）
         perceptual_roughness: 0.95,
@@ -159,7 +155,7 @@ fn 生成地形(
     }
     状态.已就绪块数 = 就绪块;
     println!(
-        "[生成地形] 块 {就绪块}/{}（空块 {空块}）｜总顶点 {总顶点}｜包围盒 min={:?} max={:?}｜地形密度场 高度基准={高度基准} 位移 freq={位移频率} amp={位移振幅} oct={位移倍频} seed={密度种子}",
+        "[生成地形] 块 {就绪块}/{}（空块 {空块}）｜总顶点 {总顶点}｜包围盒 min={:?} max={:?}｜体积密度场 高度基准={高度基准} seed={密度种子}（真 3D：地形基准＋两层域扭曲＋洞穴雕刻）",
         状态.期待块数, 包围盒.0, 包围盒.1
     );
 }
