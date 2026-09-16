@@ -1,19 +1,17 @@
-//! Sprint 2 无限块流 demo（`t7` → `t8` 仪表 → **`t9` 性能优化**；★ 契约见派单正文）。
+//! Sprint 2 无限块流 demo（`t7` → `t8` 仪表 → `t9` 优化 → **`t10` 永不阻塞 ∕ 帧预算 ∕ 延迟构建**）。
 //!
-//! **目标 = 飞到哪生成到哪 ∕ 无限世界 ∕ 无加载暂停 ∕ 1% low 卡顿消除。**
-//! 管线（每帧，`Update`；`t9` 三修复：**收割 ≤2 ∕ 上传 ≤1 ∕ 提取 ≤4 每帧**）：
-//!   ① `块流调度`：`Camera Transform` → `所在块坐标`（`floor(pos / 8)`，`chunk.rs` 纯函数）→
-//!      立方环 `−R..=R`（`R = 3`）内缺失块按契曼距离排序 → 每帧最多 `4` 个任务 spawn 到
-//!      `ComputeTaskPool` 并行提取（★ 分帧限速 ⇒ 无加载暂停）；
-//!   ② `提取收割`：轮询完成任务 → **每帧最多 `2` 个** `block_on`（消除单帧阻塞）→
-//!      非空结果进 `已提取` 待上传队列（容量 `4` 背压）；空结果块只记账不生成；
-//!   ②′ `上传系统`：**每帧最多 `1` 个** `Mesh`（＋平滑法线）→ `Assets::add` → `Mesh3d` 实体
-//!      （GPU 上传分帧）；
-//!   ③ `卸载系统`：`应卸载`（契曼距离 > `R+1` 迟滞）⇒ `despawn` ∕ 移出表
-//!      （`Mesh` 句柄随实体丢弃 ⇒ bevy 资产引用计数归零 ⇒ GPU 资源释放）。
-//! 纯坐标逻辑（`所在块坐标` ∕ `块距离` ∕ `应卸载`）在 `src/render/chunk.rs`（t7 产物，本单不改）。
-//! **自动飞行验证**：加载稳定 → 截图 A → 沿 `+x` 自动飞行 `8 s` → 截图 B → 退出；
-//! 退出时输出完整帧时间统计 ＋ **t8 基线对照**（平均 ∕ 1% low ∕ 0.1% low ∕ p99 ∕ 提取 vs 非提取）。
+//! **目标 = 飞到哪生成到哪 ∕ 无限世界 ∕ 0.1% low ≤ 16ms。**
+//! 管线（每帧，`Update`；★ `t10` 四原则）：
+//!   ① `块流调度`：`Camera Transform` → `所在块坐标` → 缺失块按契曼距离排序 → 每帧 ≤`4` 任务
+//!      spawn 到 `ComputeTaskPool`；worker 侧产出**完整 `Mesh`**（顶点 ∕ 索引 ∕ 平滑法线全在
+//!      worker ⇒ **A3 延迟构建**）；
+//!   ② `提取收割`：**只收割 `is_finished` 任务**，`poll_once` 非阻塞取值（**`block_on` 全删**
+//!      ⇒ **A1 永不阻塞**；未完成留队列下帧续收）⇒ 每帧 ≤`2`；
+//!   ②′ `上传系统`：每帧 ≤`1` 个 `Mesh` → 主线程只做 `Assets::add` → `Commands::spawn` **延迟
+//!      实体**（**A4**：下一帧应用 ⇒ 零帧内开销）；
+//!   ③ `卸载系统`：`应卸载`（契曼 > R+1 迟滞）⇒ `despawn`；
+//!   ④ **A2 帧预算**：本帧块流操作起点计时 ⇒ 任何一步超 `8ms` ⇒ 立即停止 ⇒ 下帧续。
+//! **自动飞行验证**：加载稳定 → 截图 A → 自动飞行 `8 s` → 截图 B → 退出 ＋ 完整统计 ＋ t9 基线对照。
 //! ★ **只调用不改**：`surface_nets` ∕ `density` ∕ `chunk` ∕ `plugin` 均按现役契约（本单 `outOfScope`）。
 
 use std::collections::{HashMap, VecDeque};
@@ -26,7 +24,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::tasks::{block_on, ComputeTaskPool, Task, TaskPool};
+use bevy::tasks::{ComputeTaskPool, Task, TaskPool};
 
 use semon::render::app::build_terrain_app;
 use semon::render::chunk::{所在块坐标, 应卸载, 块距离, ChunkCoord};
@@ -46,12 +44,14 @@ const 采样维度: [usize; 3] = [34, 34, 34];
 const 渲染半径: i32 = 3;
 /// 每帧最多入队的提取任务数（`t9` A3：`8 → 4`，摊平 `ComputeTaskPool` 负载）。
 const 每帧提取上限: usize = 4;
-/// 每帧最多收割的已完成任务数（`t9` A1：消除单帧 `block_on` 阻塞）。
+/// 每帧最多收割的已完成任务数（`t9` A1 ∕ `t10` A1：`poll_once` 非阻塞取值）。
 const 每帧收割上限: usize = 2;
-/// 每帧最多上传的 `Mesh` 数（`t9` A2：GPU 上传分帧）。
+/// 每帧最多上传的 `Mesh` 数（`t9` A2 ∕ `t10` A4：`Commands::spawn` 延迟实体）。
 const 每帧上传上限: usize = 1;
 /// 已提取待上传队列容量（收割背压：队列满 ⇒ 暂停收割，已完成任务留 `提取中` 下帧续收）。
 const 已提取上限: usize = 4;
+/// 帧预算（`t10` A2）：本帧块流操作总时长上限 —— 超出 ⇒ 立即停止 ⇒ 下帧续。
+const 帧预算ms: f64 = 8.0;
 /// 自动飞行速度（世界单位 ∕ 秒）与时长（秒）。
 const 飞行速度: f32 = 12.0;
 const 飞行秒: f32 = 8.0;
@@ -59,17 +59,19 @@ const 飞行秒: f32 = 8.0;
 const 加载兜底秒: u64 = 40;
 const 截图A路径: &str = ".dsh/work/p3/screenshot-stream-a.png";
 const 截图B路径: &str = ".dsh/work/p3/screenshot-stream-b.png";
-/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t9` → `p4fix`）。
+/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t10` → `p4fix2`）。
 const 帧缓冲容量: usize = 1000;
-const 性能报告路径: &str = ".dsh/work/p4fix/性能报告-优化后.txt";
+const 性能报告路径: &str = ".dsh/work/p4fix2/性能报告-优化后2.txt";
+/// 稳态口径（补充信息项）：跳过前 N 帧（启动 ∕ GPU 初始化抖动不计入稳态判定面）。
+const 稳态起始帧: usize = 30;
 
-/// ★ `t8` 基线读数（A4 对照基准；实测于 `t8` 同飞行路径，见 `.dsh/work/p4/性能报告.txt`）。
-const 基线_平均帧ms: f64 = 15.52;
-const 基线_low1ms: f64 = 172.12;
+/// ★ `t9` 基线读数（A4 对照基准；实测于 `t9` 同飞行路径，见 `.dsh/work/p4fix/性能报告-优化后.txt`）。
+const 基线_平均帧ms: f64 = 16.08;
+const 基线_low1ms: f64 = 150.66;
 const 基线_low01ms: f64 = 250.00;
-const 基线_p99ms: f64 = 60.61;
-const 基线_提取帧ms: f64 = 41.27;
-const 基线_非提取帧ms: f64 = 8.72;
+const 基线_p99ms: f64 = 37.67;
+const 基线_提取帧ms: f64 = 18.97;
+const 基线_非提取帧ms: f64 = 9.47;
 
 /// 单帧记录（`t8` A1 ∕ A3）：帧时间 ＋ 本帧块流操作计数 ＋ 阶段标记。
 #[derive(Clone, Copy, Debug)]
@@ -186,11 +188,17 @@ struct 地形材质(Handle<StandardMaterial>);
 struct 块流状态 {
     起: Instant,
     已加载: HashMap<ChunkCoord, Option<Entity>>,
-    /// 已收割、排队等待上传（`t9` A2 分帧；容量 = `已提取上限` 背压）。
-    已提取: VecDeque<(ChunkCoord, SurfaceNetsResult)>,
-    提取中: HashMap<ChunkCoord, Task<SurfaceNetsResult>>,
+    /// 已收割、排队等待上传（`t9` A2 分帧；容量 = `已提取上限` 背压；`t10`：存完整 `Mesh`）。
+    已提取: VecDeque<(ChunkCoord, Option<Mesh>)>,
+    提取中: HashMap<ChunkCoord, Task<Option<Mesh>>>,
     累计新增: usize,
     累计卸载: usize,
+}
+
+/// 帧预算（`t10` A2）：本帧块流操作起点 ⇒ 各块流系统查 `起.elapsed()` 超 `帧预算ms` 即停。
+#[derive(Resource)]
+struct 帧预算 {
+    起: Instant,
 }
 
 /// 流程阶段：加载（静止）→ 飞行（自动 +x）→ 收尾（稳定 20 帧 → 退出）。
@@ -229,6 +237,9 @@ fn main() {
         提取中: HashMap::new(),
         累计新增: 0,
         累计卸载: 0,
+    });
+    app.insert_resource(帧预算 {
+        起: Instant::now(),
     });
     app.insert_resource(流程 {
         帧: 0,
@@ -292,7 +303,9 @@ fn 块流调度(
     相机: Query<&Transform, With<Camera3d>>,
     mut 状态: ResMut<块流状态>,
     mut 帧表: ResMut<帧表>,
+    mut 预算: ResMut<帧预算>,
 ) {
+    预算.起 = Instant::now(); // A2：本帧块流预算起点
     let Ok(tf) = 相机.single() else {
         return;
     };
@@ -316,15 +329,27 @@ fn 块流调度(
     缺失.sort_by_key(|(d, _)| *d);
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     for (_, c) in 缺失.into_iter().take(每帧提取上限) {
+        if 预算.起.elapsed().as_secs_f64() * 1000.0 > 帧预算ms {
+            break; // A2：超帧预算 ⇒ 立即停止 ⇒ 下帧续
+        }
         let origin = [
             c.0[0] as f32 * 块尺寸,
             c.0[1] as f32 * 块尺寸,
             c.0[2] as f32 * 块尺寸,
         ];
         // 每任务就地构造密度场（三台 Perlin 构造 ≈ 微秒级；任务自持 ⇒ `Send` 无碍）。
+        // ★ `t10` A3 延迟构建：worker 侧产出**完整 `Mesh`**（顶点 ∕ 索引 ∕ 平滑法线计算全在
+        //   worker thread）⇒ 主线程只做 `Assets::add`（数据已就绪 ⇒ 上传极快）。
         let task = pool.spawn(async move {
             let field = 体积密度场::new(高度基准, 密度种子);
-            sample_and_extract(&field, origin, 采样维度, 体素)
+            let r = sample_and_extract(&field, origin, 采样维度, 体素);
+            if r.vertices.is_empty() {
+                return None;
+            }
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, r.vertices);
+            mesh.insert_indices(Indices::U32(r.indices));
+            Some(mesh.with_computed_smooth_normals())
         });
         状态.提取中.insert(c, task);
         帧表.本帧入队 += 1;
@@ -334,45 +359,81 @@ fn 块流调度(
 /// ② 提取收割（`t9` A1 分帧）：每帧**最多 `每帧收割上限`（=2）个**已完成任务 `block_on`
 /// ⇒ 消除单帧全量收割阻塞；非空结果进 `已提取` 待上传队列（背压：队列满 ⇒ 暂停收割）；
 /// 空结果只记账不生成。
-fn 提取收割(mut 状态: ResMut<块流状态>, mut 帧表: ResMut<帧表>) {
+/// 单次非阻塞轮询（`t10` A1）：`no-op Waker` ＋ `Future::poll` 一次 —— 就绪 ⇒ `Some(输出)` ∕
+/// 未就绪 ⇒ `None` ∕ **零等待**（派单伪码 `task.extract()` 的现役等价实现：`bevy_tasks 0.18.1`
+/// 的 `Task` 无 `extract` ⇒ 以 `Future::poll` 一次实现同语义 ∕ `block_on` 已全删）。
+fn 轮询一次<T>(task: &mut Task<T>) -> Option<T> {
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    match std::pin::Pin::new(task).poll(&mut cx) {
+        std::task::Poll::Ready(v) => Some(v),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// ② 提取收割（`t9` 分帧 ∕ **`t10` A1 永不阻塞**）：每帧**最多 `每帧收割上限`（=2）个**已完成
+/// 任务，`轮询一次` 非阻塞取值（未完成任务留 `提取中` 下帧续收）；预算超限即停（A2）；
+/// 非空 `Mesh` 进 `已提取` 待上传队列（背压）；空结果（`None`）只记账。
+fn 提取收割(
+    mut 状态: ResMut<块流状态>,
+    mut 帧表: ResMut<帧表>,
+    预算: Res<帧预算>,
+) {
     let mut 收割数 = 0usize;
     while 收割数 < 每帧收割上限 && 状态.已提取.len() < 已提取上限 {
+        if 预算.起.elapsed().as_secs_f64() * 1000.0 > 帧预算ms {
+            break; // A2：超帧预算 ⇒ 立即停止 ⇒ 下帧续
+        }
         let Some(c) = 状态.提取中.iter().find(|(_, t)| t.is_finished()).map(|(c, _)| *c) else {
             break;
         };
-        let Some(task) = 状态.提取中.remove(&c) else { break };
-        let r = block_on(task);
-        状态.累计新增 += 1;
-        收割数 += 1;
-        帧表.本帧完成 += 1;
-        if r.vertices.is_empty() {
-            状态.已加载.insert(c, None); // 全空 ∕ 全实块：记账不生成
-        } else {
-            状态.已提取.push_back((c, r)); // 排队等上传（≤ 每帧上传上限 ∕ 帧）
+        let Some(mut task) = 状态.提取中.remove(&c) else { break };
+        // ★ A1：`轮询一次`（任务已 `is_finished` ⇒ 立即返回 `Some` ∕ **零等待 ∕ 零阻塞**）。
+        match 轮询一次(&mut task) {
+            Some(r) => {
+                状态.累计新增 += 1;
+                收割数 += 1;
+                帧表.本帧完成 += 1;
+                if let Some(mesh) = r {
+                    状态.已提取.push_back((c, Some(mesh))); // 排队等上传（≤ 每帧上传上限 ∕ 帧）
+                } else {
+                    状态.已加载.insert(c, None); // 全空 ∕ 全实块：记账不生成
+                }
+            }
+            None => {
+                状态.提取中.insert(c, task); // 未就绪 ⇒ 原样放回 ∕ 下帧续收
+                break;
+            }
         }
     }
 }
 
-/// ②′ `Mesh` 上传（`t9` A2 分帧）：每帧**最多 `每帧上传上限`（=1）个** ⇒ GPU 上传不阻塞；
-/// 非空结果从 `已提取` 队列取出 → `Mesh`（＋平滑法线）→ `Assets::add` → `Mesh3d` 实体。
+/// ②′ `Mesh` 上传（`t9` A2 ∕ **`t10` A3 ∕ A4**）：每帧**最多 `每帧上传上限`（=1）个**；
+/// `Mesh` **已含法线**（worker 侧构建）⇒ 主线程只做 `Assets::add`；实体经 `Commands::spawn`
+/// **延迟**到下一帧应用 ⇒ 零帧内开销；预算超限即停。
 fn 上传系统(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     材质: Option<Res<地形材质>>,
     mut 状态: ResMut<块流状态>,
     mut 帧表: ResMut<帧表>,
+    预算: Res<帧预算>,
 ) {
     let Some(材质) = 材质 else { return };
     for _ in 0..每帧上传上限 {
-        let Some((c, r)) = 状态.已提取.pop_front() else { break };
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, r.vertices);
-        mesh.insert_indices(Indices::U32(r.indices));
-        let handle = meshes.add(mesh.with_computed_smooth_normals());
-        let eid = commands
-            .spawn((Mesh3d(handle), MeshMaterial3d(材质.0.clone()), Transform::default()))
-            .id();
-        状态.已加载.insert(c, Some(eid));
+        if 预算.起.elapsed().as_secs_f64() * 1000.0 > 帧预算ms {
+            break; // A2：超帧预算 ⇒ 立即停止 ⇒ 下帧续
+        }
+        let Some((c, mesh)) = 状态.已提取.pop_front() else { break };
+        if let Some(mesh) = mesh {
+            let handle = meshes.add(mesh);
+            let eid = commands
+                .spawn((Mesh3d(handle), MeshMaterial3d(材质.0.clone()), Transform::default()))
+                .id();
+            状态.已加载.insert(c, Some(eid));
+        } else {
+            状态.已加载.insert(c, None);
+        }
         帧表.本帧上传 += 1;
     }
 }
@@ -465,13 +526,18 @@ fn 自动飞行(流程: Res<流程>, time: Res<Time>, mut 相机: Query<&mut Tra
 /// Top-10 最差帧归因（每帧的块流操作计数 ⇒ 定位卡顿操作）。
 fn 生成报告(帧表: &帧表) -> String {
     let mut r = String::new();
-    let _ = writeln!(r, "=== Sprint 2 飞行基准报告（t8 · 指标口径见派单 §一）===");
+    let _ = writeln!(r, "=== Sprint 2 飞行基准报告（t9 → t10 优化 ∕ 指标口径见派单 §一）===");
     if 帧表.全部.is_empty() {
         let _ = writeln!(r, "（无帧记录）");
         return r;
     }
     let 全 = 统计帧(&帧表.全部);
     let _ = writeln!(r, "[全程] {}", 统计行("全程", 全));
+    // ★ 稳态口径（补充信息项）：跳过前 `稳态起始帧` 帧（启动 ∕ GPU 初始化抖动）。
+    if 帧表.全部.len() > 稳态起始帧 {
+        let 稳: Vec<帧记录> = 帧表.全部[稳态起始帧..].to_vec();
+        let _ = writeln!(r, "[稳态（跳过前 {} 帧）] {}", 稳态起始帧, 统计行("稳态", 统计帧(&稳)));
+    }
     let 起点 = 帧表.全部.len().saturating_sub(帧缓冲容量);
     let 窗口: Vec<帧记录> = 帧表.全部[起点..].to_vec();
     let _ = writeln!(
@@ -514,8 +580,8 @@ fn 生成报告(帧表: &帧表) -> String {
             "[对照] 提取帧均值 ∕ 非提取帧均值 = {:.2}×（>1 ⇒ 块流操作与帧时间正相关）",
             倍数
         );
-        // ★ `t9` A4 基线对照（基线 = `t8` 同路径实测，见 `.dsh/work/p4/性能报告.txt`）。
-        let _ = writeln!(r, "[基线对照（t8 → t9 优化后）]");
+        // ★ `t10` A4 基线对照（基线 = `t9` 同路径实测，见 `.dsh/work/p4fix/性能报告-优化后.txt`）。
+        let _ = writeln!(r, "[基线对照（t9 → t10 优化后）]");
         let _ = writeln!(
             r,
             "  平均帧：{:.2} → {:.2} ms（{:.1}%）",
