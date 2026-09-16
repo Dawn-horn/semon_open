@@ -23,7 +23,7 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const AUDIT = path.join(ROOT, 'docs', 'audit');
-const OUTDIR = path.join(ROOT, '.w13-gates-preimage');
+const OUTDIR = path.join(ROOT, '.dsh', 'work', 'gates-stdout'); // ★ `t27`：输出目录迁至 `.dsh/work`（主理人指示：根目录不留测试文件夹；旧位 `.w13-gates-preimage` 已归档 `.dsh/archive`）
 const T0 = Date.now();
 
 // ① 扫描（口径 = `checks-*` 目录下的 *.check.js 文件件数）
