@@ -40,3 +40,11 @@ pub mod m3;
 /// 窗口 ∕ `exit()` —— 那些**留在**探针（判据面 `§11.5` 位置控制）。
 #[allow(non_snake_case, non_upper_case_globals)]
 pub mod m5;
+/// ★ `plugin`（波次 13 续做新队 `t16`；② Bevy 移植 · B2）—— 渲染插件**骨架**（★ 纯工程结构）：
+/// `RenderPlugin` 的 `build()` 目前只做空注册（`app.add_systems(Update, ())` 空集 ⇒ 零运行时影响），
+/// `M1`~`M5` 的 `System` 由后续单（B3+）逐里程碑填入。★ 本件**只在 `client` feature 下编译**
+/// （外层 `render` 门控 ＋ 本行内层 `cfg` 双保险，与既有门控一致）；**不改** `Cargo.toml`。
+#[cfg(feature = "client")]
+pub mod plugin;
+#[cfg(feature = "client")]
+pub use plugin::RenderPlugin;
