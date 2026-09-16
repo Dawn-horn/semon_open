@@ -236,7 +236,7 @@ docs/audit/129-非作者复核-t41（证据面归位2）.md	9ad14666380a822babb8
 docs/audit/13-T244判定面收窄独立复核.md	2ac0890f77bbf8fbabc0ffde68b6eedc7b710fbc502e529d4ad3913f03ab08ef	20026	Get-FileHash docs/audit/13-T244判定面收窄独立复核.md -Algorithm SHA256
 docs/audit/130-非作者复核-t43（AGENTS增补）.md	d82bc45e9f673b91a53942efb35d80d35a7beec303f5b5ed9f068476fd5d84a6	38389	Get-FileHash docs/audit/130-非作者复核-t43（AGENTS增补）.md -Algorithm SHA256
 docs/audit/131-非作者复核-t43重跑与t45（新队首单）.md	0c82be1d3831f306ecf14b5b9035b986743c1b02bc00271df595634c9a8a8757	15950	Get-FileHash docs/audit/131-非作者复核-t43重跑与t45（新队首单）.md -Algorithm SHA256
-docs/audit/132-渲染自研里程碑整体判定（M1~M5）.md	7d46dc69af9355e9a02edb81f619ec4a8cb19c12c6848d2d6d7bc6c7b2edb2d1	11025	Get-FileHash docs/audit/132-渲染自研里程碑整体判定（M1~M5）.md -Algorithm SHA256
+docs/audit/132-渲染自研里程碑整体判定（M1~M5）.md	ad93718ce47516be631afda01dfc9c8a7614628b920fecba2d2c9fbbdf81bf71	11869	Get-FileHash docs/audit/132-渲染自研里程碑整体判定（M1~M5）.md -Algorithm SHA256
 docs/audit/133-非作者复核-M1（补缺册）.md	8d951d7430ac1f4ce08bd3507e1ecf5643181103f11d963a32ce4df8188b5fb5	9193	Get-FileHash docs/audit/133-非作者复核-M1（补缺册）.md -Algorithm SHA256
 docs/audit/14-T244段边界追加复核.md	511439941afa621baada88805dc4b08082d47a95327b00b756195c5f4f1a018c	13478	Get-FileHash docs/audit/14-T244段边界追加复核.md -Algorithm SHA256
 docs/audit/15-T239F1F2复验第三轮.md	2765b9f02eb67c0ac57c6d23dee53377b238c2a3eb06760be09519dea36d0018	15070	Get-FileHash docs/audit/15-T239F1F2复验第三轮.md -Algorithm SHA256
