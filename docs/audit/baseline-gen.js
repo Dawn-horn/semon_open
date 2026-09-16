@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 'use strict';
 /* ============================================================================
    docs/audit/baseline-gen.js —— 被审文件的**机器可读基线**生成器 / 校验器
@@ -634,3 +634,4 @@ function usage() {
 }
 
 process.exitCode = main(process.argv.slice(2));
+
