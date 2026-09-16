@@ -195,7 +195,7 @@ docs/audit/02-integration.md	f3c7c4c0ba620f1731972879ef08b7e6e513880d6ae45977bd6
 docs/audit/02-node-refactor.md	2485c8bd1c12a42dac50207db52e0e706e1c06b8a467a950162f18a5d906f0ff	82297	Get-FileHash docs/audit/02-node-refactor.md -Algorithm SHA256
 docs/audit/03-verification.md	178d67e2e47db6b91ac4af01ec25024c4bec97e8ae463bd3784fc9d524a78337	53101	Get-FileHash docs/audit/03-verification.md -Algorithm SHA256
 docs/audit/04-波次一成果总结.md	6e030eac418d0862d1383b4e7577adcac456cb49ca4336e44a6aabec95eb066c	29518	Get-FileHash docs/audit/04-波次一成果总结.md -Algorithm SHA256
-docs/audit/05-波次一收口与续做清单.md	854745d8fc6fdd277097cac4ea581bdb3ebb8580631737c0dd151ba6f32c3a05	1658128	Get-FileHash docs/audit/05-波次一收口与续做清单.md -Algorithm SHA256
+docs/audit/05-波次一收口与续做清单.md	33940d91e9ec02fe607c98dfbe2786901201da57f42aa528d46b3b8d25e7ca0e	1663318	Get-FileHash docs/audit/05-波次一收口与续做清单.md -Algorithm SHA256
 docs/audit/06-代码漏洞审计.md	4352ab5eea03bcc7797b9262820a07c45b9d988eb3ff3ae2e0bcfe81b81f630d	324058	Get-FileHash docs/audit/06-代码漏洞审计.md -Algorithm SHA256
 docs/audit/07-安全修复独立验证.md	7fa4c3fc89875be9543c1cb95b07fd9f2eae0ec748868a7559533b9550631970	32899	Get-FileHash docs/audit/07-安全修复独立验证.md -Algorithm SHA256
 docs/audit/08-t193修复复验.md	29f8d9b20e701e5369334c6475286d2a0f954ddf9cc455a6f46ea06b5dcbb5d9	20154	Get-FileHash docs/audit/08-t193修复复验.md -Algorithm SHA256
@@ -319,11 +319,11 @@ docs/audit/99-§8订正独立复核.md	59d30767536889daf585c40331c333c819573714d
 docs/audit/checks-82/a16-config.check.js	ba2cb8908d1470cb74b97f774c7d838ee176676e861c59ec3c39a49e7d607684	15376	Get-FileHash docs/audit/checks-82/a16-config.check.js -Algorithm SHA256
 docs/audit/checks-82/a5-fk-t36.check.js	080504c64c86b74face46fe5f0eda962fca8397d3c872bda28f96fa0824dc2db	19167	Get-FileHash docs/audit/checks-82/a5-fk-t36.check.js -Algorithm SHA256
 docs/audit/checks-82/b1-吊销接线.check.js	75fe06b84bae7ec370a9d4bcea0a875e5d0b816297e27c601732ef3178c35da5	16030	Get-FileHash docs/audit/checks-82/b1-吊销接线.check.js -Algorithm SHA256
-docs/audit/checks-82/t11-补登.check.js	1fe77e501dc3b5e160c6c76613e18b61c62063dba7c22de4bf58d28824d5b734	11613	Get-FileHash docs/audit/checks-82/t11-补登.check.js -Algorithm SHA256
-docs/audit/checks-82/t13-83补正.check.js	9aca5f576cfe118dcb259f3ce9171974287077cd2016cf82cd8e954f17b1be2b	7183	Get-FileHash docs/audit/checks-82/t13-83补正.check.js -Algorithm SHA256
-docs/audit/checks-82/t14-第9第10项.check.js	e3f3f081f32d6046a83229d2fb96b2f76f64e5a95fca29219f8353a307fa5c3e	11958	Get-FileHash docs/audit/checks-82/t14-第9第10项.check.js -Algorithm SHA256
-docs/audit/checks-86/probe.js	8cad641cd513ac5796189ee2172ae61830a4ebc7641c3b09db2506ccdff5bbfa	43154	Get-FileHash docs/audit/checks-86/probe.js -Algorithm SHA256
-docs/audit/checks-86/s0-数据面-第一组.check.js	8a4c2a4121998a2ac47a1135849929e32b125424e1a8a5a13ff4e7f6f4357525	42838	Get-FileHash docs/audit/checks-86/s0-数据面-第一组.check.js -Algorithm SHA256
+docs/audit/checks-82/t11-补登.check.js	97ef17ada471fc37756dda806ce5a657e39bec8f9026cb731a3fee07c78f8b7e	11669	Get-FileHash docs/audit/checks-82/t11-补登.check.js -Algorithm SHA256
+docs/audit/checks-82/t13-83补正.check.js	965eb2ac23009702ea7aac53b7c875dece51fc3cebebf5462998cf957212f2b9	7211	Get-FileHash docs/audit/checks-82/t13-83补正.check.js -Algorithm SHA256
+docs/audit/checks-82/t14-第9第10项.check.js	7c2de0a27fa948497de241fd25c34b87b9ad6f52b87bbf00df97940936bcc3ea	12014	Get-FileHash docs/audit/checks-82/t14-第9第10项.check.js -Algorithm SHA256
+docs/audit/checks-86/probe.js	70628e468c5626aaa6b54f0a643441c1158ff62c0278dfa578fd689ee188679b	43224	Get-FileHash docs/audit/checks-86/probe.js -Algorithm SHA256
+docs/audit/checks-86/s0-数据面-第一组.check.js	0d63280e1b728b091db4eb0f8a6a68f1f6b8f5824d0de0d10d2225eb81bf907d	42908	Get-FileHash docs/audit/checks-86/s0-数据面-第一组.check.js -Algorithm SHA256
 docs/audit/checks-88/复用需求面.check.js	88396280d109a0a109cd5576780ba7bdc9f06e0cd36a079ed425bfdbae7c7742	14709	Get-FileHash docs/audit/checks-88/复用需求面.check.js -Algorithm SHA256
 docs/audit/checks-89/复用需求到代码.check.js	29173783e871506b22e2ac835ed1cfe981e70944b4ceb6ab40ab7f1bb82b4501	29409	Get-FileHash docs/audit/checks-89/复用需求到代码.check.js -Algorithm SHA256
 docs/audit/checks-93/m1-落地记录.md	fda098843828555cf6860832aec59d129ba123ea2ebe3d90ae38d6ec0d19c906	55528	Get-FileHash docs/audit/checks-93/m1-落地记录.md -Algorithm SHA256
