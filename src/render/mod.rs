@@ -62,3 +62,9 @@ pub mod chunk;
 pub mod plugin;
 #[cfg(feature = "client")]
 pub use plugin::RenderPlugin;
+/// ★ `app`（`t2` · Phase 1「看得见」地形上屏 MVP）—— Bevy `App` **装配面**：窗口 `1280×720` ∕
+/// `Camera3d`（`[-20,15,-20]` 朝原点）∥ `DirectionalLight` ∕ `AmbientLight` ∕ 自研 `RenderPlugin`
+/// ⇒ `build_terrain_app()`；地形提取 ∕ `Mesh` ∕ 飞行相机 ∕ 截图**留在调用侧**
+/// `examples/render_demo.rs`（位置控制）。★ 门控与 `plugin` 一致（内层 `cfg` 双保险）。
+#[cfg(feature = "client")]
+pub mod app;
