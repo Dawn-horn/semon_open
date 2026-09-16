@@ -5,8 +5,8 @@
 // ── 口径（写死，`P-15`／`P-19`）──────────────────────────────────────────────────────────────
 //   · 判定对象 = `okf/技术债/台账.md`（A／C 组）＋ 三载体（B 组：`台账.md`／`index.md`／`log.md`）
 //   · 计数口径 = **出现次数**（同一串多处各计一次；不是 `rg -c` 的命中行数）
-//   · 前像（B 组基准）= `.t11-preimage/semon-wave4-安全与债清账/<名>-开工副本.md`（只读）
-//   · 控制臂目标（`--control`）= `.t8-preimage/wave4-安全与债清账/<名>-开工副本.md`（**只读**，= `t8` 开工态）
+//   · 前像（B 组基准）= `.dsh/preimage/.t11-preimage/semon-wave4-安全与债清账/<名>-开工副本.md`（只读）
+//   · 控制臂目标（`--control`）= `.dsh/preimage/.t8-preimage/wave4-安全与债清账/<名>-开工副本.md`（**只读**，= `t8` 开工态）
 //
 // ── 判定面（`P-23` 预注册 = **14 格**；规模 < 预注册 ⇒ 响亮失败 `exit 3` 并点名）─────────────
 //   · **A 组 8 格**：8 项登记逐项在册（每项 = 一组**逐字锚串**，**全部**须 ≥1；缺一项即红并点名）
@@ -29,8 +29,8 @@ const fs = require('fs');
 const path = require('path');
 
 const 根 = path.resolve(__dirname, '..', '..', '..');
-const 前像目录 = path.join(根, '.t11-preimage', 'semon-wave4-安全与债清账');
-const 改前目录 = path.join(根, '.t8-preimage', 'wave4-安全与债清账');
+const 前像目录 = path.join(根, '.dsh/preimage/.t11-preimage', 'semon-wave4-安全与债清账');
+const 改前目录 = path.join(根, '.dsh/preimage/.t8-preimage', 'wave4-安全与债清账');
 const 控制模式 = process.argv.includes('--control');
 const 次数 = (文本, 子串) => 文本.split(子串).length - 1;
 const 载体 = ['台账.md', 'index.md', 'log.md'];

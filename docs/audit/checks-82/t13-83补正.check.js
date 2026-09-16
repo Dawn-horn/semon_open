@@ -5,14 +5,14 @@
 //   node docs/audit/checks-82/t13-83补正.check.js --control    # 改前态（前像）⇒ 断言层必红并点名「§12 缺失」；进程 exit 0 = 该红如期发生
 // 口径（逐字写死，任何人可据以重写）:
 //   · 目标（现役）= docs/audit/83-安全面收口独立验证.md
-//   · 前像   = .t13-preimage/semon-wave4-安全与债清账/83-安全面收口独立验证.md-开工副本.md
+//   · 前像   = .dsh/preimage/.t13-preimage/semon-wave4-安全与债清账/83-安全面收口独立验证.md-开工副本.md
 //   · 「前缀」= 目标文件里**第一处** `## §12 时效补正` 行首之前的全部字节（须逐字节 == 前像）
 //   · 「§6 原词」= 现役 §6 分栏的 `不算 \`pass\`` 计数（改前 = 5）与 `verdict = pass` 在文
 //   · 「禁引」= 环 2 墙钟字面 `5.27s`（captain 已自报该格为未测之数）出现次数必须为 0
 const fs = require('fs');
 const crypto = require('crypto');
 const CTRL = process.argv.includes('--control');
-const PRE = '.t13-preimage/semon-wave4-安全与债清账/83-安全面收口独立验证.md-开工副本.md';
+const PRE = '.dsh/preimage/.t13-preimage/semon-wave4-安全与债清账/83-安全面收口独立验证.md-开工副本.md';
 const CUR = 'docs/audit/83-安全面收口独立验证.md';
 const TARGET = CTRL ? PRE : CUR;
 const 真值SHA = '35BAFA8875CD5D0AEEBC1F515EE244E0162EBCBFD70AEA9B53184C9D36CB0F7A';

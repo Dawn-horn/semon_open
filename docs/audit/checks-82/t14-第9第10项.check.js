@@ -5,8 +5,8 @@
 // ── 口径（写死，`P-15`／`P-19`）──────────────────────────────────────────────────────────────
 //   · 判定对象（默认）= `okf/技术债/台账.md`（A／B／C／E 组）＋ 三载体（D 组）
 //   · 计数口径 = **出现次数**（同一串多处各计一次；不是 `rg -c` 的命中行数）
-//   · D 组基准（前像）= `.t14-preimage/semon-wave4-安全与债清账/<名>-开工副本.md`（只读）
-//   · `--control` 目标 = `.t11-preimage/semon-wave4-安全与债清账/<名>-开工副本.md`（**只读**，= `t11` 开工态 ⇒ 第 9／10 项**缺失**）
+//   · D 组基准（前像）= `.dsh/preimage/.t14-preimage/semon-wave4-安全与债清账/<名>-开工副本.md`（只读）
+//   · `--control` 目标 = `.dsh/preimage/.t11-preimage/semon-wave4-安全与债清账/<名>-开工副本.md`（**只读**，= `t11` 开工态 ⇒ 第 9／10 项**缺失**）
 //
 // ── 判定面（`P-23` 预注册 = **23 格**；规模 < 预注册 ⇒ 响亮失败 `exit 3` 并点名）───────────
 //   · A 组 6 格 = 第 9 项（`REFERENCES` 两支针 ＋「引用必须同时给『针 ＋ 口径』」＋ 来源等级原词 ＋ 同批读数）
@@ -27,8 +27,8 @@ const fs = require('fs');
 const path = require('path');
 
 const 根 = path.resolve(__dirname, '..', '..', '..');
-const 前像目录 = path.join(根, '.t14-preimage', 'semon-wave4-安全与债清账');
-const 改前目录 = path.join(根, '.t11-preimage', 'semon-wave4-安全与债清账');
+const 前像目录 = path.join(根, '.dsh/preimage/.t14-preimage', 'semon-wave4-安全与债清账');
+const 改前目录 = path.join(根, '.dsh/preimage/.t11-preimage', 'semon-wave4-安全与债清账');
 const 控制模式 = process.argv.includes('--control');
 const 次数 = (文本, 子串) => 文本.split(子串).length - 1;
 const 载体 = ['台账.md', 'index.md', 'log.md'];

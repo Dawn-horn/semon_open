@@ -30,7 +30,7 @@
 // ── 判定对象（写死，`P-15`／`P-19`）────────────────────────────────────────────────────────────
 //   · 主对象 = `src/world_assets/unit.rs`（第一组实现）＋ `src/world_assets/mod.rs`（模块注册）
 //   · 对照面 = `docs/design/S0-数据面冻结契约.md`（**冻结载体，只读**；本件**不改**它）
-//   · 前像面 = `.w5-t1-preimage/src-world_assets/*`（开工前副本；本件**只读**）
+//   · 前像面 = `.dsh/preimage/.w5-t1-preimage/src-world_assets/*`（开工前副本；本件**只读**）
 //   · 计数口径 = **出现次数**（同一串多处各计一次），**不是** `rg -c` 的命中行数
 //
 // ── 判定面（`P-23` 预注册 = **21 格**；格数 < 预注册 ⇒ 响亮失败 `exit 3` 并点名）──────────────
@@ -87,7 +87,7 @@ const 控制模式 = process.argv.includes('--control');
 const 契约相对 = 'docs/design/S0-数据面冻结契约.md';
 const 实现相对 = 'src/world_assets/unit.rs';
 const 模块相对 = 'src/world_assets/mod.rs';
-const 前像相对 = '.w5-t1-preimage/src-world_assets';
+const 前像相对 = '.dsh/preimage/.w5-t1-preimage/src-world_assets';
 
 // ── 预注册（判据侧副本）──────────────────────────────────────────────────────────────────────
 const 预注册 = Object.freeze({ A: 2, B: 9, C: 4, D: 3, E: 3, 总: 21 });
@@ -259,10 +259,10 @@ const 现役盘面 = (() => {
     return { 名, 判定: h前 === h载 ? 'SAME' : 'DIFF', h前, h载 };
   });
   let README存在 = false, README文本 = '';
-  // ★ 位置口径：README 在前像**目录根**（`.w5-t1-preimage/README.md`），副本在子目录
-  //   `.w5-t1-preimage/src-world_assets/`（`t1` 现场：把 README 也写到子目录 ⇒ D3 假红）
+  // ★ 位置口径：README 在前像**目录根**（`.dsh/preimage/.w5-t1-preimage/README.md`），副本在子目录
+  //   `.dsh/preimage/.w5-t1-preimage/src-world_assets/`（`t1` 现场：把 README 也写到子目录 ⇒ D3 假红）
   try {
-    README文本 = fs.readFileSync(path.join(根, '.w5-t1-preimage', 'README.md'), 'utf8');
+    README文本 = fs.readFileSync(path.join(根, '.dsh/preimage/.w5-t1-preimage', 'README.md'), 'utf8');
     README存在 = true;
   } catch (_) { README存在 = false; }
   const 越界前像 = 开工前不存在.filter((名) => fs.existsSync(path.join(根, 前像相对, 名)));
