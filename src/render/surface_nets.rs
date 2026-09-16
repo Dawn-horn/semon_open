@@ -121,7 +121,8 @@ pub fn extract(density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: 
     // ── 步骤 ③ ∕ ④：逐零交网格边连四边形 ⇒ 三角化 ──
     //   三方向（axis = 0:x ∕ 1:y ∕ 2:z）；面内两轴 = (u, v) = ((d+1)%3, (d+2)%3)。
     //   网格边从体素 `p` 到 `p + e_d`；共享 `4` 个 cell：`c[d] = p[d]`，`c[u] ∈ {p[u]-1, p[u]}`，`c[v] ∈ {p[v]-1, p[v]}`。
-    //   ★ 翻转规则（定向一致）：`density[p] > 0` ⇒ 反转四边形顶点序（法线恒由正侧指向负侧）。
+    //   ★ 翻转规则（定向一致，`t4` 订正）：`density[p] > 0` 与否决定四边形顶点序 ⇒
+    //     **外法线**（正面在空气侧可见；旧实现反接成内法线 ⇒ 见下方步骤 ③④ 的 `t4` 注解）。
     for axis in 0..3usize {
         let u = (axis + 1) % 3;
         let v = (axis + 2) % 3;
@@ -158,12 +159,19 @@ pub fn extract(density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: 
                     if !可用 {
                         continue;
                     }
-                    // 四边形 → 三角形（`density[p] > 0` ⇒ 反转，保定向一致）
+                    // 四边形 → 三角形。★ **`t4` 源头修复（F-SN-2 · 绕向反）**：旧实现两分支反接 ⇒
+                    //   法线**指向固体内部**（内法线）—— 从空气侧看全为背面被剔除（实测 `t4`：单面
+                    //   渲染地形隐形，只剩掠射发丝线；`double_sided` 对照显形 ⇒ 定罪）；
+                    //   t2 视觉报告的「透空 ∕ 漂浮碎块 ∕ 视角似在地形内壁」全部由此而来（相机在
+                    //   噪声固体内部时内壁恰为正面）。正确约定 = **外法线（由固体侧指向空气侧，
+                    //   即正面在空气侧可见）**：`u × v = +axis` ⇒ `[a0,b0,c0,…]` 序法线 = `+axis` ⇒
+                    //   仅当 `density[p] > 0`（固体在 `p` 侧 ⇒ 空气在 `+axis` 侧）时用之。
+                    //   ★ 判别力 = `世界方向` 测试（下方 ⑥）：解析平面场上断言法线朝空气侧。
                     let (a0, b0, c0, d0) = (角点[0], 角点[1], 角点[3], 角点[2]);
                     if a > 0.0 {
-                        result.indices.extend_from_slice(&[a0, d0, c0, a0, c0, b0]);
-                    } else {
                         result.indices.extend_from_slice(&[a0, b0, c0, a0, c0, d0]);
+                    } else {
+                        result.indices.extend_from_slice(&[a0, d0, c0, a0, c0, b0]);
                     }
                 }
             }
@@ -326,5 +334,74 @@ mod tests {
                 assert!(负向.contains_key(&(b, a)), "正场有向边 ({a},{b}) 的反向应在负场");
             }
         }
+    }
+
+    /// ⑦ **世界方向测试**（`t4` · F-SN-2 的判别力钉）：解析平面场 `sample = 1 − y`
+    ///    （`y < 1` 固体 ∕ `y > 1` 空气 ⇒ 表面 ≈ 水平面）⇒ 提取后逐三角形算**世界法线**
+    ///    （叉积）⇒ 断言**法线 y 分量 > 0**（指向空气侧 ⇒ 从上方看为正面）。
+    ///    ★ 旧实现（内法线）在本测试下**必红**（实测 `t4` 定罪路径）；对照臂 ⑧ 保证判据可失败。
+    #[test]
+    fn 世界方向_法线朝空气侧() {
+        let dims = [8usize; 3];
+        let mut density = Vec::with_capacity(512);
+        for i in 0..8 {
+            for j in 0..8 {
+                for k in 0..8 {
+                    density.push(1.0 - j as f32); // 平面 y=1：j<1 固体 ∕ j≥1 空气
+                }
+            }
+        }
+        let r = extract(&density, dims, [0.0; 3], 1.0);
+        assert!(!r.vertices.is_empty() && !r.indices.is_empty(), "平面场应有非空网格");
+        let mut 三角形数 = 0usize;
+        for tri in r.indices.chunks_exact(3) {
+            let (p0, p1, p2) = (
+                r.vertices[tri[0] as usize],
+                r.vertices[tri[1] as usize],
+                r.vertices[tri[2] as usize],
+            );
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            // 叉积（右手）：法线 = e1 × e2
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            assert!(n[1] > 0.0, "三角形 {tri:?} 法线 y = {} 必须 > 0（朝空气侧）", n[1]);
+            三角形数 += 1;
+        }
+        assert!(三角形数 > 0, "判定面非 0（`§11.17`）");
+    }
+
+    /// ⑧ 对照臂（判别力）：同一世界方向判据作用于**符号翻转场**（`sample = y − 1`：
+    ///    固体在上）⇒ 法线 y 分量必须**全部 < 0** ⇒ 判据 ⑦ 会随输入翻转而翻转（非恒真）。
+    #[test]
+    fn 世界方向_对照臂翻转场反向() {
+        let dims = [8usize; 3];
+        let mut density = Vec::with_capacity(512);
+        for i in 0..8 {
+            for j in 0..8 {
+                for k in 0..8 {
+                    density.push(j as f32 - 1.0); // 平面 y=1：j>1 固体（在上）∕ j<1 空气
+                }
+            }
+        }
+        let r = extract(&density, dims, [0.0; 3], 1.0);
+        assert!(!r.vertices.is_empty() && !r.indices.is_empty(), "翻转平面场应有非空网格");
+        let mut 三角形数 = 0usize;
+        for tri in r.indices.chunks_exact(3) {
+            let (p0, p1, p2) = (
+                r.vertices[tri[0] as usize],
+                r.vertices[tri[1] as usize],
+                r.vertices[tri[2] as usize],
+            );
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let ny = e1[2] * e2[0] - e1[0] * e2[2];
+            assert!(ny < 0.0, "翻转场三角形 {tri:?} 法线 y = {} 必须 < 0（朝下方空气侧）", ny);
+            三角形数 += 1;
+        }
+        assert!(三角形数 > 0, "判定面非 0（`§11.17`）");
     }
 }

@@ -20,13 +20,17 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 
 use semon::render::app::build_terrain_app;
 use semon::render::chunk::ChunkCoord;
-use semon::render::density::{sample_and_extract, NoiseDensity};
+use semon::render::density::{sample_and_extract, 地形密度场, NoiseDensity};
 
-/// 密度参数（`frequency ∕ amplitude ∕ octaves ∕ bias ∕ seed`；同 `seed` 确定性）。
-const 密度频率: f32 = 0.10;
-const 密度振幅: f32 = 3.0;
-const 密度倍频: u32 = 3;
-const 密度偏置: f32 = -0.5;
+/// 位移噪声参数（`frequency ∕ amplitude ∕ octaves`；`amp=2 ∕ freq=0.05` ⇒ y 向梯度保守上界
+/// `≈ 0.321·amp = 0.64 < 1` ⇒ `地形密度场` y 向严格单调 ⇒ 零悬浮块 ∕ 零内部空腔 ∕ 零底面透空
+/// （`t4` A1~A4 源头修复；见 `density.rs` 测试 ⑦~⑨））。
+const 位移频率: f32 = 0.05;
+const 位移振幅: f32 = 2.0;
+const 位移倍频: u32 = 3;
+/// 高度基准（表面平均海拔）。
+const 高度基准: f32 = 0.0;
+/// 位移噪声种子（同 `seed` 确定性）。
 const 密度种子: u64 = 42;
 /// 块世界尺寸（与 `plugin::CHUNK_WORLD_SIZE` 同值；此处直调 `sample_and_extract` 自管）。
 const 块尺寸: f32 = 8.0;
@@ -34,8 +38,8 @@ const 块尺寸: f32 = 8.0;
 const 体素: f32 = 0.25;
 /// 采样维度（= `CHUNK_DIMS + 2` 共享边界圈，与 `chunk::SAMPLE_DIMS` 同口径）。
 const 采样维度: [usize; 3] = [34, 34, 34];
-/// 截图落盘路径（相对工作目录 = 仓库根；★ `.dsh/work/` 纪律）。
-const 截图路径: &str = ".dsh/work/p1/screenshot.png";
+/// 截图落盘路径（`t4` A7：修复后截图；相对工作目录 = 仓库根；★ `.dsh/work/` 纪律）。
+const 截图路径: &str = ".dsh/work/p1fix/screenshot-fix.png";
 /// 墙钟兜底（秒）：地形未全部就绪也强制进入截图流程（截图内容如实反映当时状态）。
 const 兜底秒: u64 = 90;
 
@@ -50,8 +54,8 @@ struct 截图状态 {
 }
 
 fn main() {
-    if let Err(e) = std::fs::create_dir_all(".dsh/work/p1") {
-        panic!("创建 .dsh/work/p1 失败：{e}");
+    if let Err(e) = std::fs::create_dir_all(".dsh/work/p1fix") {
+        panic!("创建 .dsh/work/p1fix 失败：{e}");
     }
     println!("=== Phase 1 地形上屏 MVP（examples/render_demo.rs；截图 → {截图路径}）===");
     let mut app = build_terrain_app();
@@ -75,8 +79,28 @@ fn main() {
         帧: 0,
     });
     app.add_systems(Startup, 生成地形);
-    app.add_systems(Update, (飞行相机, 截图与退出));
+    app.add_systems(Update, (首帧校正, 飞行相机, 截图与退出));
     app.run();
+}
+
+/// 首帧校正（`t4` A5 ∕ A6；★ 位置控制：`app.rs` 本单 `outOfScope`，派单 §二 3-4 指定在本件改
+/// ⇒ 用 `Local` 首帧一次性覆盖：`Update` 必然晚于 `Startup` ⇒ 相机实体已存在，无序不确定）。
+/// ① 视角：抬到地形上方高角俯瞰（地形 `x ∕ z ∈ [-16,16]` ∕ 表面 `y ∈ [-2,2]` ⇒
+///    `(-26, 30, -26)` 朝原点 ⇒ 俯角约 40°，不再看到底面 ∕ 内壁）；
+/// ② 环境光：`brightness` `300 → 500`（暗部死黑改善；契约口沿「0.3 → 0.5」× `10³`）。
+fn 首帧校正(
+    mut 完成: Local<bool>,
+    mut 相机: Query<(&mut Transform, &mut AmbientLight), (With<Camera3d>, With<AmbientLight>)>,
+) {
+    if *完成 {
+        return;
+    }
+    *完成 = true;
+    if let Ok((mut tf, mut 环境光)) = 相机.single_mut() {
+        *tf = Transform::from_xyz(-26.0, 30.0, -26.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
+        环境光.brightness = 500.0;
+        println!("[首帧校正] 视角 → (-26,30,-26) 俯瞰原点｜环境光 300 → 500");
+    }
 }
 
 /// 地形生成（`Startup`；直调 `density::sample_and_extract` ⇒ `Mesh` ⇒ `Mesh3d` ∕
@@ -87,7 +111,7 @@ fn 生成地形(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut 状态: ResMut<截图状态>,
 ) {
-    let field = NoiseDensity::new(密度频率, 密度振幅, 密度倍频, 密度偏置, 密度种子);
+    let field = 地形密度场::new(高度基准, NoiseDensity::new(位移频率, 位移振幅, 位移倍频, 0.0, 密度种子));
     let 材质句柄 = materials.add(StandardMaterial {
         base_color: Color::srgb(0.38, 0.52, 0.26), // 绿棕（草地基调）
         perceptual_roughness: 0.95,
@@ -96,6 +120,7 @@ fn 生成地形(
     let mut 总顶点 = 0usize;
     let mut 空块 = 0usize;
     let mut 就绪块 = 0usize;
+    let mut 包围盒: (Vec3, Vec3) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for x in -2..=1 {
         for z in -2..=1 {
             for y in [-1i32, 0] {
@@ -112,6 +137,11 @@ fn 生成地形(
                     continue;
                 }
                 总顶点 += result.vertices.len();
+                for v in &result.vertices {
+                    let p = Vec3::from(*v);
+                    包围盒.0 = 包围盒.0.min(p);
+                    包围盒.1 = 包围盒.1.max(p);
+                }
                 let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
                 mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, result.vertices);
                 mesh.insert_indices(Indices::U32(result.indices));
@@ -129,27 +159,32 @@ fn 生成地形(
     }
     状态.已就绪块数 = 就绪块;
     println!(
-        "[生成地形] 块 {就绪块}/{}（空块 {空块}）｜总顶点 {总顶点}｜密度 freq={密度频率} amp={密度振幅} oct={密度倍频} bias={密度偏置} seed={密度种子}",
-        状态.期待块数
+        "[生成地形] 块 {就绪块}/{}（空块 {空块}）｜总顶点 {总顶点}｜包围盒 min={:?} max={:?}｜地形密度场 高度基准={高度基准} 位移 freq={位移频率} amp={位移振幅} oct={位移倍频} seed={密度种子}",
+        状态.期待块数, 包围盒.0, 包围盒.1
     );
 }
 
-/// 飞行相机：`WASD` 移动 ∕ 鼠标控制朝向（额外：`Shift` 加速 ∕ `Space`·`E` 升 ∕ `Q`·`Ctrl` 降）。
+/// 飞行相机：`WASD` 移动 ∕ **按住左键拖动**控制朝向（额外：`Shift` 加速 ∕ `Space`·`E` 升 ∕
+/// `Q`·`Ctrl` 降）。★ `t4` 源头修复：朝向只在左键按住时吃鼠标位移 —— 否则窗口出现时 OS 的
+/// 累积初始位移会把 pitch 打到极限（实测：截图全天空，地形只剩屏缘细线）。
 fn 飞行相机(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse: Res<AccumulatedMouseMotion>,
     mut 相机: Query<&mut Transform, With<Camera3d>>,
 ) {
     let Ok(mut tf) = 相机.single_mut() else {
         return;
     };
-    // 朝向（鼠标）：每帧按累积位移转 yaw ∕ pitch（`YXZ` 欧拉 ⇒ 无滚转漂移）。
-    let (yaw, pitch, _) = tf.rotation.to_euler(EulerRot::YXZ);
-    let 灵敏度 = 0.0022;
-    let pitch = (pitch - mouse.delta.y * 灵敏度).clamp(-1.55, 1.55);
-    let yaw = yaw - mouse.delta.x * 灵敏度;
-    tf.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+    // 朝向（鼠标·左键拖动）：按住时按累积位移转 yaw ∕ pitch（`YXZ` 欧拉 ⇒ 无滚转漂移）。
+    if mouse_buttons.pressed(MouseButton::Left) {
+        let (yaw, pitch, _) = tf.rotation.to_euler(EulerRot::YXZ);
+        let 灵敏度 = 0.0022;
+        let pitch = (pitch - mouse.delta.y * 灵敏度).clamp(-1.55, 1.55);
+        let yaw = yaw - mouse.delta.x * 灵敏度;
+        tf.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+    }
     // 平移（WASD，相对相机朝向）。
     let 前 = *tf.forward();
     let 右 = *tf.right();

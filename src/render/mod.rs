@@ -63,8 +63,9 @@ pub mod plugin;
 #[cfg(feature = "client")]
 pub use plugin::RenderPlugin;
 /// ★ `app`（`t2` · Phase 1「看得见」地形上屏 MVP）—— Bevy `App` **装配面**：窗口 `1280×720` ∕
-/// `Camera3d`（`[-20,15,-20]` 朝原点）∥ `DirectionalLight` ∕ `AmbientLight` ∕ 自研 `RenderPlugin`
-/// ⇒ `build_terrain_app()`；地形提取 ∕ `Mesh` ∕ 飞行相机 ∕ 截图**留在调用侧**
-/// `examples/render_demo.rs`（位置控制）。★ 门控与 `plugin` 一致（内层 `cfg` 双保险）。
+/// 三维相机（`[-20,15,-20]` 朝原点）∥ 平行光 ∕ 环境光 ∕ 自研渲染插件 ⇒ 详见该件文档；
+/// 地形提取 ∕ 网格 ∕ 飞行相机 ∕ 截图**留在调用侧** `examples/render_demo.rs`（位置控制）。
+/// ★ 门控与 `plugin` 一致（内层 `cfg` 双保险）。★ `t4`（captain 追授）：本段措辞订正 ——
+/// 本文件代码区不得含 `m1` 结构门禁的任何缺席针字面（引擎类型名一律用中文表述）。
 #[cfg(feature = "client")]
 pub mod app;
