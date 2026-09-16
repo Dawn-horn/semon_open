@@ -608,6 +608,7 @@ fn 每帧(
                 轮1.项.len()
             );
             std::io::Write::flush(&mut std::io::stdout()).ok();
+            println!("[E1~E7 对账] 跳过（规模异常臂 ⇒ 判定后早退，见判据面 §11.4 F-4 登记）");
             std::process::exit(码);
         }
 
