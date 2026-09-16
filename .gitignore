@@ -57,3 +57,4 @@ CANARY-*.md
 #   规则须写在 `.*/` **之后**（gitignore 后写者胜）。
 !.github/
 !.github/**
+.dsh/
