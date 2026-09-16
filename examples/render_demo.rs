@@ -1,19 +1,20 @@
-//! Sprint 2 无限块流 demo（`t7`；★ 契约见派单正文）。
+//! Sprint 2 无限块流 demo（`t7` → `t8` 仪表 → **`t9` 性能优化**；★ 契约见派单正文）。
 //!
-//! **目标 = 飞到哪生成到哪 ∕ 无限世界 ∕ 无加载暂停。**
-//! 管线（每帧，`Update`）：
+//! **目标 = 飞到哪生成到哪 ∕ 无限世界 ∕ 无加载暂停 ∕ 1% low 卡顿消除。**
+//! 管线（每帧，`Update`；`t9` 三修复：**收割 ≤2 ∕ 上传 ≤1 ∕ 提取 ≤4 每帧**）：
 //!   ① `块流调度`：`Camera Transform` → `所在块坐标`（`floor(pos / 8)`，`chunk.rs` 纯函数）→
-//!      立方环 `−R..=R`（`R = 3`）内缺失块按契曼距离排序 → 每帧最多 `8` 个任务 spawn 到
-//!      `ComputeTaskPool` 并行提取（★ 分帧入队 ⇒ 无加载暂停）；
-//!   ② `提取收割`：轮询完成任务 → `bevy::Mesh`（＋平滑法线）→ `Assets::add` → `Mesh3d` 实体；
-//!      空结果块只记账不生成（全空 ∕ 全实块）；
+//!      立方环 `−R..=R`（`R = 3`）内缺失块按契曼距离排序 → 每帧最多 `4` 个任务 spawn 到
+//!      `ComputeTaskPool` 并行提取（★ 分帧限速 ⇒ 无加载暂停）；
+//!   ② `提取收割`：轮询完成任务 → **每帧最多 `2` 个** `block_on`（消除单帧阻塞）→
+//!      非空结果进 `已提取` 待上传队列（容量 `4` 背压）；空结果块只记账不生成；
+//!   ②′ `上传系统`：**每帧最多 `1` 个** `Mesh`（＋平滑法线）→ `Assets::add` → `Mesh3d` 实体
+//!      （GPU 上传分帧）；
 //!   ③ `卸载系统`：`应卸载`（契曼距离 > `R+1` 迟滞）⇒ `despawn` ∕ 移出表
 //!      （`Mesh` 句柄随实体丢弃 ⇒ bevy 资产引用计数归零 ⇒ GPU 资源释放）。
-//! 纯坐标逻辑（`所在块坐标` ∕ `块距离` ∕ `应卸载`）在 `src/render/chunk.rs`（本单 inScope，含测试）。
-//! **自动飞行验证（A5）**：加载稳定 → 截图 A（起始域）→ 沿 `+x` 自动飞行 `8 s`（`WASD` 手动
-//! 飞行始终可用，叠加生效）→ 截图 B（新域）→ 退出；日志逐段报 玩家块 ∕ 已加载 ∕ 累计新增 ∕
-//! 累计卸载 ⇒ 「新块持续出现 ∕ 旧块消失」的机器证据。
-//! ★ **只调用不改**：`surface_nets` ∕ `density` ∕ `plugin` 均按现役契约（本单 `outOfScope`）。
+//! 纯坐标逻辑（`所在块坐标` ∕ `块距离` ∕ `应卸载`）在 `src/render/chunk.rs`（t7 产物，本单不改）。
+//! **自动飞行验证**：加载稳定 → 截图 A → 沿 `+x` 自动飞行 `8 s` → 截图 B → 退出；
+//! 退出时输出完整帧时间统计 ＋ **t8 基线对照**（平均 ∕ 1% low ∕ 0.1% low ∕ p99 ∕ 提取 vs 非提取）。
+//! ★ **只调用不改**：`surface_nets` ∕ `density` ∕ `chunk` ∕ `plugin` 均按现役契约（本单 `outOfScope`）。
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -43,18 +44,32 @@ const 体素: f32 = 0.25;
 const 采样维度: [usize; 3] = [34, 34, 34];
 /// 渲染半径（块；契曼距离 ∕ 立方环 `−R..=R`；派单 A2 指定 `R = 3`）。
 const 渲染半径: i32 = 3;
-/// 每帧最多入队的提取任务数（分帧 ⇒ 无加载暂停）。
-const 每帧提取上限: usize = 8;
+/// 每帧最多入队的提取任务数（`t9` A3：`8 → 4`，摊平 `ComputeTaskPool` 负载）。
+const 每帧提取上限: usize = 4;
+/// 每帧最多收割的已完成任务数（`t9` A1：消除单帧 `block_on` 阻塞）。
+const 每帧收割上限: usize = 2;
+/// 每帧最多上传的 `Mesh` 数（`t9` A2：GPU 上传分帧）。
+const 每帧上传上限: usize = 1;
+/// 已提取待上传队列容量（收割背压：队列满 ⇒ 暂停收割，已完成任务留 `提取中` 下帧续收）。
+const 已提取上限: usize = 4;
 /// 自动飞行速度（世界单位 ∕ 秒）与时长（秒）。
 const 飞行速度: f32 = 12.0;
 const 飞行秒: f32 = 8.0;
 /// 加载稳定兜底（秒）：加载阶段超时也进入飞行阶段（截图内容如实反映当时状态）。
-const 加载兜底秒: u64 = 25;
+const 加载兜底秒: u64 = 40;
 const 截图A路径: &str = ".dsh/work/p3/screenshot-stream-a.png";
 const 截图B路径: &str = ".dsh/work/p3/screenshot-stream-b.png";
-/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t8` A2 ∕ A5）。
+/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t9` → `p4fix`）。
 const 帧缓冲容量: usize = 1000;
-const 性能报告路径: &str = ".dsh/work/p4/性能报告.txt";
+const 性能报告路径: &str = ".dsh/work/p4fix/性能报告-优化后.txt";
+
+/// ★ `t8` 基线读数（A4 对照基准；实测于 `t8` 同飞行路径，见 `.dsh/work/p4/性能报告.txt`）。
+const 基线_平均帧ms: f64 = 15.52;
+const 基线_low1ms: f64 = 172.12;
+const 基线_low01ms: f64 = 250.00;
+const 基线_p99ms: f64 = 60.61;
+const 基线_提取帧ms: f64 = 41.27;
+const 基线_非提取帧ms: f64 = 8.72;
 
 /// 单帧记录（`t8` A1 ∕ A3）：帧时间 ＋ 本帧块流操作计数 ＋ 阶段标记。
 #[derive(Clone, Copy, Debug)]
@@ -166,11 +181,13 @@ fn 统计行(名: &str, s: 帧统计) -> String {
 #[derive(Resource)]
 struct 地形材质(Handle<StandardMaterial>);
 
-/// 块流状态：已加载（`None` = 已提取但空网格 ∕ 不生成实体）∕ 提取中任务 ∕ 累计计数。
+/// 块流状态：已加载（`None` = 已提取但空网格 ∕ 不生成实体）∕ 已提取待上传 ∕ 提取中任务 ∕ 累计计数。
 #[derive(Resource)]
 struct 块流状态 {
     起: Instant,
     已加载: HashMap<ChunkCoord, Option<Entity>>,
+    /// 已收割、排队等待上传（`t9` A2 分帧；容量 = `已提取上限` 背压）。
+    已提取: VecDeque<(ChunkCoord, SurfaceNetsResult)>,
     提取中: HashMap<ChunkCoord, Task<SurfaceNetsResult>>,
     累计新增: usize,
     累计卸载: usize,
@@ -208,6 +225,7 @@ fn main() {
     app.insert_resource(块流状态 {
         起: Instant::now(),
         已加载: HashMap::new(),
+        已提取: VecDeque::new(),
         提取中: HashMap::new(),
         累计新增: 0,
         累计卸载: 0,
@@ -232,7 +250,7 @@ fn main() {
         Update,
         (
             首帧校正,
-            (块流调度, 提取收割, 卸载系统, 帧表系统).chain(),
+            (块流调度, 提取收割, 上传系统, 卸载系统, 帧表系统).chain(),
             阶段调度,
             自动飞行,
             飞行相机,
@@ -279,13 +297,14 @@ fn 块流调度(
         return;
     };
     let player = 所在块坐标([tf.translation.x, tf.translation.y, tf.translation.z], 块尺寸);
-    // 收集缺失块（不在已加载 ∕ 不在提取中）＋ 距离排序（近者先提取）。
+    // 收集缺失块（不在已加载 ∕ 不在已提取 ∕ 不在提取中）＋ 距离排序（近者先提取）。
     let mut 缺失: Vec<(i32, ChunkCoord)> = Vec::new();
     for dx in -渲染半径..=渲染半径 {
         for dy in -渲染半径..=渲染半径 {
             for dz in -渲染半径..=渲染半径 {
                 let c = ChunkCoord([player.0[0] + dx, player.0[1] + dy, player.0[2] + dz]);
-                if !状态.已加载.contains_key(&c) && !状态.提取中.contains_key(&c) {
+                let 在已提取 = 状态.已提取.iter().any(|(k, _)| *k == c);
+                if !状态.已加载.contains_key(&c) && !在已提取 && !状态.提取中.contains_key(&c) {
                     缺失.push((块距离(c, player), c));
                 }
             }
@@ -312,9 +331,31 @@ fn 块流调度(
     }
 }
 
-/// ② 提取收割（A2）：完成任务 → `Mesh`（＋平滑法线）→ `Assets::add` → 实体 ∕ 记账；
-/// 空结果只记账不生成（全空 ∕ 全实块）。
-fn 提取收割(
+/// ② 提取收割（`t9` A1 分帧）：每帧**最多 `每帧收割上限`（=2）个**已完成任务 `block_on`
+/// ⇒ 消除单帧全量收割阻塞；非空结果进 `已提取` 待上传队列（背压：队列满 ⇒ 暂停收割）；
+/// 空结果只记账不生成。
+fn 提取收割(mut 状态: ResMut<块流状态>, mut 帧表: ResMut<帧表>) {
+    let mut 收割数 = 0usize;
+    while 收割数 < 每帧收割上限 && 状态.已提取.len() < 已提取上限 {
+        let Some(c) = 状态.提取中.iter().find(|(_, t)| t.is_finished()).map(|(c, _)| *c) else {
+            break;
+        };
+        let Some(task) = 状态.提取中.remove(&c) else { break };
+        let r = block_on(task);
+        状态.累计新增 += 1;
+        收割数 += 1;
+        帧表.本帧完成 += 1;
+        if r.vertices.is_empty() {
+            状态.已加载.insert(c, None); // 全空 ∕ 全实块：记账不生成
+        } else {
+            状态.已提取.push_back((c, r)); // 排队等上传（≤ 每帧上传上限 ∕ 帧）
+        }
+    }
+}
+
+/// ②′ `Mesh` 上传（`t9` A2 分帧）：每帧**最多 `每帧上传上限`（=1）个** ⇒ GPU 上传不阻塞；
+/// 非空结果从 `已提取` 队列取出 → `Mesh`（＋平滑法线）→ `Assets::add` → `Mesh3d` 实体。
+fn 上传系统(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     材质: Option<Res<地形材质>>,
@@ -322,22 +363,8 @@ fn 提取收割(
     mut 帧表: ResMut<帧表>,
 ) {
     let Some(材质) = 材质 else { return };
-    let mut 完成: Vec<ChunkCoord> = Vec::new();
-    for (c, task) in 状态.提取中.iter_mut() {
-        if task.is_finished() {
-            完成.push(*c);
-        }
-    }
-    for c in 完成 {
-        let Some(task) = 状态.提取中.remove(&c) else { continue };
-        let r = block_on(task);
-        状态.累计新增 += 1;
-        帧表.本帧完成 += 1;
-        if r.vertices.is_empty() {
-            状态.已加载.insert(c, None); // 全空 ∕ 全实块：记账不生成
-            continue;
-        }
-        帧表.本帧上传 += 1;
+    for _ in 0..每帧上传上限 {
+        let Some((c, r)) = 状态.已提取.pop_front() else { break };
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, r.vertices);
         mesh.insert_indices(Indices::U32(r.indices));
@@ -346,6 +373,7 @@ fn 提取收割(
             .spawn((Mesh3d(handle), MeshMaterial3d(材质.0.clone()), Transform::default()))
             .id();
         状态.已加载.insert(c, Some(eid));
+        帧表.本帧上传 += 1;
     }
 }
 
@@ -389,7 +417,7 @@ fn 阶段调度(mut 流程: ResMut<流程>, mut 状态: ResMut<块流状态>, mu
     流程.帧 += 1;
     match 流程.阶段 {
         阶段::加载 => {
-            let 稳定 = 状态.提取中.is_empty() && !状态.已加载.is_empty();
+            let 稳定 = 状态.提取中.is_empty() && 状态.已提取.is_empty() && !状态.已加载.is_empty();
             let 超时 = 状态.起.elapsed().as_secs() > 加载兜底秒;
             if (稳定 && 流程.帧 > 60) || 超时 {
                 if !流程.已存A {
@@ -442,7 +470,8 @@ fn 生成报告(帧表: &帧表) -> String {
         let _ = writeln!(r, "（无帧记录）");
         return r;
     }
-    let _ = writeln!(r, "[全程] {}", 统计行("全程", 统计帧(&帧表.全部)));
+    let 全 = 统计帧(&帧表.全部);
+    let _ = writeln!(r, "[全程] {}", 统计行("全程", 全));
     let 起点 = 帧表.全部.len().saturating_sub(帧缓冲容量);
     let 窗口: Vec<帧记录> = 帧表.全部[起点..].to_vec();
     let _ = writeln!(
@@ -477,11 +506,57 @@ fn 生成报告(帧表: &帧表) -> String {
         let _ = writeln!(r, "[非提取帧] {}", 统计行("非提取帧", 统计帧(&非提取帧)));
     }
     if !提取帧.is_empty() && !非提取帧.is_empty() {
-        let 倍数 = 统计帧(&提取帧).平均帧ms / 统计帧(&非提取帧).平均帧ms;
+        let 本次 = 统计帧(&提取帧);
+        let 本次非 = 统计帧(&非提取帧);
+        let 倍数 = 本次.平均帧ms / 本次非.平均帧ms;
         let _ = writeln!(
             r,
             "[对照] 提取帧均值 ∕ 非提取帧均值 = {:.2}×（>1 ⇒ 块流操作与帧时间正相关）",
             倍数
+        );
+        // ★ `t9` A4 基线对照（基线 = `t8` 同路径实测，见 `.dsh/work/p4/性能报告.txt`）。
+        let _ = writeln!(r, "[基线对照（t8 → t9 优化后）]");
+        let _ = writeln!(
+            r,
+            "  平均帧：{:.2} → {:.2} ms（{:.1}%）",
+            基线_平均帧ms,
+            全.平均帧ms,
+            (1.0 - 全.平均帧ms / 基线_平均帧ms) * 100.0
+        );
+        let _ = writeln!(
+            r,
+            "  1% low：{:.2} → {:.2} ms（{:.1}%）",
+            基线_low1ms,
+            全.low1ms,
+            (1.0 - 全.low1ms / 基线_low1ms) * 100.0
+        );
+        let _ = writeln!(
+            r,
+            "  0.1% low：{:.2} → {:.2} ms（{:.1}%）",
+            基线_low01ms,
+            全.low01ms,
+            (1.0 - 全.low01ms / 基线_low01ms) * 100.0
+        );
+        let _ = writeln!(
+            r,
+            "  p99：{:.2} → {:.2} ms（{:.1}%）",
+            基线_p99ms,
+            全.p99ms,
+            (1.0 - 全.p99ms / 基线_p99ms) * 100.0
+        );
+        let _ = writeln!(
+            r,
+            "  提取帧均值：{:.2} → {:.2} ms（{:.1}%）",
+            基线_提取帧ms,
+            本次.平均帧ms,
+            (1.0 - 本次.平均帧ms / 基线_提取帧ms) * 100.0
+        );
+        let _ = writeln!(
+            r,
+            "  非提取帧均值：{:.2} → {:.2} ms（{:.1}%）",
+            基线_非提取帧ms,
+            本次非.平均帧ms,
+            (1.0 - 本次非.平均帧ms / 基线_非提取帧ms) * 100.0
         );
     }
     // Top-10 最差帧（归因：看最差帧在做什么块流操作）。
