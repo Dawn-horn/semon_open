@@ -131,6 +131,13 @@ proptest = "1"
 reqwest = { version = "0.12", features = ["blocking", "json"] }
 scraper = "0.22"
 urlencoding = "2"
+# ★ `t26`（性能基准 ∕ Surface Nets 32³）：`criterion` 仅基准面 ∕ 不进运行时依赖。
+criterion = "0.5"
+
+# ★ `t26`：Surface Nets 提取基准（`harness = false` ⇒ criterion 自管主循环）。
+[[bench]]
+name = "surface_nets_bench"
+harness = false
 
 [profile.release]
 opt-level = 3
