@@ -8,10 +8,14 @@
 //!   （= `surface_nets::索引` 的 `i * ny * nz + j * nz + k` 行主序）⇒ 输出可**直接**传
 //!   `surface_nets::extract`（两件共同构成「噪声 → 网格」通路；顺序错位 = 静默换轴，禁）。
 
+use rayon::prelude::*;
+
 use crate::render::surface_nets::{self, SurfaceNetsResult};
 
 /// 密度场接口（`SDF` 约定：**正值 = 固体 ∕ 负值 = 空气**）。
-pub trait DensityField {
+/// ★ **`t28`**：增加 `Send + Sync` 超特质 —— `sample_to_array` 的 `rayon` 并行需跨线程共享
+/// `&dyn DensityField`（`A1` 前置；`sample` 签名 ∕ 语义**不变**，`P-15`）。
+pub trait DensityField: Send + Sync {
     /// 在世界坐标 `pos` 处采样密度。
     fn sample(&self, pos: [f32; 3]) -> f32;
 }
@@ -20,6 +24,10 @@ pub trait DensityField {
 /// 零外部 crate；输出范围约 `[-1, 1]`；同 `seed` ⇒ **确定性**逐位可复现）。
 pub struct Perlin {
     perm: [u8; 512],
+    /// ★ **`t28` 梯度表（`A2`：构造时预计算）**：`grads[hash]` = 该 `hash` 的梯度向量
+    ///   （`256` 条目；由旧 `grad()` 的「选轴 ∕ 符号」规则逐条展开 ⇒ `sample` 时**查表直取**，
+    ///   替代每次实时分支 ∕ 符号运算；数学等价：`dot(grads[h], d) ≡ grad(h, d)`）。
+    grads: [[f32; 3]; 256],
 }
 
 impl Perlin {
@@ -45,15 +53,28 @@ impl Perlin {
         for (i, v) in perm.iter_mut().enumerate() {
             *v = p[i & 255];
         }
-        Perlin { perm }
-    }
-
-    /// Perlin 梯度选择（`hash & 15` ⇒ 12 梯向；经典实现）。
-    fn grad(hash: u8, x: f32, y: f32, z: f32) -> f32 {
-        let h = hash & 15;
-        let u = if h < 8 { x } else { y };
-        let v = if h < 4 { y } else if h == 12 || h == 14 { x } else { z };
-        (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+        // ★ **`t28` 梯度表预计算（`A2`）**：旧 `grad(hash, x, y, z)` = `(±u) + (±v)`，其中
+        //   `u` 的轴 ∕ 符号由 `h = hash & 15` 的位 `0` 决定 ∕ `v` 的轴由位 `1` 与 `h` 值决定 ——
+        //   本表把该映射**逐 `hash` 展开**为梯度向量 ⇒ 采样时查表 ∕ 点积（数学等价 ∕ 确定性不变）。
+        let mut grads = [[0.0f32; 3]; 256];
+        for (i, g) in grads.iter_mut().enumerate() {
+            let h = (i & 15) as u32;
+            let (u轴, su) = if h < 8 {
+                (0usize, if h & 1 == 0 { 1.0 } else { -1.0 })
+            } else {
+                (1usize, if h & 1 == 0 { 1.0 } else { -1.0 })
+            };
+            let (v轴, sv) = if h < 4 {
+                (1usize, if h & 2 == 0 { 1.0 } else { -1.0 })
+            } else if h == 12 || h == 14 {
+                (0usize, if h & 2 == 0 { 1.0 } else { -1.0 })
+            } else {
+                (2usize, if h & 2 == 0 { 1.0 } else { -1.0 })
+            };
+            g[u轴] += su;
+            g[v轴] += sv;
+        }
+        Perlin { perm, grads }
     }
 
     /// 3D Perlin 噪声（约 `[-1, 1]`）。
@@ -71,7 +92,8 @@ impl Perlin {
         let w = fade(zf);
         let g = |ox: usize, oy: usize, oz: usize, dx: f32, dy: f32, dz: f32| -> f32 {
             let h = self.perm[self.perm[self.perm[(xi + ox as i32) as usize] as usize + (yi + oy as i32) as usize] as usize + (zi + oz as i32) as usize];
-            Self::grad(h, dx, dy, dz)
+            let gv = self.grads[h as usize];
+            gv[0] * dx + gv[1] * dy + gv[2] * dz
         };
         let n000 = g(0, 0, 0, xf, yf, zf);
         let n100 = g(1, 0, 0, xf - 1.0, yf, zf);
@@ -145,19 +167,24 @@ pub fn sample_to_array(
     voxel_size: f32,
 ) -> Vec<f32> {
     let [nx, ny, nz] = dims;
-    let mut out = Vec::with_capacity(nx * ny * nz);
-    for i in 0..nx {
-        for j in 0..ny {
-            for k in 0..nz {
-                let pos = [
-                    origin[0] + i as f32 * voxel_size,
-                    origin[1] + j as f32 * voxel_size,
-                    origin[2] + k as f32 * voxel_size,
-                ];
-                out.push(field.sample(pos));
+    // ★ **`t28` 优化①（`rayon` 并行）**：按 **x 行**切分（每行 `ny*nz` 个连续元素）⇒
+    //   `par_chunks_mut` 并行求值 —— 各行元素互不相交 ⇒ **确定性不变**（同 `seed` 同结果）；
+    //   `DensityField: Send + Sync` 超特质 ⇒ `&dyn` 可跨线程共享。
+    let 行宽 = ny * nz;
+    let mut out = vec![0.0f32; nx * 行宽];
+    out.par_chunks_mut(行宽)
+        .enumerate()
+        .for_each(|(i, 行)| {
+            for j in 0..ny {
+                for k in 0..nz {
+                    行[j * nz + k] = field.sample([
+                        origin[0] + i as f32 * voxel_size,
+                        origin[1] + j as f32 * voxel_size,
+                        origin[2] + k as f32 * voxel_size,
+                    ]);
+                }
             }
-        }
-    }
+        });
     out
 }
 
@@ -250,8 +277,7 @@ mod tests {
     /// ⑤ 桥接顺序口径（`P-19`）：`sample_to_array[k]` 必须等于
     ///    `field.sample(origin + [k / (ny*nz), (k / nz) % ny, k % nz] * voxel_size)`（行主序核对）。
     #[test]
-    fn 桥接_顺序口径_行主序() {
-        let field = NoiseDensity::new(0.3, 1.0, 1, 0.5, 3);
+    fn 桥接_顺序口径_行主序() {        let field = NoiseDensity::new(0.3, 1.0, 1, 0.5, 3);
         let dims = [3usize, 4, 5];
         let arr = sample_to_array(&field, [1.0, 2.0, 3.0], dims, 0.5);
         assert_eq!(arr.len(), 3 * 4 * 5, "长度 = dims 乘积");
@@ -268,5 +294,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ⑥ 回归测试（`t28` ∕ `A3`）：优化后 `sample` 与**优化前**基准值**逐位相同**
+    ///    （基准值捕获自优化前实现 ∶ `.w13-opt-preimage/preopt-ref/基准值.txt` ∕ `preopt-ref/ref.exe`；
+    ///    同 `seed` ⇒ 同结果 ⇒ 确定性不变）。
+    #[test]
+    fn 优化后逐位匹配基准值() {
+        let field = NoiseDensity::new(0.15, 3.0, 3, 0.0, 42);
+        let 点: [[f32; 3]; 8] = [
+            [0.0, 0.0, 0.0],
+            [1.5, 2.5, 3.5],
+            [-3.25, 4.125, 7.75],
+            [8.0, -8.0, 8.0],
+            [0.375, 0.625, 0.875],
+            [-8.0, -8.0, -8.0],
+            [5.5, 5.5, 5.5],
+            [2.0, 2.0, 2.0],
+        ];
+        let 期望: [u32; 8] = [
+            0,
+            1037492210,
+            1061732468,
+            1014885752,
+            1046912260,
+            1057932908,
+            1050753261,
+            3176508559,
+        ];
+        for (n, pos) in 点.iter().enumerate() {
+            assert_eq!(
+                field.sample(*pos).to_bits(),
+                期望[n],
+                "基准值漂移 @ 点 {n} {pos:?}（★ 优化改变了输出 = 违反确定性不变）"
+            );
+        }
+        let q = NoiseDensity::new(0.2, 1.0, 2, 0.0, 7);
+        assert_eq!(q.sample([2.0, 3.0, 1.0]).to_bits(), 1039582043, "seed7 基准值漂移");
     }
 }
