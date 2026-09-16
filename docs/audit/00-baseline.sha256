@@ -330,7 +330,7 @@ docs/audit/checks-93/m1-落地记录.md	fda098843828555cf6860832aec59d129ba123ea
 docs/audit/checks-93/t6-F2定域剥离.对照.js	c8dbea11d89fab1d47bbfc9155ebe0028f9f615b0ccd01276c6e5234c68b3e06	12665	Get-FileHash docs/audit/checks-93/t6-F2定域剥离.对照.js -Algorithm SHA256
 docs/audit/checks-93/渲染判据面.check.js	72627dba064f266a9e28f2c3734843a94f93b01866948f7f9bc7f884fea5d357	38789	Get-FileHash docs/audit/checks-93/渲染判据面.check.js -Algorithm SHA256
 docs/design/G-7-真实感地形生成落地方案.md	e8410009665dd26bc7b40387b74299e332566d324be1a1b71d096d6f19bd218f	55693	Get-FileHash docs/design/G-7-真实感地形生成落地方案.md -Algorithm SHA256
-docs/design/三角形-四面体世界落地方案.md	da413a933979fb85eb84839353d0bf099b454dae9ab480e73df09a4d90b970f8	195968	Get-FileHash docs/design/三角形-四面体世界落地方案.md -Algorithm SHA256
+docs/design/三角形-四面体世界落地方案.md	76e406ba5c6837e8ff48d32a7702ffe8f3ba77b1f97ab523be0e85ee91b1dfb1	200492	Get-FileHash docs/design/三角形-四面体世界落地方案.md -Algorithm SHA256
 docs/design/世界核MVP-接口契约.md	8e373d24d9b1e621382fc8dd97792a1534fbda48ac1a9159cde22daeb5f2317c	74872	Get-FileHash docs/design/世界核MVP-接口契约.md -Algorithm SHA256
 docs/design/决策记录（已定稿）.md	fcb1bd33933ddbf9035e4f159fe2fb48ef99cdd18dec7b52fe0701a6e599dc80	125853	Get-FileHash docs/design/决策记录（已定稿）.md -Algorithm SHA256
 docs/design/密度场与种子链规格.md	ad8c2749f38de9e204583029ce04c89ee0a965b7143f16b1322ba63c155c8a91	262311	Get-FileHash docs/design/密度场与种子链规格.md -Algorithm SHA256
