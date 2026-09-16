@@ -33,3 +33,10 @@ pub mod m2;
 /// 的**分量后缀**是小写形态 ⇒ 实现侧常量沿用同一后缀，改名会破坏「预注册项名 ↔ 实现常量」的一一对应（`P-15`）。
 #[allow(non_snake_case, non_upper_case_globals)]
 pub mod m3;
+/// ★ `m5`（波次 13 续做新队 `t15`；判据面 `§11.1`~`§11.4`）—— 与 `m1`／`m2`／`m3` **同体例**
+/// （判据面条目名 ∕ 预注册项名**逐字**作标识符 ⇒ 就地豁免 `non_snake_case` ∕ `non_upper_case_globals`，**不**改名）。
+/// ★ 载体 = 有窗口面 `M5` 的**计算逻辑**（属性规范化字节串 ∕ 资产库回读 ∕ `一轮` ∕ `跑一轮` ∕ 判定 `I`/`II`/`III`
+/// ∕ 臂注入），由探针 `examples/w9t2_m5_probe.rs` **迁入**（B 路线 B1）；★ **不含** `App::run()` ∕ `winit`
+/// 窗口 ∕ `exit()` —— 那些**留在**探针（判据面 `§11.5` 位置控制）。
+#[allow(non_snake_case, non_upper_case_globals)]
+pub mod m5;
