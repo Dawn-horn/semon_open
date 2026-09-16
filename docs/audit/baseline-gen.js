@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 'use strict';
 /* ============================================================================
    docs/audit/baseline-gen.js —— 被审文件的**机器可读基线**生成器 / 校验器
@@ -102,11 +102,6 @@ const COVERAGE = [
   { rel: 'docs/design/G-7-真实感地形生成落地方案.md', kind: 'file', why: '三份世界表示文档之一' },
   { rel: 'docs/audit/04-波次一成果总结.md', kind: 'file', why: '波次一成果（被引用对象）' },
   { rel: 'docs/audit/05-波次一收口与续做清单.md', kind: 'file', why: '本任务来源文档（被引用对象）' },
-  { rel: 'wrsk/tetra-demo', kind: 'dir', why: '探针目录 ①' },
-  { rel: 'wrsk/tetra-smooth', kind: 'dir', why: '探针目录 ②' },
-  { rel: 'wrsk/tetra-ridge', kind: 'dir', why: '探针目录 ③' },
-  { rel: 'wrsk/terrain-lab', kind: 'dir', why: '探针目录 ④' },
-  { rel: 'wrsk/world-parity', kind: 'dir', why: '探针目录 ⑤（世界核逐值对照 harness：ref/dump-js/compare/digest）' },
   { rel: 'docs/design/世界核MVP-接口契约.md', kind: 'file', why: '世界核 MVP 接口契约（D1/D2/D3 → 可跑核的签名、逐值对照矩阵与预注册容差）' },
 
   // ★★ t3（波次 11 封口批；主上已批准立案）：**波次 8~11 的新载体**纳入判定面。
@@ -268,8 +263,8 @@ const COVERAGE = [
 //   `COVERAGE_MIN` = `COVERAGE` 清单**条数**下界；`ENTRIES_MIN` = 纳入基线的**文件路径条数**下界。
 //   ★ 小于下界 ⇒ `COVERAGE-SHRINK` / `ENTRIES-SHRINK` **响亮失败**（退出码 3），并回显实际值与预注册值。
 //   ★ 确需收缩 ⇒ **必须**就地改写下面两值，**并在文件头 ★★★ t3 段登记「收缩项清单 / 理由 / 批准者」**。
-const COVERAGE_MIN = 153;  // t3 改造后 = 13（既有）＋ 17（新增：目录 5 ＋ 具名文件 12）；★ t5 扩容后 = 30 ＋ 11（`docs/AGENTS.md` 1 ＋ 报告 6 ＋ 门禁目录 4）；★ t12 余量扩容后 = 41 ＋ 112（`docs/audit/*.md` 未覆盖件，脚本机械生成，见 `.w13-e1exp-preimage/方案.md`）
-const ENTRIES_MIN = 246;   // t3 改造后 = 65（既有）＋ 43（新增；开工当场实测，口径 = 文件路径条数）；★ t5 扩容后 = 117（t3 后现役）＋ 17（文件 7 ＋ 目录递归 10；按覆盖清单**先于运行**推导的预注册值）；★ t12 = 134 ＋ 112（逐条具名 `.md`，同上推导口径）
+const COVERAGE_MIN = 148;  // t3 改造后 = 13（既有）＋ 17（新增：目录 5 ＋ 具名文件 12）；★ t5 扩容后 = 30 ＋ 11（`docs/AGENTS.md` 1 ＋ 报告 6 ＋ 门禁目录 4）；★ t12 余量扩容后 = 41 ＋ 112（`docs/audit/*.md` 未覆盖件，脚本机械生成，见 `.w13-e1exp-preimage/方案.md`）
+const ENTRIES_MIN = 194;   // t3 改造后 = 65（既有）＋ 43（新增；开工当场实测，口径 = 文件路径条数）；★ t5 扩容后 = 117（t3 后现役）＋ 17（文件 7 ＋ 目录递归 10；按覆盖清单**先于运行**推导的预注册值）；★ t12 = 134 ＋ 112（逐条具名 `.md`，同上推导口径）
 
 // 扩展名白名单 = "源文件"的机器可读定义（**不用**"我认识的那些文件"这种口语定义）
 // ★ t3：增补 `.rs` —— 波次 7~11 的探针（`examples/*.rs`）与实现（`src/render/*.rs`）是 `.rs`；

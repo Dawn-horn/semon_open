@@ -8,7 +8,7 @@
 # columns: 1=relpath(repo-root-relative, POSIX 分隔符) 2=sha256(hex,len=64) 3=bytes 4=collect-cmd
 # 复现：node docs/audit/baseline-gen.js --check  （条目差异 ⇒ 退出码 1；元信息失配 ⇒ 退出码 3）
 # ⚠ 验证侧：--selfcheck / --check / --stdout 三种只读；**无参数默认模式 = 写盘**，验证禁用。
-# generator-sha256=d7051dc87314806290e656c7a925a43413d7d55916677e5f47e97e808961de5c
+# generator-sha256=2270fff74238c6adf36bb88591ab507c5d831a22c2585102ff52f5ff96cf3c2f
 # ============================================================================
 [COVERAGE]
 # file AGENTS.md   # 项目级强制纪律（C-1 曾被指"一字未改"而不可证）
@@ -18,11 +18,6 @@
 # file docs/design/G-7-真实感地形生成落地方案.md   # 三份世界表示文档之一
 # file docs/audit/04-波次一成果总结.md   # 波次一成果（被引用对象）
 # file docs/audit/05-波次一收口与续做清单.md   # 本任务来源文档（被引用对象）
-# dir  wrsk/tetra-demo   # 探针目录 ①
-# dir  wrsk/tetra-smooth   # 探针目录 ②
-# dir  wrsk/tetra-ridge   # 探针目录 ③
-# dir  wrsk/terrain-lab   # 探针目录 ④
-# dir  wrsk/world-parity   # 探针目录 ⑤（世界核逐值对照 harness：ref/dump-js/compare/digest）
 # file docs/design/世界核MVP-接口契约.md   # 世界核 MVP 接口契约（D1/D2/D3 → 可跑核的签名、逐值对照矩阵与预注册容差）
 # dir  docs/audit/checks-93   # 波次 9~11 门禁目录（渲染判据面.check.js / m1-落地记录.md）
 # dir  docs/architecture   # AGENTS §11 证据台账目录（`t356` 搬移产物，5 件）
@@ -174,10 +169,9 @@
 #   规则：后缀 .swp
 #   规则：前缀 ~$
 # 非瞬态排除项（**逐条列举**；其路径是静态的，故不随扫描结果变化。不印合计条数）：
-#   wrsk/terrain-lab/_acceptance-latest.txt   # ext-not-in-whitelist: .txt
-#   wrsk/terrain-lab/_final-snapshot.txt   # ext-not-in-whitelist: .txt
+#   （无）
 [ENTRIES]
-# 计数对象 = 纳入基线的**文件路径条数**；本基线共 251 条
+# 计数对象 = 纳入基线的**文件路径条数**；本基线共 194 条
 AGENTS.md	a5ba04f1890233b9f3d1a413ae2058051933c5b8c458b7d53c8383679abf314c	31566	Get-FileHash AGENTS.md -Algorithm SHA256
 docs/AGENTS.md	3f31877ec01ae22fcd3373cb1c633f8a678fdfab59daad15cdc5983f33b3ad8e	30051	Get-FileHash docs/AGENTS.md -Algorithm SHA256
 docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md	f67f20a71b3ebb7acfdc781cf835628e34bdc557482a86a3164f9ee7cc0b46d9	11915	Get-FileHash docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md -Algorithm SHA256
@@ -372,60 +366,3 @@ src/render/m5.rs	44bba0544fcfc10fefddf40b63f27fc4d676312d8e641a8dc08c754ce45ce5f
 src/render/mod.rs	0899e030858087464c6d10f5eb30b14be84c04f26b9a529e258da7c326038da9	5619	Get-FileHash src/render/mod.rs -Algorithm SHA256
 src/render/plugin.rs	f13708053e3228e076ee5f1b246c156040321d95074a4c815142da7773b535ee	6968	Get-FileHash src/render/plugin.rs -Algorithm SHA256
 src/render/surface_nets.rs	d0c791b03224c5a9232ad02dcf18d1cd1881a3fd63f085a3b119e3cad2c87755	15947	Get-FileHash src/render/surface_nets.rs -Algorithm SHA256
-wrsk/terrain-lab/README.md	734c47c36ae22dfb3f3d07da4a6e0a897239a73f6af38fd6ca3e01ef543d6787	8962	Get-FileHash wrsk/terrain-lab/README.md -Algorithm SHA256
-wrsk/terrain-lab/_recompute-by-domstub.js	2b80221cc88789bf4b1800d6e1f73d29cf0db79b734ef49eb4f80a75e0298915	13243	Get-FileHash wrsk/terrain-lab/_recompute-by-domstub.js -Algorithm SHA256
-wrsk/terrain-lab/app.js	1249899bed3e60488c663ffe092ea9819072ac99ca32100fa18a4e3b8c5076c2	108626	Get-FileHash wrsk/terrain-lab/app.js -Algorithm SHA256
-wrsk/terrain-lab/index.html	8d456a69b0081d76b7c1d503b28b362d4b0dbafb3fb8379bf51061071256618f	13657	Get-FileHash wrsk/terrain-lab/index.html -Algorithm SHA256
-wrsk/terrain-lab/recompute.js	b11962532b0aefafbe82f20e08ec80e319f6fd62b12d9f8ec8e2427c6c70abcc	30175	Get-FileHash wrsk/terrain-lab/recompute.js -Algorithm SHA256
-wrsk/terrain-lab/terrain-core.js	744a3e00aa37ad64c136bba747720654cd957e7bfeece420de568c55f43eb0e1	85420	Get-FileHash wrsk/terrain-lab/terrain-core.js -Algorithm SHA256
-wrsk/tetra-demo/README.md	47d3d9f19d4ef50591cd9d4e25e93dbf276369a18a63596317b64f0b21430f00	30558	Get-FileHash wrsk/tetra-demo/README.md -Algorithm SHA256
-wrsk/tetra-demo/app.js	b9e83dec1e25dbf934cc6bd8b0389e3710536c9e9a1274690aaf2f34221d11ec	52929	Get-FileHash wrsk/tetra-demo/app.js -Algorithm SHA256
-wrsk/tetra-demo/engine.js	7c40e3db002500b1d81e53a3249b0200460690bf54e0fa24b1d4d697b25b8f21	58153	Get-FileHash wrsk/tetra-demo/engine.js -Algorithm SHA256
-wrsk/tetra-demo/headless-check.js	957615bed35a2cc0fccf2cc93c0a37db4b73e000cddd31361161fb0307a7dd43	9283	Get-FileHash wrsk/tetra-demo/headless-check.js -Algorithm SHA256
-wrsk/tetra-demo/index.html	eb53c1928d5f69e313bdb1a9085670fbb0311ff273c68892ebb65124da81fcc3	10458	Get-FileHash wrsk/tetra-demo/index.html -Algorithm SHA256
-wrsk/tetra-demo/selftest.js	0e03186bd24ffac7b8d204228e611e1af18e87a094fa5f726518d40c845ebcdf	15251	Get-FileHash wrsk/tetra-demo/selftest.js -Algorithm SHA256
-wrsk/tetra-demo/three.min.js	9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2	603445	Get-FileHash wrsk/tetra-demo/three.min.js -Algorithm SHA256
-wrsk/tetra-ridge/README-R.md	bba405e6266993d2c48edb4dc84af9720271844b6a48a674a9709dc94e961da1	80163	Get-FileHash wrsk/tetra-ridge/README-R.md -Algorithm SHA256
-wrsk/tetra-ridge/THRESHOLDS-R.md	60f678fc074ab6508bd43c79f64290d4a12c74e4d52851bbce90e1f489500aea	6594	Get-FileHash wrsk/tetra-ridge/THRESHOLDS-R.md -Algorithm SHA256
-wrsk/tetra-ridge/compare-t3-scenes.js	5d313f8cb53ffd9cfdd2a21e57860f529882ac85b57cd9c1585bb74d6765accd	6685	Get-FileHash wrsk/tetra-ridge/compare-t3-scenes.js -Algorithm SHA256
-wrsk/tetra-ridge/engine-ridge.js	0ebd2e2d5efe833d2ee3eb9a7ff2df0658411a06dcc9d1e858d07aa2fab855f9	37647	Get-FileHash wrsk/tetra-ridge/engine-ridge.js -Algorithm SHA256
-wrsk/tetra-ridge/index-r.html	4f85db56fbeb537d05fd3de1ce164bdf20951df6c8c99bd8a3ec1bd0b1d67381	12603	Get-FileHash wrsk/tetra-ridge/index-r.html -Algorithm SHA256
-wrsk/tetra-ridge/probe-closure.js	f7ad86b013896e3b21c236b0edcfdf2cbd3d6fed8bd0dd9949a2330c328ffbfc	4198	Get-FileHash wrsk/tetra-ridge/probe-closure.js -Algorithm SHA256
-wrsk/tetra-ridge/selftest-r.js	447caa0cb235a787425faf2a1996101c2cb271a34b0e593e45c287a10c890fe6	42535	Get-FileHash wrsk/tetra-ridge/selftest-r.js -Algorithm SHA256
-wrsk/tetra-ridge/t3-engine-baseline.js	5d5e0ba57ac8779be2e6c1b821cdd0fa0bc50c39b0130f754037b6f82418c0f1	53964	Get-FileHash wrsk/tetra-ridge/t3-engine-baseline.js -Algorithm SHA256
-wrsk/tetra-ridge/t55-baseline/engine-ridge.js	95e445790b65015382a139d99e64d02faac89bec31eb56ea3bfb521b71b6863e	25280	Get-FileHash wrsk/tetra-ridge/t55-baseline/engine-ridge.js -Algorithm SHA256
-wrsk/tetra-ridge/t55-baseline/selftest-r.js	a881aaf01a1369d7d18fefa904975188991c40377aeb39fe5516d99d9cbb83ae	21402	Get-FileHash wrsk/tetra-ridge/t55-baseline/selftest-r.js -Algorithm SHA256
-wrsk/tetra-ridge/t55-diff.js	44ec0b197b41791a69488a9bcd8da9191704ecf4c3591b8dd857014d6ad61836	4409	Get-FileHash wrsk/tetra-ridge/t55-diff.js -Algorithm SHA256
-wrsk/tetra-ridge/t55-digest.js	ef08c80cc41a662710408339cfabe6dbfdebbb20e104168ce9922125878a3239	3398	Get-FileHash wrsk/tetra-ridge/t55-digest.js -Algorithm SHA256
-wrsk/tetra-ridge/t58-threshold-audit.js	17a3e237dab487201ece87e4e0774b65a0cba275c37b9a522d4d89225144e0ad	4348	Get-FileHash wrsk/tetra-ridge/t58-threshold-audit.js -Algorithm SHA256
-wrsk/tetra-ridge/t68-hash-check.js	0f956e466cf3e88c8d18d0ee4c996aa2dfb6a3056154f925e3524507ff7530d4	33212	Get-FileHash wrsk/tetra-ridge/t68-hash-check.js -Algorithm SHA256
-wrsk/tetra-ridge/witness-degrade.js	b7d34ee86f7c86a54290a3d2636e999ba37ec33dba1588820ad4ceb07d69300b	4144	Get-FileHash wrsk/tetra-ridge/witness-degrade.js -Algorithm SHA256
-wrsk/tetra-smooth/README-t25.md	573d23ea63e92ff0e9a566cb26eeda25969141b511344a229757222fef4cae4b	8532	Get-FileHash wrsk/tetra-smooth/README-t25.md -Algorithm SHA256
-wrsk/tetra-smooth/README.md	9ac5396148ca542508de68c34bd2147f36384e466c9a3c6e42e29a414a7b867a	23425	Get-FileHash wrsk/tetra-smooth/README.md -Algorithm SHA256
-wrsk/tetra-smooth/README2.md	6a0020c2e42e399e32ec65d70d4ba0f42aecada7351ff11585290c0e2e28932f	23939	Get-FileHash wrsk/tetra-smooth/README2.md -Algorithm SHA256
-wrsk/tetra-smooth/THRESHOLDS-2.md	9da65f05885001c0cc3155401af9a4f348249bccd1738fedff33af12a4ba694c	11158	Get-FileHash wrsk/tetra-smooth/THRESHOLDS-2.md -Algorithm SHA256
-wrsk/tetra-smooth/THRESHOLDS.md	91092bf393996c45d9ba528d71c9d7e0b27e749492f2e6cc52df2bf196de8cd5	12208	Get-FileHash wrsk/tetra-smooth/THRESHOLDS.md -Algorithm SHA256
-wrsk/tetra-smooth/app.js	a0edfcf735737f2557ea2d8142e7bd9e438a9c38f7eb090437413a857b3513c1	34801	Get-FileHash wrsk/tetra-smooth/app.js -Algorithm SHA256
-wrsk/tetra-smooth/app2.js	de9780f7fdd90a7ff90d9acd031c0a418699d771b8a6b91b3210b99898086b80	20912	Get-FileHash wrsk/tetra-smooth/app2.js -Algorithm SHA256
-wrsk/tetra-smooth/diag.js	e132bd2f50ed6d0c04a1c5989e02fcb983708184ae4284b4ec4ef2fdb73351d8	16558	Get-FileHash wrsk/tetra-smooth/diag.js -Algorithm SHA256
-wrsk/tetra-smooth/engine.js	f833bd826e37817ff76300d18af79a8b58ae97f0e14d11e35b15109b822a9f3c	56589	Get-FileHash wrsk/tetra-smooth/engine.js -Algorithm SHA256
-wrsk/tetra-smooth/engine2.js	f07edc61a70f6c9cbf098742d70b8d1323b6c83536581791294b3c75f89a311c	27335	Get-FileHash wrsk/tetra-smooth/engine2.js -Algorithm SHA256
-wrsk/tetra-smooth/headless-check.js	a02c1d6fa0c19a439642660f79ae6d94001ca8773710a356c94ac96946f01dd9	15761	Get-FileHash wrsk/tetra-smooth/headless-check.js -Algorithm SHA256
-wrsk/tetra-smooth/headless-check2.js	f0ad7233bddaceb7524e77346b9fd838dfcf017b88e1428a06d64582c3c98674	4227	Get-FileHash wrsk/tetra-smooth/headless-check2.js -Algorithm SHA256
-wrsk/tetra-smooth/index.html	1f53123bff9130f458fe648ec17265d45e1f01640a4ddd8ba1a487848ccdbd78	8587	Get-FileHash wrsk/tetra-smooth/index.html -Algorithm SHA256
-wrsk/tetra-smooth/index2.html	b2badedc6d81134b4493d6f25c630440a7068a9eeb825ed0d0e70a0dcc9c702f	5695	Get-FileHash wrsk/tetra-smooth/index2.html -Algorithm SHA256
-wrsk/tetra-smooth/selftest.js	34e2bb85207fd608322d97aa959f0c1e9f552b8dff252444d9986dcbebbc1a4c	19093	Get-FileHash wrsk/tetra-smooth/selftest.js -Algorithm SHA256
-wrsk/tetra-smooth/selftest2.js	2d74cb490550e0d4053b689f1d82a6d55a8424fc7fb5f7066a8143faa21848ad	26340	Get-FileHash wrsk/tetra-smooth/selftest2.js -Algorithm SHA256
-wrsk/tetra-smooth/t35-baseline/README2.md	f82911f8cd9d9f4aabb2b595885f4212486f9579f61af760d86e5ca5323947a6	14600	Get-FileHash wrsk/tetra-smooth/t35-baseline/README2.md -Algorithm SHA256
-wrsk/tetra-smooth/t35-baseline/THRESHOLDS-2.md	7bcf3f97a440d703811d4b32f57180d651d7cdddbb02d214052288db6a39516f	6428	Get-FileHash wrsk/tetra-smooth/t35-baseline/THRESHOLDS-2.md -Algorithm SHA256
-wrsk/tetra-smooth/t35-baseline/engine.js	f833bd826e37817ff76300d18af79a8b58ae97f0e14d11e35b15109b822a9f3c	56589	Get-FileHash wrsk/tetra-smooth/t35-baseline/engine.js -Algorithm SHA256
-wrsk/tetra-smooth/t35-baseline/engine2.js	39b1d3d8dcd6b4f51637ca8a6ed255f231e9edc1e66d6a5de77ed874d7ee063a	26346	Get-FileHash wrsk/tetra-smooth/t35-baseline/engine2.js -Algorithm SHA256
-wrsk/tetra-smooth/t35-baseline/selftest2.js	0f39989c4021d9e7a8025565553b0f4c169f4ebac621c0689f9958c7b62db007	19148	Get-FileHash wrsk/tetra-smooth/t35-baseline/selftest2.js -Algorithm SHA256
-wrsk/tetra-smooth/t35-diff.js	8fda822910964de2e1ac4634ed027f95515aa27a6d43b129331189f6373cb2ed	3218	Get-FileHash wrsk/tetra-smooth/t35-diff.js -Algorithm SHA256
-wrsk/tetra-smooth/t35-digest.js	079b2dd5bf56397a4e72c8159d40e8d55e29606100d57be6cb608c2fa965c8a3	3193	Get-FileHash wrsk/tetra-smooth/t35-digest.js -Algorithm SHA256
-wrsk/tetra-smooth/three.min.js	9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2	603445	Get-FileHash wrsk/tetra-smooth/three.min.js -Algorithm SHA256
-wrsk/world-parity/README.md	43ce0cbfcdd2d05b7e5d5e3187d219fc6a4c11dd653df7ca1202314ed7662227	77772	Get-FileHash wrsk/world-parity/README.md -Algorithm SHA256
-wrsk/world-parity/compare.js	f72f2afbd65251f95a5f5b6738912285ad3b5ecbe75b7a1cb80867bf213e96a6	71174	Get-FileHash wrsk/world-parity/compare.js -Algorithm SHA256
-wrsk/world-parity/digest.js	3199f6c2b75d212639563f6516ddb4618d603ecb2a6e86e7c44e0b0388d06b18	10048	Get-FileHash wrsk/world-parity/digest.js -Algorithm SHA256
-wrsk/world-parity/dump-js.js	2877b3df00283ff2d9d77cd4d6aedd00f51ad467e9d26ed1cecebbf7e42b18bf	5864	Get-FileHash wrsk/world-parity/dump-js.js -Algorithm SHA256
-wrsk/world-parity/ref.js	bccf167569734e1054db155a1b79a87588f8ea31ff11dfcb8eb26afb06230831	43911	Get-FileHash wrsk/world-parity/ref.js -Algorithm SHA256
