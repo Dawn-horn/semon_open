@@ -59,3 +59,4 @@ CANARY-*.md
 !.github/**
 .dsh/
 wrsk/
+AGENTS.md
