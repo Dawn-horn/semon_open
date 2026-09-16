@@ -49,6 +49,11 @@ pub mod surface_nets;
 /// 负 = 空气）＋ 手写 **3D Perlin** `fBm` 噪声（`NoiseDensity`：频率 ∕ 振幅 ∕ octaves 可配 ∕ 零外部 crate）
 /// ＋ 桥接 `sample_to_array`（行主序 ⇒ 直接传 `surface_nets::extract`）。★ 纯 Rust ∕ 零 bevy 依赖。
 pub mod density;
+/// ★ `chunk`（波次 13 续做新队 `t22`；② Bevy 移植主体 ③）—— **分块系统**（`ChunkCoord` ∕
+/// `CHUNK_DIMS = [32,32,32]` ∕ `extract_chunk(_lod)` ∕ `Lod` 3 级）。★ **共享面设计**：采样维度 =
+/// `CHUNK_DIMS + 2` ⇒ 相邻块共享面密度**逐位相同** ⇒ Surface Nets 提取面一致 ⇒ 无缝；
+/// 四边形按「4 cell 全在采样范围」所有权规则恰被一块发出 ⇒ 无裂缝 ∕ 无重复。★ 纯 Rust ∕ 零 bevy 依赖。
+pub mod chunk;
 /// ★ `plugin`（波次 13 续做新队 `t16`；② Bevy 移植 · B2）—— 渲染插件**骨架**（★ 纯工程结构）：
 /// `RenderPlugin` 的 `build()` 目前只做空注册（`app.add_systems(Update, ())` 空集 ⇒ 零运行时影响），
 /// `M1`~`M5` 的 `System` 由后续单（B3+）逐里程碑填入。★ 本件**只在 `client` feature 下编译**
