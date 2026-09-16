@@ -177,7 +177,7 @@
 #   wrsk/terrain-lab/_acceptance-latest.txt   # ext-not-in-whitelist: .txt
 #   wrsk/terrain-lab/_final-snapshot.txt   # ext-not-in-whitelist: .txt
 [ENTRIES]
-# 计数对象 = 纳入基线的**文件路径条数**；本基线共 249 条
+# 计数对象 = 纳入基线的**文件路径条数**；本基线共 250 条
 AGENTS.md	a5ba04f1890233b9f3d1a413ae2058051933c5b8c458b7d53c8383679abf314c	31566	Get-FileHash AGENTS.md -Algorithm SHA256
 docs/AGENTS.md	3f31877ec01ae22fcd3373cb1c633f8a678fdfab59daad15cdc5983f33b3ad8e	30051	Get-FileHash docs/AGENTS.md -Algorithm SHA256
 docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md	f67f20a71b3ebb7acfdc781cf835628e34bdc557482a86a3164f9ee7cc0b46d9	11915	Get-FileHash docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md -Algorithm SHA256
@@ -363,11 +363,12 @@ okf/技术债/T-37-V7多视角自动回放缺失.md	1f5bfb29a831ed543e0ac23cb369
 okf/技术债/index.md	8c6355c912c1f396516a7066ef60bedfc2e3cbeb5835553a752228074bd49f5c	11036	Get-FileHash okf/技术债/index.md -Algorithm SHA256
 okf/技术债/log.md	852a7283f24bd5e63109e8d30020a8fdb724e7872b305a7e9b3e267f9202ff2f	66822	Get-FileHash okf/技术债/log.md -Algorithm SHA256
 okf/技术债/台账.md	61c864448f8b0774d18cb741ef389b8b27b2d3a6f0d12bda40c60f652d9cb47d	121886	Get-FileHash okf/技术债/台账.md -Algorithm SHA256
+src/render/density.rs	70e1e127416f1195387c184ddb8e76fa14b3f4011d29664169e893905c6f6039	11310	Get-FileHash src/render/density.rs -Algorithm SHA256
 src/render/m1.rs	3dd4e0ab006d5b8cbe9c5766c22fd0dada4856a8d89966861c78e73882b7d714	78427	Get-FileHash src/render/m1.rs -Algorithm SHA256
 src/render/m2.rs	e6547cd2c8e5e558e7975bc32181327c2bd2f46bbec85b3b1a58d63f499c5a29	18951	Get-FileHash src/render/m2.rs -Algorithm SHA256
 src/render/m3.rs	b66ed251c369cf1085e5f7ce83d89810bde001b6e4c1b6eda6d1dcbefb63ce9d	27748	Get-FileHash src/render/m3.rs -Algorithm SHA256
 src/render/m5.rs	44bba0544fcfc10fefddf40b63f27fc4d676312d8e641a8dc08c754ce45ce5ff	20751	Get-FileHash src/render/m5.rs -Algorithm SHA256
-src/render/mod.rs	c0d2e01e55f3cda3793f5dbd600d3a9fac73dc3ab885c9ef83bf3177d9a9df8e	4689	Get-FileHash src/render/mod.rs -Algorithm SHA256
+src/render/mod.rs	144d752a46247dc94ef4b5ef28ff659842a758225cdcf22ddc6a612adca6e519	5106	Get-FileHash src/render/mod.rs -Algorithm SHA256
 src/render/plugin.rs	07499f7fe74bcfe9bbd8ba537a905a22f3ed7fd20df2bdee7f89a61925817a0e	2105	Get-FileHash src/render/plugin.rs -Algorithm SHA256
 src/render/surface_nets.rs	32060f23efe3d9e09ccbd30a511a04cf30553f292e48aa7cd6cdb1fb2cf7ae03	14162	Get-FileHash src/render/surface_nets.rs -Algorithm SHA256
 wrsk/terrain-lab/README.md	734c47c36ae22dfb3f3d07da4a6e0a897239a73f6af38fd6ca3e01ef543d6787	8962	Get-FileHash wrsk/terrain-lab/README.md -Algorithm SHA256

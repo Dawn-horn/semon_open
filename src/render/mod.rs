@@ -45,6 +45,10 @@ pub mod m5;
 /// 天然流形 ⇒ 非流形边 = `0`）。★ **纯 Rust ∕ 零 `bevy` 依赖**（独立可测试：`rustc --test` 直跑 5/5；
 /// `cargo test --lib render::surface_nets`）。★ **不含** `App` ∕ `ECS` ∕ `Mesh`（那些在调用侧）。
 pub mod surface_nets;
+/// ★ `density`（波次 13 续做新队 `t21`；② Bevy 移植主体 ②）—— **密度场接口**（`SDF` 约定：正 = 固体 ∕
+/// 负 = 空气）＋ 手写 **3D Perlin** `fBm` 噪声（`NoiseDensity`：频率 ∕ 振幅 ∕ octaves 可配 ∕ 零外部 crate）
+/// ＋ 桥接 `sample_to_array`（行主序 ⇒ 直接传 `surface_nets::extract`）。★ 纯 Rust ∕ 零 bevy 依赖。
+pub mod density;
 /// ★ `plugin`（波次 13 续做新队 `t16`；② Bevy 移植 · B2）—— 渲染插件**骨架**（★ 纯工程结构）：
 /// `RenderPlugin` 的 `build()` 目前只做空注册（`app.add_systems(Update, ())` 空集 ⇒ 零运行时影响），
 /// `M1`~`M5` 的 `System` 由后续单（B3+）逐里程碑填入。★ 本件**只在 `client` feature 下编译**

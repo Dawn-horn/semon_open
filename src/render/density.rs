@@ -1,0 +1,272 @@
+//! 密度场接口（② Bevy 移植主体 ②；波次 13 续做新队 `t21`；★ **纯 Rust ∕ 零外部 crate**）。
+//!
+//! ★ **边界（机器可检）**：本件**零外部 crate**（手写 3D Perlin 噪声 ⇒ 与 `surface_nets.rs` 同体例
+//!   零依赖）∪ **不含** Bevy `ECS` ∕ `Mesh` ∕ `App` ⇒ 可独立编译 ∕ 测试。
+//! ★ **符号约定（SDF）**：`sample` **正值 = 固体** ∕ **负值 = 空气** —— 与
+//!   `surface_nets::extract` 的「正 ∕ 非正」零交叉判定直接衔接。
+//! ★ **桥接口径（`P-19`）**：`sample_to_array` 的元素顺序 = **`i` 外层 ∕ `j` 中层 ∕ `k` 最内层**
+//!   （= `surface_nets::索引` 的 `i * ny * nz + j * nz + k` 行主序）⇒ 输出可**直接**传
+//!   `surface_nets::extract`（两件共同构成「噪声 → 网格」通路；顺序错位 = 静默换轴，禁）。
+
+use crate::render::surface_nets::{self, SurfaceNetsResult};
+
+/// 密度场接口（`SDF` 约定：**正值 = 固体 ∕ 负值 = 空气**）。
+pub trait DensityField {
+    /// 在世界坐标 `pos` 处采样密度。
+    fn sample(&self, pos: [f32; 3]) -> f32;
+}
+
+/// 手写 **3D Perlin 噪声**（经典梯度噪声；`256` 排列表 ＋ `12` 梯度 ∕ `fade` 插值；
+/// 零外部 crate；输出范围约 `[-1, 1]`；同 `seed` ⇒ **确定性**逐位可复现）。
+pub struct Perlin {
+    perm: [u8; 512],
+}
+
+impl Perlin {
+    /// 由 `seed` 构建（`SplitMix64` 驱动的 Fisher–Yates 洗牌 ⇒ 同 `seed` 同排列）。
+    pub fn new(seed: u64) -> Self {
+        let mut p = [0u8; 256];
+        for (i, v) in p.iter_mut().enumerate() {
+            *v = i as u8;
+        }
+        let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut next = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        for i in (1..256).rev() {
+            let j = (next() % (i as u64 + 1)) as usize;
+            p.swap(i, j);
+        }
+        let mut perm = [0u8; 512];
+        for (i, v) in perm.iter_mut().enumerate() {
+            *v = p[i & 255];
+        }
+        Perlin { perm }
+    }
+
+    /// Perlin 梯度选择（`hash & 15` ⇒ 12 梯向；经典实现）。
+    fn grad(hash: u8, x: f32, y: f32, z: f32) -> f32 {
+        let h = hash & 15;
+        let u = if h < 8 { x } else { y };
+        let v = if h < 4 { y } else if h == 12 || h == 14 { x } else { z };
+        (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+    }
+
+    /// 3D Perlin 噪声（约 `[-1, 1]`）。
+    pub fn noise3(&self, x: f32, y: f32, z: f32) -> f32 {
+        let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        let lerp = |t: f32, a: f32, b: f32| a + t * (b - a);
+        let xi = x.floor() as i32 & 255;
+        let yi = y.floor() as i32 & 255;
+        let zi = z.floor() as i32 & 255;
+        let xf = x - x.floor();
+        let yf = y - y.floor();
+        let zf = z - z.floor();
+        let u = fade(xf);
+        let v = fade(yf);
+        let w = fade(zf);
+        let g = |ox: usize, oy: usize, oz: usize, dx: f32, dy: f32, dz: f32| -> f32 {
+            let h = self.perm[self.perm[self.perm[(xi + ox as i32) as usize] as usize + (yi + oy as i32) as usize] as usize + (zi + oz as i32) as usize];
+            Self::grad(h, dx, dy, dz)
+        };
+        let n000 = g(0, 0, 0, xf, yf, zf);
+        let n100 = g(1, 0, 0, xf - 1.0, yf, zf);
+        let n010 = g(0, 1, 0, xf, yf - 1.0, zf);
+        let n110 = g(1, 1, 0, xf - 1.0, yf - 1.0, zf);
+        let n001 = g(0, 0, 1, xf, yf, zf - 1.0);
+        let n101 = g(1, 0, 1, xf - 1.0, yf, zf - 1.0);
+        let n011 = g(0, 1, 1, xf, yf - 1.0, zf - 1.0);
+        let n111 = g(1, 1, 1, xf - 1.0, yf - 1.0, zf - 1.0);
+        lerp(
+            w,
+            lerp(v, lerp(u, n000, n100), lerp(u, n010, n110)),
+            lerp(v, lerp(u, n001, n101), lerp(u, n011, n111)),
+        )
+    }
+}
+
+/// 噪声密度场（`Perlin` `fBm`：多倍频叠加；可配 **频率 ∕ 振幅 ∕ octaves** ∕ 持续度 ∕ 倍频间隔 ∕ 偏置 ∕ 种子）。
+///
+/// ★ `sample = bias + amplitude * fbm(pos * frequency)`；`fbm` 已按总振幅归一（约 `[-1, 1]`）。
+pub struct NoiseDensity {
+    /// 基频（世界坐标 × frequency 进噪声）。
+    pub frequency: f32,
+    /// 总振幅。
+    pub amplitude: f32,
+    /// 倍频数（≥ 1）。
+    pub octaves: u32,
+    /// 持续度（每倍频振幅 × persistence）。
+    pub persistence: f32,
+    /// 倍频间隔（每倍频频率 × lacunarity）。
+    pub lacunarity: f32,
+    /// 密度偏置（平移零面；例如负值 ⇒ 地表下移）。
+    pub bias: f32,
+    /// 噪声种子（同种子 ⇒ 确定性）。
+    pub seed: u64,
+}
+
+impl NoiseDensity {
+    /// 便捷构造（缺省：`persistence = 0.5` ∕ `lacunarity = 2.0`）。
+    pub fn new(frequency: f32, amplitude: f32, octaves: u32, bias: f32, seed: u64) -> Self {
+        NoiseDensity { frequency, amplitude, octaves, persistence: 0.5, lacunarity: 2.0, bias, seed }
+    }
+}
+
+impl DensityField for NoiseDensity {
+    fn sample(&self, pos: [f32; 3]) -> f32 {
+        let perlin = Perlin::new(self.seed);
+        let mut amp = 1.0f32;
+        let mut freq = self.frequency;
+        let mut 总 = 0.0f32;
+        let mut 总幅 = 0.0f32;
+        for _ in 0..self.octaves.max(1) {
+            总 += amp * perlin.noise3(pos[0] * freq, pos[1] * freq, pos[2] * freq);
+            总幅 += amp;
+            amp *= self.persistence;
+            freq *= self.lacunarity;
+        }
+        self.bias + self.amplitude * (总 / 总幅)
+    }
+}
+
+/// 桥接：把密度场采样成 `surface_nets::extract` 可直接消费的数组。
+///
+/// ★ **顺序口径（`P-19`）**：输出[k] 的 `k = (i * dims[1] + j) * dims[2] + k_idx`
+/// （`i` 外层 ∕ `j` 中层 ∕ `k_idx` 最内层）＝ `surface_nets::索引` 的行主序 ⇒ **零错位直传**。
+/// ★ 采样点 = 体素中心：`pos = origin + [i, j, k_idx] * voxel_size`。
+pub fn sample_to_array(
+    field: &dyn DensityField,
+    origin: [f32; 3],
+    dims: [usize; 3],
+    voxel_size: f32,
+) -> Vec<f32> {
+    let [nx, ny, nz] = dims;
+    let mut out = Vec::with_capacity(nx * ny * nz);
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                let pos = [
+                    origin[0] + i as f32 * voxel_size,
+                    origin[1] + j as f32 * voxel_size,
+                    origin[2] + k as f32 * voxel_size,
+                ];
+                out.push(field.sample(pos));
+            }
+        }
+    }
+    out
+}
+
+/// 桥接 ＋ 提取一步到位（便捷封装；等价于 `surface_nets::extract(&sample_to_array(..), ..)`）。
+pub fn sample_and_extract(
+    field: &dyn DensityField,
+    origin: [f32; 3],
+    dims: [usize; 3],
+    voxel_size: f32,
+) -> SurfaceNetsResult {
+    surface_nets::extract(&sample_to_array(field, origin, dims, voxel_size), dims, origin, voxel_size)
+}
+
+// ═════════════════════ 测试（派单 A3：≥ 3 个） ═════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 恒零场（测试辅助）。
+    struct 恒零;
+    impl DensityField for 恒零 {
+        fn sample(&self, _pos: [f32; 3]) -> f32 {
+            0.0
+        }
+    }
+
+    /// 平面场（测试辅助）：`sample = pos.y - 5.0` ⇒ `y = 5` 处切换（`≤ 5` 固体 ∕ `> 5` 空气）。
+    struct 平面场;
+    impl DensityField for 平面场 {
+        fn sample(&self, pos: [f32; 3]) -> f32 {
+            pos[1] - 5.0
+        }
+    }
+
+    /// ① 恒零密度场 ⇒ `extract` 返回空（无正角 ⇒ 无零交叉）。
+    #[test]
+    fn 恒零场_提取空() {
+        let r = sample_and_extract(&恒零, [0.0; 3], [8, 8, 8], 1.0);
+        assert!(r.vertices.is_empty(), "恒零场应无顶点：{}", r.vertices.len());
+        assert!(r.indices.is_empty(), "恒零场应无索引：{}", r.indices.len());
+    }
+
+    /// ② 平面密度场（`sample = pos.y - 5.0`）⇒ 提取出**近似水平面**：
+    ///    全部顶点的 `y` 坐标一致（＝ 零交边中点 `5.5`，容差 `1e-5`）。
+    #[test]
+    fn 平面场_水平面() {
+        let r = sample_and_extract(&平面场, [0.0, 0.0, 0.0], [8, 8, 8], 1.0);
+        assert!(!r.vertices.is_empty(), "平面场应有顶点：{}", r.vertices.len());
+        assert!(!r.indices.is_empty(), "平面场应有面");
+        for (n, v) in r.vertices.iter().enumerate() {
+            assert!(
+                (v[1] - 5.5).abs() < 1e-5,
+                "顶点 {n} 的 y = {} ≠ 5.5（水平面被破坏）",
+                v[1]
+            );
+        }
+    }
+
+    /// ③ `NoiseDensity` ⇒ 提取非空 ∕ 顶点数 > 0 ∕ 索引数是 3 的倍数。
+    #[test]
+    fn 噪声场_提取非空() {
+        let field = NoiseDensity::new(0.15, 3.0, 3, 0.0, 42);
+        let r = sample_and_extract(&field, [-8.0; 3], [16, 16, 16], 1.0);
+        assert!(r.vertices.len() > 0, "噪声场应有顶点：{}", r.vertices.len());
+        assert_eq!(r.indices.len() % 3, 0, "索引数必须是 3 的倍数");
+    }
+
+    /// ④ `NoiseDensity` 确定性 ∕ 种子判别力（`P-24` 对照臂）：同 `seed` 两次采样**逐位相同**；
+    ///    不同 `seed` ⇒ 至少在多数采样点不同。
+    #[test]
+    fn 噪声_确定性_与种子判别力() {
+        let a = NoiseDensity::new(0.2, 1.0, 2, 0.0, 7);
+        let b = NoiseDensity::new(0.2, 1.0, 2, 0.0, 7);
+        let c = NoiseDensity::new(0.2, 1.0, 2, 0.0, 8);
+        let mut 不同点 = 0;
+        for i in 0..16 {
+            for j in 0..4 {
+                let pos = [i as f32, j as f32, (i * j) as f32];
+                let (va, vb, vc) = (a.sample(pos), b.sample(pos), c.sample(pos));
+                assert_eq!(va.to_bits(), vb.to_bits(), "同 seed 必须逐位确定（pos = {pos:?}）");
+                if va.to_bits() != vc.to_bits() {
+                    不同点 += 1;
+                }
+            }
+        }
+        assert!(不同点 > 0, "不同 seed 应产生不同噪声（判别力）");
+    }
+
+    /// ⑤ 桥接顺序口径（`P-19`）：`sample_to_array[k]` 必须等于
+    ///    `field.sample(origin + [k / (ny*nz), (k / nz) % ny, k % nz] * voxel_size)`（行主序核对）。
+    #[test]
+    fn 桥接_顺序口径_行主序() {
+        let field = NoiseDensity::new(0.3, 1.0, 1, 0.5, 3);
+        let dims = [3usize, 4, 5];
+        let arr = sample_to_array(&field, [1.0, 2.0, 3.0], dims, 0.5);
+        assert_eq!(arr.len(), 3 * 4 * 5, "长度 = dims 乘积");
+        for i in 0..dims[0] {
+            for j in 0..dims[1] {
+                for k in 0..dims[2] {
+                    let klin = (i * dims[1] + j) * dims[2] + k;
+                    let pos = [1.0 + i as f32 * 0.5, 2.0 + j as f32 * 0.5, 3.0 + k as f32 * 0.5];
+                    assert_eq!(
+                        arr[klin].to_bits(),
+                        field.sample(pos).to_bits(),
+                        "顺序错位 @ ({i},{j},{k}) ⇒ 线性索引 {klin}"
+                    );
+                }
+            }
+        }
+    }
+}
