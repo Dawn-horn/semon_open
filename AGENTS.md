@@ -1,1 +1,0 @@
-C:/Users/Administrator/Game/test/semon-n/.dsh/AGENTS.md
