@@ -106,10 +106,13 @@ pub fn extract(density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: 
                 }
                 let ci = (cx * cell_dims[1] + cy) * cell_dims[2] + cz;
                 cell_vertex[ci] = result.vertices.len() as u32;
+                // ★ `t23` 修复（`F-SN-1`）：`和` 已是**世界坐标**零交边中点之和 ⇒ 顶点 = `和/交边数`
+                //   （旧实现此处多加一次 `origin` ⇒ `origin ≠ 0` 时顶点整体偏移 `+origin`，实测见
+                //   `.w13-chunk-preimage/读数件.md`；修正前该缺陷在 `origin = [0,0,0]` 测试下不可见）。
                 result.vertices.push([
-                    origin[0] + 和[0] / 交边数 as f32,
-                    origin[1] + 和[1] / 交边数 as f32,
-                    origin[2] + 和[2] / 交边数 as f32,
+                    和[0] / 交边数 as f32,
+                    和[1] / 交边数 as f32,
+                    和[2] / 交边数 as f32,
                 ]);
             }
         }
@@ -246,6 +249,43 @@ mod tests {
         let r = extract(&density, [3, 3, 3], [0.0; 3], 1.0);
         assert!(r.vertices.is_empty());
         assert!(r.indices.is_empty());
+    }
+
+    /// ⑥ 回归测试（`t23` ∕ `F-SN-1`）：`origin ≠ [0,0,0]` ⇒ 全部顶点落在
+    ///    `[origin, origin + dims × voxel_size]` 盒内（旧实现顶点 = `2·origin + …` ⇒ 此测试**必红**）。
+    #[test]
+    fn 非零原点_顶点在盒内() {
+        let dims = [4usize; 3];
+        let origin = [8.0f32, 0.0, 0.0];
+        let voxel_size = 1.0f32;
+        let mut density = Vec::with_capacity(64);
+        for i in 0..4 {
+            for j in 0..4 {
+                for k in 0..4 {
+                    let d = 2.0f32
+                        - (i as f32 - 1.5).abs()
+                        - (j as f32 - 1.5).abs()
+                        - (k as f32 - 1.5).abs();
+                    density.push(d);
+                }
+            }
+        }
+        let r = extract(&density, dims, origin, voxel_size);
+        assert!(!r.vertices.is_empty());
+        let 上界 = [
+            origin[0] + dims[0] as f32 * voxel_size,
+            origin[1] + dims[1] as f32 * voxel_size,
+            origin[2] + dims[2] as f32 * voxel_size,
+        ];
+        for (n, v) in r.vertices.iter().enumerate() {
+            for m in 0..3 {
+                assert!(
+                    v[m] >= origin[m] && v[m] <= 上界[m],
+                    "顶点 {n} 分量 {m} = {} 超出盒 [{}, {}]（origin 双加 ⇒ 必然超上界）",
+                    v[m], origin[m], 上界[m]
+                );
+            }
+        }
     }
 
     /// ⑤ 对照臂（`P-24`：判别力）＋ **定向翻转不变量**——翻转全部密度符号：
