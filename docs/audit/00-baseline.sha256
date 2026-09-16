@@ -177,7 +177,7 @@
 #   wrsk/terrain-lab/_acceptance-latest.txt   # ext-not-in-whitelist: .txt
 #   wrsk/terrain-lab/_final-snapshot.txt   # ext-not-in-whitelist: .txt
 [ENTRIES]
-# 计数对象 = 纳入基线的**文件路径条数**；本基线共 248 条
+# 计数对象 = 纳入基线的**文件路径条数**；本基线共 249 条
 AGENTS.md	a5ba04f1890233b9f3d1a413ae2058051933c5b8c458b7d53c8383679abf314c	31566	Get-FileHash AGENTS.md -Algorithm SHA256
 docs/AGENTS.md	3f31877ec01ae22fcd3373cb1c633f8a678fdfab59daad15cdc5983f33b3ad8e	30051	Get-FileHash docs/AGENTS.md -Algorithm SHA256
 docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md	f67f20a71b3ebb7acfdc781cf835628e34bdc557482a86a3164f9ee7cc0b46d9	11915	Get-FileHash docs/architecture/判据与判定面-现场实录（AGENTS§3原全文）.md -Algorithm SHA256
@@ -367,8 +367,9 @@ src/render/m1.rs	3dd4e0ab006d5b8cbe9c5766c22fd0dada4856a8d89966861c78e73882b7d71
 src/render/m2.rs	e6547cd2c8e5e558e7975bc32181327c2bd2f46bbec85b3b1a58d63f499c5a29	18951	Get-FileHash src/render/m2.rs -Algorithm SHA256
 src/render/m3.rs	b66ed251c369cf1085e5f7ce83d89810bde001b6e4c1b6eda6d1dcbefb63ce9d	27748	Get-FileHash src/render/m3.rs -Algorithm SHA256
 src/render/m5.rs	44bba0544fcfc10fefddf40b63f27fc4d676312d8e641a8dc08c754ce45ce5ff	20751	Get-FileHash src/render/m5.rs -Algorithm SHA256
-src/render/mod.rs	3353e328a9a52ef8bf06919b255bfcd512b6270e96787979f7702847f2818ac8	4160	Get-FileHash src/render/mod.rs -Algorithm SHA256
+src/render/mod.rs	c0d2e01e55f3cda3793f5dbd600d3a9fac73dc3ab885c9ef83bf3177d9a9df8e	4689	Get-FileHash src/render/mod.rs -Algorithm SHA256
 src/render/plugin.rs	07499f7fe74bcfe9bbd8ba537a905a22f3ed7fd20df2bdee7f89a61925817a0e	2105	Get-FileHash src/render/plugin.rs -Algorithm SHA256
+src/render/surface_nets.rs	32060f23efe3d9e09ccbd30a511a04cf30553f292e48aa7cd6cdb1fb2cf7ae03	14162	Get-FileHash src/render/surface_nets.rs -Algorithm SHA256
 wrsk/terrain-lab/README.md	734c47c36ae22dfb3f3d07da4a6e0a897239a73f6af38fd6ca3e01ef543d6787	8962	Get-FileHash wrsk/terrain-lab/README.md -Algorithm SHA256
 wrsk/terrain-lab/_recompute-by-domstub.js	2b80221cc88789bf4b1800d6e1f73d29cf0db79b734ef49eb4f80a75e0298915	13243	Get-FileHash wrsk/terrain-lab/_recompute-by-domstub.js -Algorithm SHA256
 wrsk/terrain-lab/app.js	1249899bed3e60488c663ffe092ea9819072ac99ca32100fa18a4e3b8c5076c2	108626	Get-FileHash wrsk/terrain-lab/app.js -Algorithm SHA256

@@ -40,6 +40,11 @@ pub mod m3;
 /// 窗口 ∕ `exit()` —— 那些**留在**探针（判据面 `§11.5` 位置控制）。
 #[allow(non_snake_case, non_upper_case_globals)]
 pub mod m5;
+/// ★ `surface_nets`（波次 13 续做新队 `t18`；② Bevy 移植主体 ①）—— **Surface Nets 核心算法**
+/// （体素密度场 → 流形网格：每 `cell` 一顶点 ∕ 零交边中点平均 ∕ 逐零交边连四边形 ∕ 三角化；
+/// 天然流形 ⇒ 非流形边 = `0`）。★ **纯 Rust ∕ 零 `bevy` 依赖**（独立可测试：`rustc --test` 直跑 5/5；
+/// `cargo test --lib render::surface_nets`）。★ **不含** `App` ∕ `ECS` ∕ `Mesh`（那些在调用侧）。
+pub mod surface_nets;
 /// ★ `plugin`（波次 13 续做新队 `t16`；② Bevy 移植 · B2）—— 渲染插件**骨架**（★ 纯工程结构）：
 /// `RenderPlugin` 的 `build()` 目前只做空注册（`app.add_systems(Update, ())` 空集 ⇒ 零运行时影响），
 /// `M1`~`M5` 的 `System` 由后续单（B3+）逐里程碑填入。★ 本件**只在 `client` feature 下编译**
