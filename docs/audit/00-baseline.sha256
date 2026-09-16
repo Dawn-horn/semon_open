@@ -370,7 +370,7 @@ src/render/m2.rs	e6547cd2c8e5e558e7975bc32181327c2bd2f46bbec85b3b1a58d63f499c5a2
 src/render/m3.rs	b66ed251c369cf1085e5f7ce83d89810bde001b6e4c1b6eda6d1dcbefb63ce9d	27748	Get-FileHash src/render/m3.rs -Algorithm SHA256
 src/render/m5.rs	44bba0544fcfc10fefddf40b63f27fc4d676312d8e641a8dc08c754ce45ce5ff	20751	Get-FileHash src/render/m5.rs -Algorithm SHA256
 src/render/mod.rs	0899e030858087464c6d10f5eb30b14be84c04f26b9a529e258da7c326038da9	5619	Get-FileHash src/render/mod.rs -Algorithm SHA256
-src/render/plugin.rs	07499f7fe74bcfe9bbd8ba537a905a22f3ed7fd20df2bdee7f89a61925817a0e	2105	Get-FileHash src/render/plugin.rs -Algorithm SHA256
+src/render/plugin.rs	f13708053e3228e076ee5f1b246c156040321d95074a4c815142da7773b535ee	6968	Get-FileHash src/render/plugin.rs -Algorithm SHA256
 src/render/surface_nets.rs	d0c791b03224c5a9232ad02dcf18d1cd1881a3fd63f085a3b119e3cad2c87755	15947	Get-FileHash src/render/surface_nets.rs -Algorithm SHA256
 wrsk/terrain-lab/README.md	734c47c36ae22dfb3f3d07da4a6e0a897239a73f6af38fd6ca3e01ef543d6787	8962	Get-FileHash wrsk/terrain-lab/README.md -Algorithm SHA256
 wrsk/terrain-lab/_recompute-by-domstub.js	2b80221cc88789bf4b1800d6e1f73d29cf0db79b734ef49eb4f80a75e0298915	13243	Get-FileHash wrsk/terrain-lab/_recompute-by-domstub.js -Algorithm SHA256
