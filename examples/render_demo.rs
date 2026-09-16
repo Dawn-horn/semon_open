@@ -15,7 +15,8 @@
 //! 累计卸载 ⇒ 「新块持续出现 ∕ 旧块消失」的机器证据。
 //! ★ **只调用不改**：`surface_nets` ∕ `density` ∕ `plugin` 均按现役契约（本单 `outOfScope`）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use bevy::app::AppExit;
@@ -51,6 +52,115 @@ const 飞行秒: f32 = 8.0;
 const 加载兜底秒: u64 = 25;
 const 截图A路径: &str = ".dsh/work/p3/screenshot-stream-a.png";
 const 截图B路径: &str = ".dsh/work/p3/screenshot-stream-b.png";
+/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t8` A2 ∕ A5）。
+const 帧缓冲容量: usize = 1000;
+const 性能报告路径: &str = ".dsh/work/p4/性能报告.txt";
+
+/// 单帧记录（`t8` A1 ∕ A3）：帧时间 ＋ 本帧块流操作计数 ＋ 阶段标记。
+#[derive(Clone, Copy, Debug)]
+struct 帧记录 {
+    /// 本帧时长（`Time::delta_secs_f64` × 1000 = ms）。
+    帧时间ms: f64,
+    /// 本帧新入队提取任务数。
+    入队: u32,
+    /// 本帧完成提取的块数（含空结果）。
+    完成: u32,
+    /// 本帧生成实体的块数（上传 `Mesh`；空结果不计）。
+    上传: u32,
+    /// 本帧卸载的块数。
+    卸载: u32,
+    /// 阶段标记：`0` = 加载 ∕ `1` = 飞行 ∕ `2` = 收尾。
+    阶段标记: u8,
+}
+
+/// 帧表（`t8` A1）：帧时间环形缓冲（容量 `1000`）＋ 全程向量（百分位判定面）＋ 本帧计数器。
+#[derive(Resource)]
+struct 帧表 {
+    环形: VecDeque<f64>,
+    全部: Vec<帧记录>,
+    本帧入队: u32,
+    本帧完成: u32,
+    本帧上传: u32,
+    本帧卸载: u32,
+}
+
+impl 帧表 {
+    fn 记录(&mut self, 帧时间ms: f64, 阶段标记: u8) {
+        self.环形.push_back(帧时间ms);
+        if self.环形.len() > 帧缓冲容量 {
+            self.环形.pop_front();
+        }
+        self.全部.push(帧记录 {
+            帧时间ms,
+            入队: self.本帧入队,
+            完成: self.本帧完成,
+            上传: self.本帧上传,
+            卸载: self.本帧卸载,
+            阶段标记,
+        });
+        self.本帧入队 = 0;
+        self.本帧完成 = 0;
+        self.本帧上传 = 0;
+        self.本帧卸载 = 0;
+    }
+}
+
+/// 帧时间统计（`t8` A2）：口径见派单 §一 —— `1% low` = 最差 `1%` 帧的帧时间均值
+/// （`FPS = 1000 ∕ 帧时间ms`）∕ `p` 分位 = 升序第 `⌈n·p⌉` 位（最差侧）。
+#[derive(Clone, Copy, Debug)]
+struct 帧统计 {
+    n: usize,
+    平均帧ms: f64,
+    fps: f64,
+    low1ms: f64,
+    low01ms: f64,
+    p99ms: f64,
+    p999ms: f64,
+    最大ms: f64,
+}
+
+/// 对帧记录切片做统计（`帧` 必须非空；调用侧保证）。
+fn 统计帧(帧: &[帧记录]) -> 帧统计 {
+    assert!(!帧.is_empty(), "统计帧：空切片（调用侧必须保证非空）");
+    let mut t: Vec<f64> = 帧.iter().map(|r| r.帧时间ms).collect();
+    t.sort_by(|a, b| a.partial_cmp(b).expect("帧时间无 NaN"));
+    let n = t.len();
+    let 总: f64 = t.iter().sum();
+    let 平均帧ms = 总 / n as f64;
+    let k1 = (((n as f64) * 0.01).ceil() as usize).max(1);
+    let k01 = (((n as f64) * 0.001).ceil() as usize).max(1);
+    let low1ms = t[n - k1..].iter().sum::<f64>() / k1 as f64;
+    let low01ms = t[n - k01..].iter().sum::<f64>() / k01 as f64;
+    let i99 = (((n as f64) * 0.99).ceil() as usize).clamp(1, n) - 1;
+    let i999 = (((n as f64) * 0.999).ceil() as usize).clamp(1, n) - 1;
+    帧统计 {
+        n,
+        平均帧ms,
+        fps: 1000.0 / 平均帧ms,
+        low1ms,
+        low01ms,
+        p99ms: t[i99],
+        p999ms: t[i999],
+        最大ms: t[n - 1],
+    }
+}
+
+/// 统计块 → 报告行（`t8` A2 ∕ A5）。
+fn 统计行(名: &str, s: 帧统计) -> String {
+    format!(
+        "{名}：n={}｜平均帧 {:.2} ms（FPS {:.1}）｜1% low {:.2} ms（FPS {:.1}）｜0.1% low {:.2} ms（FPS {:.1}）｜p99 {:.2} ms｜p99.9 {:.2} ms｜最大 {:.2} ms",
+        s.n,
+        s.平均帧ms,
+        s.fps,
+        s.low1ms,
+        1000.0 / s.low1ms,
+        s.low01ms,
+        1000.0 / s.low01ms,
+        s.p99ms,
+        s.p999ms,
+        s.最大ms
+    )
+}
 
 /// 共享地形材质（`Startup` 期注册）。
 #[derive(Resource)]
@@ -109,10 +219,26 @@ fn main() {
         已存A: false,
         已存B: false,
     });
+    app.insert_resource(帧表 {
+        环形: VecDeque::with_capacity(帧缓冲容量),
+        全部: Vec::new(),
+        本帧入队: 0,
+        本帧完成: 0,
+        本帧上传: 0,
+        本帧卸载: 0,
+    });
     app.add_systems(Startup, 准备材质);
     app.add_systems(
         Update,
-        (首帧校正, 块流调度, 提取收割, 卸载系统, 阶段调度, 自动飞行, 飞行相机, 进度日志, 退出调度),
+        (
+            首帧校正,
+            (块流调度, 提取收割, 卸载系统, 帧表系统).chain(),
+            阶段调度,
+            自动飞行,
+            飞行相机,
+            进度日志,
+            退出调度,
+        ),
     );
     app.run();
 }
@@ -144,7 +270,11 @@ fn 首帧校正(
 }
 
 /// ① 块流调度（A1 ∕ A2）：玩家块 → 立方环缺失块按契曼距离排序 → 分帧入队并行提取。
-fn 块流调度(相机: Query<&Transform, With<Camera3d>>, mut 状态: ResMut<块流状态>) {
+fn 块流调度(
+    相机: Query<&Transform, With<Camera3d>>,
+    mut 状态: ResMut<块流状态>,
+    mut 帧表: ResMut<帧表>,
+) {
     let Ok(tf) = 相机.single() else {
         return;
     };
@@ -166,7 +296,6 @@ fn 块流调度(相机: Query<&Transform, With<Camera3d>>, mut 状态: ResMut<�
     }
     缺失.sort_by_key(|(d, _)| *d);
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-    let mut 新任务数 = 0usize;
     for (_, c) in 缺失.into_iter().take(每帧提取上限) {
         let origin = [
             c.0[0] as f32 * 块尺寸,
@@ -179,9 +308,8 @@ fn 块流调度(相机: Query<&Transform, With<Camera3d>>, mut 状态: ResMut<�
             sample_and_extract(&field, origin, 采样维度, 体素)
         });
         状态.提取中.insert(c, task);
-        新任务数 += 1;
+        帧表.本帧入队 += 1;
     }
-    let _ = 新任务数; // 读数走 进度日志（提取中 ∕ 累计新增）
 }
 
 /// ② 提取收割（A2）：完成任务 → `Mesh`（＋平滑法线）→ `Assets::add` → 实体 ∕ 记账；
@@ -191,6 +319,7 @@ fn 提取收割(
     mut meshes: ResMut<Assets<Mesh>>,
     材质: Option<Res<地形材质>>,
     mut 状态: ResMut<块流状态>,
+    mut 帧表: ResMut<帧表>,
 ) {
     let Some(材质) = 材质 else { return };
     let mut 完成: Vec<ChunkCoord> = Vec::new();
@@ -203,10 +332,12 @@ fn 提取收割(
         let Some(task) = 状态.提取中.remove(&c) else { continue };
         let r = block_on(task);
         状态.累计新增 += 1;
+        帧表.本帧完成 += 1;
         if r.vertices.is_empty() {
             状态.已加载.insert(c, None); // 全空 ∕ 全实块：记账不生成
             continue;
         }
+        帧表.本帧上传 += 1;
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, r.vertices);
         mesh.insert_indices(Indices::U32(r.indices));
@@ -224,6 +355,7 @@ fn 卸载系统(
     mut commands: Commands,
     相机: Query<&Transform, With<Camera3d>>,
     mut 状态: ResMut<块流状态>,
+    mut 帧表: ResMut<帧表>,
 ) {
     let Ok(tf) = 相机.single() else { return };
     let player = 所在块坐标([tf.translation.x, tf.translation.y, tf.translation.z], 块尺寸);
@@ -238,7 +370,18 @@ fn 卸载系统(
             commands.entity(e).despawn();
         }
         状态.累计卸载 += 1;
+        帧表.本帧卸载 += 1;
     }
+}
+
+/// ④ 帧表系统（`t8` A1 ∕ A3）：记录本帧时长 ＋ 块流操作计数（链在三个块流系统之后 ⇒ 计数完整）。
+fn 帧表系统(time: Res<Time>, 流程: Res<流程>, mut 帧表: ResMut<帧表>) {
+    let 标记 = match 流程.阶段 {
+        阶段::加载 => 0u8,
+        阶段::飞行 => 1u8,
+        阶段::收尾 => 2u8,
+    };
+    帧表.记录(time.delta_secs_f64() * 1000.0, 标记);
 }
 
 /// 阶段调度 + 截图触发（A5）：加载稳定 → 截图 A → 飞行 `8s` → 截图 B → 收尾。
@@ -290,9 +433,106 @@ fn 自动飞行(流程: Res<流程>, time: Res<Time>, mut 相机: Query<&mut Tra
     }
 }
 
-/// 退出调度：收尾稳定 `20` 帧后写 `AppExit::Success`。
-fn 退出调度(mut 状态: ResMut<块流状态>, mut 流程: ResMut<流程>, mut exit: MessageWriter<AppExit>) {
+/// 性能报告（`t8` A2 ∕ A3 ∕ A5）：全程 ∕ 最近 1000 帧 ∕ 分阶段 ∕ **提取帧 vs 非提取帧对照** ∕
+/// Top-10 最差帧归因（每帧的块流操作计数 ⇒ 定位卡顿操作）。
+fn 生成报告(帧表: &帧表) -> String {
+    let mut r = String::new();
+    let _ = writeln!(r, "=== Sprint 2 飞行基准报告（t8 · 指标口径见派单 §一）===");
+    if 帧表.全部.is_empty() {
+        let _ = writeln!(r, "（无帧记录）");
+        return r;
+    }
+    let _ = writeln!(r, "[全程] {}", 统计行("全程", 统计帧(&帧表.全部)));
+    let 起点 = 帧表.全部.len().saturating_sub(帧缓冲容量);
+    let 窗口: Vec<帧记录> = 帧表.全部[起点..].to_vec();
+    let _ = writeln!(
+        r,
+        "[最近 {} 帧（环形缓冲）] {}",
+        窗口.len(),
+        统计行("窗口", 统计帧(&窗口))
+    );
+    for (标, 名) in [(0u8, "加载"), (1u8, "飞行"), (2u8, "收尾")] {
+        let 段: Vec<帧记录> = 帧表.全部.iter().copied().filter(|f| f.阶段标记 == 标).collect();
+        if !段.is_empty() {
+            let _ = writeln!(r, "[阶段·{名}] {}", 统计行(名, 统计帧(&段)));
+        }
+    }
+    // A3 关联：提取帧 = 本帧有任何块流操作（入队 ∨ 完成 ∕ 上传 ∨ 卸载）；否则 = 非提取帧。
+    let 提取帧: Vec<帧记录> = 帧表
+        .全部
+        .iter()
+        .copied()
+        .filter(|f| f.入队 > 0 || f.完成 > 0 || f.上传 > 0 || f.卸载 > 0)
+        .collect();
+    let 非提取帧: Vec<帧记录> = 帧表
+        .全部
+        .iter()
+        .copied()
+        .filter(|f| f.入队 == 0 && f.完成 == 0 && f.上传 == 0 && f.卸载 == 0)
+        .collect();
+    if !提取帧.is_empty() {
+        let _ = writeln!(r, "[提取帧] {}", 统计行("提取帧", 统计帧(&提取帧)));
+    }
+    if !非提取帧.is_empty() {
+        let _ = writeln!(r, "[非提取帧] {}", 统计行("非提取帧", 统计帧(&非提取帧)));
+    }
+    if !提取帧.is_empty() && !非提取帧.is_empty() {
+        let 倍数 = 统计帧(&提取帧).平均帧ms / 统计帧(&非提取帧).平均帧ms;
+        let _ = writeln!(
+            r,
+            "[对照] 提取帧均值 ∕ 非提取帧均值 = {:.2}×（>1 ⇒ 块流操作与帧时间正相关）",
+            倍数
+        );
+    }
+    // Top-10 最差帧（归因：看最差帧在做什么块流操作）。
+    let _ = writeln!(r, "[Top-10 最差帧] 帧号 ∕ 帧时间ms ∕ 入队 ∕ 完成 ∕ 上传 ∕ 卸载 ∕ 阶段");
+    let mut 序: Vec<usize> = (0..帧表.全部.len()).collect();
+    序.sort_by(|a, b| {
+        帧表.全部[*b]
+            .帧时间ms
+            .partial_cmp(&帧表.全部[*a].帧时间ms)
+            .expect("帧时间无 NaN")
+    });
+    for (排名, i) in 序.iter().take(10).enumerate() {
+        let f = &帧表.全部[*i];
+        let 名 = match f.阶段标记 {
+            0 => "加载",
+            1 => "飞行",
+            _ => "收尾",
+        };
+        let _ = writeln!(
+            r,
+            "  #{} 帧{} {:.2} ms｜入队 {}｜完成 {}｜上传 {}｜卸载 {}｜{}",
+            排名 + 1,
+            i + 1,
+            f.帧时间ms,
+            f.入队,
+            f.完成,
+            f.上传,
+            f.卸载,
+            名
+        );
+    }
+    r
+}
+
+/// 退出调度：先落性能报告（stdout ∕ `.dsh/work/p4/性能报告.txt`）再写 `AppExit::Success`。
+fn 退出调度(
+    mut 状态: ResMut<块流状态>,
+    mut 流程: ResMut<流程>,
+    帧表: Res<帧表>,
+    mut exit: MessageWriter<AppExit>,
+) {
     if 流程.阶段 == 阶段::收尾 && 流程.帧 - 流程.阶段起帧 >= 20 {
+        let 报告 = 生成报告(&帧表);
+        println!("{报告}");
+        if let Err(e) = std::fs::create_dir_all(".dsh/work/p4")
+            .and_then(|_| std::fs::write(性能报告路径, &报告))
+        {
+            println!("[性能报告] 落盘失败：{e}");
+        } else {
+            println!("[性能报告] 已落盘 → {性能报告路径}");
+        }
         println!(
             "[退出] 累计新增 {} ∕ 累计卸载 {} ∕ 在载 {}",
             状态.累计新增,
@@ -308,6 +548,7 @@ fn 退出调度(mut 状态: ResMut<块流状态>, mut 流程: ResMut<流程>, mu
 fn 进度日志(
     相机: Query<&Transform, With<Camera3d>>,
     状态: Res<块流状态>,
+    帧表: Res<帧表>,
     mut 流程: ResMut<流程>,
 ) {
     if 流程.帧 % 120 != 0 || 流程.帧 == 0 {
@@ -315,9 +556,19 @@ fn 进度日志(
     }
     let Ok(tf) = 相机.single() else { return };
     let player = 所在块坐标([tf.translation.x, tf.translation.y, tf.translation.z], 块尺寸);
+    // 实时 FPS（`t8` A4）= 最近 120 帧（环形缓冲尾部）帧时间均值的倒数；无 Text overlay ⇒ 走 stdout。
+    let 尾: Vec<f64> = 帧表.环形.iter().rev().take(120).copied().collect();
+    let fps = if 尾.is_empty() {
+        0.0
+    } else {
+        1000.0 / (尾.iter().sum::<f64>() / 尾.len() as f64)
+    };
+    let 帧时间 = 帧表.环形.back().copied().unwrap_or(0.0);
     println!(
-        "[块流] 帧 {}｜玩家块 {:?}｜已加载 {}（提取中 {}）｜累计新增 {} ∕ 累计卸载 {}",
+        "[块流] 帧 {}｜FPS {:.1}（帧 {:.2} ms）｜玩家块 {:?}｜已加载 {}（提取中 {}）｜累计新增 {} ∕ 累计卸载 {}",
         流程.帧,
+        fps,
+        帧时间,
         player.0,
         状态.已加载.len(),
         状态.提取中.len(),
