@@ -96,6 +96,31 @@ pub fn extract_chunk(field: &dyn DensityField, coord: ChunkCoord, chunk_size: f3
     extract_chunk_lod(field, coord, Lod::Near, chunk_size)
 }
 
+// ═════════════════════ 无限块流（`t7` · Sprint 2；★ 纯坐标逻辑 ∕ 零 bevy 依赖） ═════════════════════
+
+/// 玩家世界坐标 → 所在块坐标：`floor(pos / chunk_size)`（★ 负坐标语义 = `floor` ⇒
+/// `[-8, 0)` ∈ 块 `-1`，与块原点口径 `coord × chunk_size`（`chunk_origin`）一致；
+/// `trunc` 会把 `-0.1` 归块 `0` ⇒ 错块 ⇒ 对照测试 ⑤ 的判别点）。
+pub fn 所在块坐标(pos: [f32; 3], chunk_size: f32) -> ChunkCoord {
+    ChunkCoord([
+        (pos[0] / chunk_size).floor() as i32,
+        (pos[1] / chunk_size).floor() as i32,
+        (pos[2] / chunk_size).floor() as i32,
+    ])
+}
+
+/// 两块坐标的**契曼距离**（各轴差绝对值的最大值；与立方环加载 `−R..=R` 同口径）。
+pub fn 块距离(a: ChunkCoord, b: ChunkCoord) -> i32 {
+    let d = [a.0[0] - b.0[0], a.0[1] - b.0[1], a.0[2] - b.0[2]];
+    d[0].abs().max(d[1].abs()).max(d[2].abs())
+}
+
+/// 应卸载判定：`块距离 > 半径 + 1` ⇒ 卸载（**迟滞 1 块** ⇒ 玩家在块边界抖动时
+/// 不反复加载 ∕ 卸载；`R+1` 距离保留 ∕ `R+2` 距离卸载 ⇒ 对照测试 ⑥ 的判别点）。
+pub fn 应卸载(coord: ChunkCoord, player: ChunkCoord, 半径: i32) -> bool {
+    块距离(coord, player) > 半径 + 1
+}
+
 // ═════════════════════ 测试（派单 A3：≥ 3 个） ═════════════════════
 
 #[cfg(test)]
@@ -227,5 +252,32 @@ mod tests {
         assert_eq!(chunk_origin(ChunkCoord([1, 0, 0]), 8.0), [8.0, 0.0, 0.0]);
         assert_eq!(chunk_origin(ChunkCoord([-1, 2, -3]), 8.0), [-8.0, 16.0, -24.0]);
         assert_eq!(chunk_origin(ChunkCoord([0, 0, 0]), 8.0), [0.0; 3]);
+    }
+
+    /// ⑤ `所在块坐标` floor 语义（`t7` · 含负坐标；判别力：`trunc` 会把 `-0.1` 归块 `0` ⇒ 本测试必红）。
+    #[test]
+    fn 所在块坐标_floor含负坐标() {
+        assert_eq!(所在块坐标([0.0, 0.0, 0.0], 8.0), ChunkCoord([0, 0, 0]));
+        assert_eq!(所在块坐标([7.9, -0.1, 15.9], 8.0), ChunkCoord([0, -1, 1]));
+        assert_eq!(所在块坐标([-8.0, -8.0, -8.0], 8.0), ChunkCoord([-1, -1, -1]));
+        assert_eq!(所在块坐标([-0.1, 8.0, -15.9], 8.0), ChunkCoord([-1, 1, -2]));
+        assert_eq!(所在块坐标([100.0, -100.0, 0.4], 8.0), ChunkCoord([12, -13, 0]));
+    }
+
+    /// ⑥ `块距离` 契曼口径 ＋ `应卸载` 迟滞边界（`t7`；判别力：距离 `R+1` 留 ∕ `R+2` 卸）。
+    #[test]
+    fn 块距离与应卸载_迟滞边界() {
+        let p = ChunkCoord([0, 0, 0]);
+        assert_eq!(块距离(ChunkCoord([3, -2, 1]), p), 3, "契曼 = max(|Δ|)");
+        assert_eq!(块距离(ChunkCoord([-4, 0, 0]), p), 4);
+        assert_eq!(块距离(p, p), 0);
+        assert!(!应卸载(ChunkCoord([4, 4, 4]), p, 3), "距离 4 = R+1 ⇒ 留（迟滞）");
+        assert!(应卸载(ChunkCoord([5, 0, 0]), p, 3), "距离 5 = R+2 ⇒ 卸");
+        assert!(!应卸载(p, p, 3), "玩家所在块永不卸载");
+        // 与块原点口径互证：`所在块坐标(块原点) == 该块`（正 ∕ 负坐标双向）
+        for c in [ChunkCoord([0, 0, 0]), ChunkCoord([-1, -1, -1]), ChunkCoord([3, -2, 7])] {
+            let o = chunk_origin(c, 8.0);
+            assert_eq!(所在块坐标([o[0] + 0.1, o[1] + 0.1, o[2] + 0.1], 8.0), c, "原点+ε 归回原块");
+        }
     }
 }
