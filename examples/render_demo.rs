@@ -1,4 +1,4 @@
-//! Sprint 2 无限块流 demo（`t7` → `t8` 仪表 → `t9` 优化 → **`t10` 永不阻塞 ∕ 帧预算 ∕ 延迟构建**）。
+//! Sprint 2 无限块流 demo（`t7` → `t8` 仪表 → `t9` 优化 → `t10` 永不阻塞 ∕ 帧预算 ∕ 延迟构建 → **`t11` 帧时间仪表墙钟化**）。
 //!
 //! **目标 = 飞到哪生成到哪 ∕ 无限世界 ∕ 0.1% low ≤ 16ms。**
 //! 管线（每帧，`Update`；★ `t10` 四原则）：
@@ -12,6 +12,9 @@
 //!   ③ `卸载系统`：`应卸载`（契曼 > R+1 迟滞）⇒ `despawn`；
 //!   ④ **A2 帧预算**：本帧块流操作起点计时 ⇒ 任何一步超 `8ms` ⇒ 立即停止 ⇒ 下帧续。
 //! **自动飞行验证**：加载稳定 → 截图 A → 自动飞行 `8 s` → 截图 B → 退出 ＋ 完整统计 ＋ t9 基线对照。
+//! ★ **`t11` 仪表墙钟化**：帧时间来源 = `Instant` 相邻帧差（**不取自 `Time` ∕ `Time<Virtual>`** ⇒
+//!   不受 `max_delta = 250 ms` 硬截断）；同帧另记 `Time<Virtual>` delta 作**可失败对照**；
+//!   报告含**截断自检**告警行（存在恰好等于 `250.000` 的帧 ⇒ 响亮告警，不得静默）。
 //! ★ **只调用不改**：`surface_nets` ∕ `density` ∕ `chunk` ∕ `plugin` 均按现役契约（本单 `outOfScope`）。
 
 use std::collections::{HashMap, VecDeque};
@@ -59,9 +62,13 @@ const 飞行秒: f32 = 8.0;
 const 加载兜底秒: u64 = 40;
 const 截图A路径: &str = ".dsh/work/p3/screenshot-stream-a.png";
 const 截图B路径: &str = ".dsh/work/p3/screenshot-stream-b.png";
-/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t10` → `p4fix2`）。
+/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t10` `p4fix2` → **`t11` 仪表修复后**）。
 const 帧缓冲容量: usize = 1000;
-const 性能报告路径: &str = ".dsh/work/p4fix2/性能报告-优化后2.txt";
+const 性能报告路径: &str = ".dsh/work/t11/性能报告-仪表修复后.txt";
+/// ★ `t11` 截断自检的判别常数 = `bevy_time 0.18.1` `Time<Virtual>` 的 `DEFAULT_MAX_DELTA`
+/// （= `Duration::from_millis(250)`，现场复核 `virt.rs`）。**仅**用于扫描「是否存在被截断的帧」，
+/// **不参与**任何帧时间统计。
+const 截断常数ms: f64 = 250.0;
 /// 稳态口径（补充信息项）：跳过前 N 帧（启动 ∕ GPU 初始化抖动不计入稳态判定面）。
 const 稳态起始帧: usize = 30;
 
@@ -73,11 +80,21 @@ const 基线_p99ms: f64 = 37.67;
 const 基线_提取帧ms: f64 = 18.97;
 const 基线_非提取帧ms: f64 = 9.47;
 
-/// 单帧记录（`t8` A1 ∕ A3）：帧时间 ＋ 本帧块流操作计数 ＋ 阶段标记。
+/// 墙钟帧计时（**`t11` 核心**）：帧时间来源 = `Instant` 相邻帧差。
+/// ★ **不取自** `Time` ∕ `Time<Virtual>` ⇒ **不受 `max_delta = 250 ms` 截断**。
+#[derive(Resource)]
+struct 墙钟计时 {
+    /// 上一帧 `帧表系统` 执行时刻。
+    上帧: Instant,
+}
+
+/// 单帧记录（`t8` A1 ∕ A3；`t11` 增**虚拟帧时间**对照列）：帧时间 ＋ 本帧块流操作计数 ＋ 阶段标记。
 #[derive(Clone, Copy, Debug)]
 struct 帧记录 {
-    /// 本帧时长（`Time::delta_secs_f64` × 1000 = ms）。
+    /// 本帧**墙钟**时长 ms（`Instant` 相邻帧差；**`t11` 起 = 唯一统计口径**）。
     帧时间ms: f64,
+    /// 同帧 `Time<Virtual>::delta_secs_f64() × 1000` ms（**仅作墙钟 ∕ 虚拟对照**，不入统计）。
+    虚拟帧时间ms: f64,
     /// 本帧新入队提取任务数。
     入队: u32,
     /// 本帧完成提取的块数（含空结果）。
@@ -102,13 +119,14 @@ struct 帧表 {
 }
 
 impl 帧表 {
-    fn 记录(&mut self, 帧时间ms: f64, 阶段标记: u8) {
-        self.环形.push_back(帧时间ms);
+    fn 记录(&mut self, 墙钟ms: f64, 虚拟ms: f64, 阶段标记: u8) {
+        self.环形.push_back(墙钟ms);
         if self.环形.len() > 帧缓冲容量 {
             self.环形.pop_front();
         }
         self.全部.push(帧记录 {
-            帧时间ms,
+            帧时间ms: 墙钟ms,
+            虚拟帧时间ms: 虚拟ms,
             入队: self.本帧入队,
             完成: self.本帧完成,
             上传: self.本帧上传,
@@ -256,6 +274,8 @@ fn main() {
         本帧上传: 0,
         本帧卸载: 0,
     });
+    // ★ `t11`：墙钟计时起点（首帧 = 从本次插入到首次 `帧表系统` 的墙钟间隔）。
+    app.insert_resource(墙钟计时 { 上帧: Instant::now() });
     app.add_systems(Startup, 准备材质);
     app.add_systems(
         Update,
@@ -463,14 +483,28 @@ fn 卸载系统(
     }
 }
 
-/// ④ 帧表系统（`t8` A1 ∕ A3）：记录本帧时长 ＋ 块流操作计数（链在三个块流系统之后 ⇒ 计数完整）。
-fn 帧表系统(time: Res<Time>, 流程: Res<流程>, mut 帧表: ResMut<帧表>) {
+/// ④ 帧表系统（`t8` A1 ∕ A3；**`t11` 墙钟化**）：记录本帧**墙钟**时长 ＋ 同帧 `Time<Virtual>`
+/// delta（对照）＋ 块流操作计数（链在三个块流系统之后 ⇒ 计数完整）。
+/// ★ 帧时间来源 = `Instant` 相邻帧差 —— `Time<Virtual>` 的 delta 被 `max_delta = 250 ms`
+/// 硬截断（`bevy_time 0.18.1` `DEFAULT_MAX_DELTA`）⇒ **不得**再作帧时间统计来源。
+fn 帧表系统(
+    虚拟时间: Res<Time>,
+    流程: Res<流程>,
+    mut 帧表: ResMut<帧表>,
+    mut 墙钟: ResMut<墙钟计时>,
+) {
+    let 现在 = Instant::now();
+    let 墙钟ms = 现在.saturating_duration_since(墙钟.上帧).as_secs_f64() * 1000.0;
+    墙钟.上帧 = 现在;
+    // ★ `t11` §一.4：同一批帧同时记录 `Time::delta_secs_f64()`（**只作对照** ⇒
+    //   「截断确实生效过」的可失败证据）；统计一律走上面的墙钟值。
+    let 虚拟ms = 虚拟时间.delta_secs_f64() * 1000.0;
     let 标记 = match 流程.阶段 {
         阶段::加载 => 0u8,
         阶段::飞行 => 1u8,
         阶段::收尾 => 2u8,
     };
-    帧表.记录(time.delta_secs_f64() * 1000.0, 标记);
+    帧表.记录(墙钟ms, 虚拟ms, 标记);
 }
 
 /// 阶段调度 + 截图触发（A5）：加载稳定 → 截图 A → 飞行 `8s` → 截图 B → 收尾。
@@ -526,13 +560,96 @@ fn 自动飞行(流程: Res<流程>, time: Res<Time>, mut 相机: Query<&mut Tra
 /// Top-10 最差帧归因（每帧的块流操作计数 ⇒ 定位卡顿操作）。
 fn 生成报告(帧表: &帧表) -> String {
     let mut r = String::new();
-    let _ = writeln!(r, "=== Sprint 2 飞行基准报告（t9 → t10 优化 ∕ 指标口径见派单 §一）===");
+    let _ = writeln!(r, "=== Sprint 2 飞行基准报告（t9 → t10 优化 → **t11 仪表墙钟化** ∕ 指标口径见 t8 派单 §一）===");
     if 帧表.全部.is_empty() {
         let _ = writeln!(r, "（无帧记录）");
         return r;
     }
     let 全 = 统计帧(&帧表.全部);
     let _ = writeln!(r, "[全程] {}", 统计行("全程", 全));
+    // ★ `t11` 截断自检（**可失败判据**）：扫描**虚拟帧时间**序列，统计**恰好等于** `截断常数ms`
+    // 的帧（口径 = `Time<Virtual>::delta_secs_f64() × 1000`，逐位相等 `==`）；>0 ⇒ 响亮告警。
+    let 虚拟恰等: Vec<usize> = 帧表
+        .全部
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.虚拟帧时间ms == 截断常数ms)
+        .map(|(i, _)| i)
+        .collect();
+    let 墙钟恰等: Vec<usize> = 帧表
+        .全部
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.帧时间ms == 截断常数ms)
+        .map(|(i, _)| i)
+        .collect();
+    let _ = writeln!(
+        r,
+        "[截断自检] 判定面规模 = {} 帧（全部帧；规模 0 ⇒ 本判据无效）｜扫描口径 = 逐位相等 `==`｜判别常数 = {:.3} ms（`Time<Virtual>` `DEFAULT_MAX_DELTA`）",
+        全.n, 截断常数ms
+    );
+    let _ = writeln!(
+        r,
+        "[截断自检] 虚拟序列（`Time<Virtual>` delta）中恰好等于 {:.3} ms 的帧数 = {}",
+        截断常数ms,
+        虚拟恰等.len()
+    );
+    let _ = writeln!(
+        r,
+        "[截断自检] 判别力对照：墙钟序列（`Instant` 相邻帧差）中恰好等于 {:.3} ms 的帧数 = {}（若帧时间仍取自虚拟时间，本行计数 = 上一行计数）",
+        截断常数ms,
+        墙钟恰等.len()
+    );
+    if 虚拟恰等.is_empty() {
+        let _ = writeln!(
+            r,
+            "[截断自检] 无 —— 本批帧的虚拟帧时间中**不存在**恰好等于 {:.3} ms 的帧 ⇒ 该批 `Time<Virtual>` 截断未触发（墙钟口径独立于此判据）",
+            截断常数ms
+        );
+    } else {
+        let 样例: Vec<usize> = 虚拟恰等.iter().take(10).map(|i| i + 1).collect();
+        let _ = writeln!(
+            r,
+            "[截断自检] ⚠ 告警 —— 虚拟帧时间中恰好等于 {:.3} ms 上限的帧数 = {}（帧号前 10：{:?}）⇒ `Time<Virtual>` 的 `max_delta` 截断**确实生效过**；该批帧在虚拟口径下 >{:.3} ms 段为**盲区**，只有墙钟口径可判",
+            截断常数ms,
+            虚拟恰等.len(),
+            样例,
+            截断常数ms
+        );
+    }
+    // ★ `t11` §一.4：墙钟 vs 虚拟对照（**「截断确实生效过」的可失败证据**）。
+    let 虚拟max = 帧表
+        .全部
+        .iter()
+        .map(|f| f.虚拟帧时间ms)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mut 差值序: Vec<usize> = (0..帧表.全部.len()).collect();
+    差值序.sort_by(|a, b| {
+        let da = 帧表.全部[*a].帧时间ms - 帧表.全部[*a].虚拟帧时间ms;
+        let db = 帧表.全部[*b].帧时间ms - 帧表.全部[*b].虚拟帧时间ms;
+        db.partial_cmp(&da).expect("差值无 NaN")
+    });
+    let _ = writeln!(r, "[墙钟 vs 虚拟对照]");
+    let _ = writeln!(
+        r,
+        "  墙钟 max = {:.2} ms（`Instant` 相邻帧差）｜虚拟 max = {:.2} ms（`Time<Virtual>::delta_secs_f64() × 1000`）｜两者 max 差 = {:+.2} ms",
+        全.最大ms,
+        虚拟max,
+        全.最大ms - 虚拟max
+    );
+    let _ = writeln!(r, "  差值 top-3（墙钟 − 虚拟，降序）—— 帧号 ∕ 墙钟 ms ∕ 虚拟 ms ∕ 差值 ms");
+    for (排名, i) in 差值序.iter().take(3).enumerate() {
+        let f = &帧表.全部[*i];
+        let _ = writeln!(
+            r,
+            "    #{} 帧{}｜{:.2}｜{:.2}｜{:+.2}",
+            排名 + 1,
+            i + 1,
+            f.帧时间ms,
+            f.虚拟帧时间ms,
+            f.帧时间ms - f.虚拟帧时间ms
+        );
+    }
     // ★ 稳态口径（补充信息项）：跳过前 `稳态起始帧` 帧（启动 ∕ GPU 初始化抖动）。
     if 帧表.全部.len() > 稳态起始帧 {
         let 稳: Vec<帧记录> = 帧表.全部[稳态起始帧..].to_vec();
@@ -582,6 +699,10 @@ fn 生成报告(帧表: &帧表) -> String {
         );
         // ★ `t10` A4 基线对照（基线 = `t9` 同路径实测，见 `.dsh/work/p4fix/性能报告-优化后.txt`）。
         let _ = writeln!(r, "[基线对照（t9 → t10 优化后）]");
+        let _ = writeln!(
+            r,
+            "  ⚠ 口径断裂声明：基线 = `t9` **截断仪表**（`Time<Virtual>`，>250 ms 段为盲区）读数；本节现役读数 = `t11` **墙钟仪表**读数 ⇒ **两者不同源、不得同比**（下列百分比仅作登记，**不构成判据**）。"
+        );
         let _ = writeln!(
             r,
             "  平均帧：{:.2} → {:.2} ms（{:.1}%）",
@@ -657,7 +778,7 @@ fn 生成报告(帧表: &帧表) -> String {
     r
 }
 
-/// 退出调度：先落性能报告（stdout ∕ `.dsh/work/p4/性能报告.txt`）再写 `AppExit::Success`。
+/// 退出调度：先落性能报告（stdout ∕ `.dsh/work/t11/性能报告-仪表修复后.txt`）再写 `AppExit::Success`。
 fn 退出调度(
     mut 状态: ResMut<块流状态>,
     mut 流程: ResMut<流程>,
@@ -667,7 +788,7 @@ fn 退出调度(
     if 流程.阶段 == 阶段::收尾 && 流程.帧 - 流程.阶段起帧 >= 20 {
         let 报告 = 生成报告(&帧表);
         println!("{报告}");
-        if let Err(e) = std::fs::create_dir_all(".dsh/work/p4")
+        if let Err(e) = std::fs::create_dir_all(".dsh/work/t11")
             .and_then(|_| std::fs::write(性能报告路径, &报告))
         {
             println!("[性能报告] 落盘失败：{e}");
