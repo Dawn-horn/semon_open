@@ -34,7 +34,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::tasks::{ComputeTaskPool, Task, TaskPool};
 
-use semon::render::app::build_terrain_app;
+use semon::render::app::{build_terrain_app_带配置, 读取阴影配置, 阴影配置};
 use semon::render::chunk::{所在块坐标, 应卸载, 块距离, ChunkCoord};
 use semon::render::density::{sample_and_extract, 体积密度场};
 use semon::render::surface_nets::SurfaceNetsResult;
@@ -67,10 +67,10 @@ const 飞行秒: f32 = 8.0;
 const 加载兜底秒: u64 = 40;
 const 截图A路径: &str = ".dsh/work/p3/screenshot-stream-a.png";
 const 截图B路径: &str = ".dsh/work/p3/screenshot-stream-b.png";
-/// 帧时间环形缓冲容量（`t8` A1）与报告目录（`t10` `p4fix2` → `t11` → **`t13`**）。
-/// ★ 报告文件名含预热档（`预热on` ∕ `预热off`）⇒ **同一编译产物两跑互不覆盖**。
+/// 帧时间环形缓冲容量（`t8` A1）与报告目录（`t10` `p4fix2` → `t11` → `t13` → **`t14`**）。
+/// ★ 报告文件名含阴影档与预热档 ⇒ **同一产物多跑互不覆盖**。
 const 帧缓冲容量: usize = 1000;
-const 报告目录: &str = ".dsh/work/t13";
+const 报告目录: &str = ".dsh/work/t14";
 /// `t13` 逐帧分解诊断的打印行数（`[帧诊断]` 只印前 N 帧；只影响 stdout，**不入统计**）。
 const 诊断帧数: usize = 12;
 /// ★ `t11` 截断自检的判别常数 = `bevy_time 0.18.1` `Time<Virtual>` 的 `DEFAULT_MAX_DELTA`
@@ -111,9 +111,24 @@ struct 进程起点 {
 /// `t13` 预热开关（`SEMON_WARMUP`）；`off` = 对照组。
 #[derive(Resource)]
 struct 预热开关(bool);
-/// `t13` 本次运行的报告落盘路径（含预热档）。
+/// `t14` 本次运行的报告落盘路径（含阴影档 ＋ 预热档）。
 #[derive(Resource)]
 struct 报告落盘(String);
+/// `t14` 本次阴影配置（逐字环境变量取值随报告落盘 ⇒ 抗污染：差异面必须逐字列出）。
+#[derive(Resource)]
+struct 本次阴影配置(阴影配置);
+/// `t14` 上一帧 `帧表系统` 的执行时刻（= `t_R(N−1)`，供 `Last` 切分算 `Update 尾部`）。
+#[derive(Resource)]
+struct 上帧记录点 {
+    时: Instant,
+}
+/// `t14` `Last` 调度起 ∕ 末打点（`有 = false` ⇒ 首帧尚无上一帧的 `Last` 打点）。
+#[derive(Resource)]
+struct Last打点 {
+    起: Instant,
+    末: Instant,
+    有: bool,
+}
 
 /// `t13` 里程碑打印（`T+` 相对进程起点；只走 stdout）。
 fn 里程碑(起点: Instant, 名: &str) {
@@ -149,6 +164,14 @@ struct 帧记录 {
     块流ms: f64,
     /// `t13`：本帧记录点时刻的 `Mesh3d` 实体数（延迟命令应用前 ⇒ 可能滞后 1 帧）。
     实体数: u32,
+    /// `t14` `Last` 切分①：`帧表系统(N−1)` → `Last 起点(N−1)`（= `Update` 其余系统 ＋ `PostUpdate`）。
+    上帧Update尾部ms: f64,
+    /// `t14` `Last` 切分②：`Last 起点(N−1)` → `Last 末点(N−1)`（`Last` 调度内的系统）。
+    上帧Last内ms: f64,
+    /// `t14` `Last` 切分③：`Last 末点(N−1)` → `帧起点(N)`（= `render` 提取 ∕ 渲染 ∕ `present` ＋ winit 尾）。
+    上帧渲染段ms: f64,
+    /// `t14`：上述三列是否有效（首帧无「上一帧」⇒ `false`，三列写 0）。
+    尾分解有效: bool,
     /// 本帧新入队提取任务数。
     入队: u32,
     /// 本帧完成提取的块数（含空结果）。
@@ -182,6 +205,10 @@ impl 帧表 {
         本帧前段ms: f64,
         块流ms: f64,
         实体数: u32,
+        上帧Update尾部ms: f64,
+        上帧Last内ms: f64,
+        上帧渲染段ms: f64,
+        尾分解有效: bool,
         阶段标记: u8,
     ) {
         self.环形.push_back(墙钟ms);
@@ -195,6 +222,10 @@ impl 帧表 {
             本帧前段ms,
             块流ms,
             实体数,
+            上帧Update尾部ms,
+            上帧Last内ms,
+            上帧渲染段ms,
+            尾分解有效,
             入队: self.本帧入队,
             完成: self.本帧完成,
             上传: self.本帧上传,
@@ -320,19 +351,30 @@ fn main() {
     println!(
         "=== 截图 A → {截图A路径}｜截图 B → {截图B路径}（飞行 {飞行秒}s @ {飞行速度} u/s）==="
     );
-    // ★ `t13`：预热开关（`SEMON_WARMUP`）—— 逐字打印取值（对照实验的差异面只有这一个）。
+    // ★ `t13`：预热开关（`SEMON_WARMUP`）—— 逐字打印取值（对照臂；本单保留）。
     let 预热 = 读取预热开关();
     let 预热原文 = std::env::var("SEMON_WARMUP").unwrap_or_else(|_| "<未设置>".to_string());
+    // ★ `t14`：阴影 ∕ 级联档（`SEMON_SHADOW` ∕ `SEMON_CASCADE` ∕ `SEMON_SHADOWMAP`）—— 逐字打印取值。
+    let 阴影 = 读取阴影配置();
     let 报告路径 = format!(
-        "{报告目录}/性能报告-预热{}.txt",
+        "{报告目录}/性能报告-阴影{}-预热{}.txt",
+        阴影.档位,
         if 预热 { "on" } else { "off" }
     );
     println!(
         "=== t13 开关：SEMON_WARMUP={预热原文}（逐字）⇒ 解析为 {}｜报告 → {报告路径} ===",
         if 预热 { "on" } else { "off" }
     );
-    let mut app = build_terrain_app();
-    打点("build_terrain_app 返回（含 RenderPlugin::build 内 `block_on` 的渲染器初始化 ∕ AdapterInfo）");
+    println!("=== t14 阴影档：{}｜逐字环境变量取值：===", 阴影.档位);
+    for (名, 值) in &阴影.环境变量取值 {
+        println!("  {名}={值}");
+    }
+    println!(
+        "=== t14 解析结果：shadows_enabled={}｜num_cascades={}｜shadow_map={} ===",
+        阴影.开阴影, 阴影.级联数, 阴影.阴影图尺寸
+    );
+    let mut app = build_terrain_app_带配置(阴影.clone());
+    打点("build_terrain_app_带配置 返回（含 RenderPlugin::build 内 `block_on` 的渲染器初始化 ∕ AdapterInfo）");
     app.insert_resource(ClearColor(Color::srgb(0.47, 0.65, 0.85)));
     app.insert_resource(块流状态 {
         起: Instant::now(),
@@ -367,6 +409,10 @@ fn main() {
     app.insert_resource(帧起点 { 时: Instant::now() });
     app.insert_resource(预热开关(预热));
     app.insert_resource(报告落盘(报告路径));
+    // ★ `t14`：本次阴影配置（入报告）＋ `Last` 切分打点资源。
+    app.insert_resource(本次阴影配置(阴影));
+    app.insert_resource(上帧记录点 { 时: Instant::now() });
+    app.insert_resource(Last打点 { 起: Instant::now(), 末: Instant::now(), 有: false });
     app.add_systems(Startup, (准备材质, 预热管线).chain());
     app.add_systems(
         Update,
@@ -381,6 +427,8 @@ fn main() {
             退出调度,
         ),
     );
+    // ★ `t14`：`Last` 起 ∕ 末各打一个墙钟标记 ⇒ 把「上帧尾段」切成 `Update 尾部` 与 `render+present`。
+    app.add_systems(Last, (Last起点标记, Last终点标记).chain());
     打点(
         "资源插入完毕 ⇒ 即将 app.run()（后方到「Startup·准备材质」里程碑的差额 = winit 事件循环 ∕ 窗口创建 ∕ 交换链配置）",
     );
@@ -597,6 +645,8 @@ fn 帧表系统(
     mut 帧表: ResMut<帧表>,
     mut 墙钟: ResMut<墙钟计时>,
     实体: Query<Entity, With<Mesh3d>>,
+    last: Res<Last打点>,
+    mut 上帧打点: ResMut<上帧记录点>,
 ) {
     let 现在 = Instant::now();
     let 墙钟ms = 现在.saturating_duration_since(墙钟.上帧).as_secs_f64() * 1000.0;
@@ -619,9 +669,40 @@ fn 帧表系统(
         * 1000.0;
     let 上帧尾段ms = (墙钟ms - 本帧已用ms).max(0.0);
     let 实体数 = 实体.iter().count() as u32;
+    // ★ `t14` `Last` 切分：把「上帧尾段」再切成 `Update 尾部` ∕ `Last 内` ∕ `render+present` 三段。
+    //   同一批时刻：`上帧打点.时` = `t_R(N−1)`；`last` = 第 N−1 帧 `Last` 的起 ∕ 末点；`起点.时` = `t_U(N)`。
+    //   ★ 恒等式：`上帧尾段 == 更新尾部 ＋ Last内 ＋ 渲染段`（同一时间轴，除浮点舍入）。
+    let (上帧更新尾ms, 上帧Lastms, 上帧渲染ms, 尾有效) = if last.有 {
+        (
+            last.起
+                .saturating_duration_since(上帧打点.时)
+                .as_secs_f64()
+                * 1000.0,
+            last.末.saturating_duration_since(last.起).as_secs_f64() * 1000.0,
+            起点
+                .时
+                .saturating_duration_since(last.末)
+                .as_secs_f64()
+                * 1000.0,
+            true,
+        )
+    } else {
+        (0.0, 0.0, 0.0, false)
+    };
     帧表.记录(
-        墙钟ms, 虚拟ms, 上帧尾段ms, 本帧前段ms, 块流ms, 实体数, 标记,
+        墙钟ms,
+        虚拟ms,
+        上帧尾段ms,
+        本帧前段ms,
+        块流ms,
+        实体数,
+        上帧更新尾ms,
+        上帧Lastms,
+        上帧渲染ms,
+        尾有效,
+        标记,
     );
+    上帧打点.时 = 现在;
     let n = 帧表.全部.len();
     if n == 1 {
         里程碑(
@@ -632,10 +713,34 @@ fn 帧表系统(
     if n <= 诊断帧数 {
         let r = 帧表.全部[n - 1];
         println!(
-            "[帧诊断] 帧{n}｜墙钟 {:.2} ms ＝ 上帧尾段(含渲染) {:.2} ＋ 本帧前段 {:.2} ＋ 块流 {:.2}｜入队 {} 完成 {} 上传 {} 卸载 {}｜Mesh3d 实体 {}",
-            r.帧时间ms, r.上帧尾段ms, r.本帧前段ms, r.块流ms, r.入队, r.完成, r.上传, r.卸载, r.实体数
+            "[帧诊断] 帧{n}｜墙钟 {:.2} ms ＝ 上帧尾段 {:.2} ＋ 本帧前段 {:.2} ＋ 块流 {:.2}｜尾段切分：Update 尾 {:.2} ＋ Last 内 {:.2} ＋ render+present {:.2}（有效={}）｜入队 {} 完成 {} 上传 {} 卸载 {}｜Mesh3d 实体 {}",
+            r.帧时间ms,
+            r.上帧尾段ms,
+            r.本帧前段ms,
+            r.块流ms,
+            r.上帧Update尾部ms,
+            r.上帧Last内ms,
+            r.上帧渲染段ms,
+            r.尾分解有效,
+            r.入队,
+            r.完成,
+            r.上传,
+            r.卸载,
+            r.实体数
         );
     }
+}
+
+/// `t14` `Last` 起点打点（`Last` 调度**第一个**系统）——把「上帧尾段」切成两段用。
+fn Last起点标记(mut 打点: ResMut<Last打点>) {
+    打点.起 = Instant::now();
+}
+
+/// `t14` `Last` 末点打点（`Last` 调度**最后一个**系统；与起点 `.chain()` 保证顺序）。
+/// ★ 口径披露：若本 App 的 `Last` 调度内还有其它系统，它们会被计入「`Last` 内」段。
+fn Last终点标记(mut 打点: ResMut<Last打点>) {
+    打点.末 = Instant::now();
+    打点.有 = true;
 }
 
 /// `t13` 帧起点标记：`Update` 的**第一个**系统 ⇒ 打点供 `帧表系统` 做三段分解
@@ -744,9 +849,28 @@ fn 自动飞行(流程: Res<流程>, time: Res<Time>, mut 相机: Query<&mut Tra
 
 /// 性能报告（`t8` A2 ∕ A3 ∕ A5）：全程 ∕ 最近 1000 帧 ∕ 分阶段 ∕ **提取帧 vs 非提取帧对照** ∕
 /// Top-10 最差帧归因（每帧的块流操作计数 ⇒ 定位卡顿操作）。
-fn 生成报告(帧表: &帧表, 预热: bool) -> String {
+fn 生成报告(帧表: &帧表, 预热: bool, 阴影: &阴影配置) -> String {
     let mut r = String::new();
-    let _ = writeln!(r, "=== Sprint 2 飞行基准报告（t9 → t10 优化 → t11 仪表墙钟化 → **t13 启动尖峰归因** ∕ 指标口径见 t8 派单 §一）===");
+    let _ = writeln!(r, "=== Sprint 2 基准报告（t9 → t10 → t11 墙钟化 → t13 尖峰归因 → **t14 帧3 子因鉴定：Last 切分 ＋ 阴影三档**）===");
+    let _ = writeln!(
+        r,
+        "[统计口径] ★ 冻结未改（`t14` §口径冻结）：帧时间 = `Instant` 相邻帧差；`1% low` ∕ `0.1% low` = 最差 1% ∕ 0.1% 帧均值；判定面 = `帧表.全部`（**含帧1**）。"
+    );
+    let _ = writeln!(
+        r,
+        "[阴影配置] 档位 {}｜shadows_enabled={}｜num_cascades={}｜shadow_map={}（生效实读见 stdout 的 `[阴影自检]` 行）",
+        阴影.档位, 阴影.开阴影, 阴影.级联数, 阴影.阴影图尺寸
+    );
+    let _ = writeln!(
+        r,
+        "[阴影配置] 环境变量逐字：{}",
+        阴影
+            .环境变量取值
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("｜")
+    );
     let _ = writeln!(
         r,
         "[开关] SEMON_WARMUP = {}（本次运行；逐字取值见 stdout 的「t13 开关」行）⇒ 预热{}",
@@ -759,30 +883,68 @@ fn 生成报告(帧表: &帧表, 预热: bool) -> String {
     }
     let 全 = 统计帧(&帧表.全部);
     let _ = writeln!(r, "[全程] {}", 统计行("全程", 全));
-    // ★ `t13` 逐帧三段分解（口径：墙钟帧时间 = 上帧尾段(含渲染 ∕ present) ＋ 本帧前段(Update 其它系统) ＋ 块流(三个块流系统)）。
+    // ★ `t14`：口径冻结**不变**；另**同时报出**「排除帧1 的序列」供用户裁定（信息项，同一 `0.1% low` 算法）。
+    if 帧表.全部.len() > 1 {
+        let 无帧1: Vec<帧记录> = 帧表.全部[1..].to_vec();
+        let _ = writeln!(
+            r,
+            "[全程·排除帧1（**信息项**：供口径裁定，非判据；同一 `1% low` ∕ `0.1% low` 算法，判定面 = 帧2..n）] {}",
+            统计行("排除帧1", 统计帧(&无帧1))
+        );
+    }
+    // ★ `t14` 逐帧切分（口径：墙钟帧时间 = 上帧尾段 ＋ 本帧前段 ＋ 块流；**上帧尾段**再切为
+    //   `Update 尾部` ∕ `Last 内` ∕ `render+present` 三段；`Update 尾 ＋ Last 内 ＋ render+present == 上帧尾段`）。
     let _ = writeln!(
         r,
-        "[启动尖峰分解] 前 {} 帧（口径：墙钟 ＝ 上帧尾段(含渲染) ＋ 本帧前段 ＋ 块流；`Mesh3d 实体` 为记录点时刻的 `Mesh3d` 实体数，延迟命令未应用 ⇒ 可能滞后 1 帧）",
+        "[启动尖峰分解] 前 {} 帧（口径：墙钟 ＝ 上帧尾段 ＋ 本帧前段 ＋ 块流；上帧尾段 ＝ Update 尾 ＋ Last 内 ＋ render+present）",
         诊断帧数.min(帧表.全部.len())
     );
     let _ = writeln!(
         r,
-        "  帧号｜墙钟 ms｜上帧尾段(含渲染)｜本帧前段｜块流｜入队｜完成｜上传｜卸载｜Mesh3d 实体"
+        "  帧号｜墙钟 ms｜上帧尾段｜本帧前段｜块流｜Update 尾｜Last 内｜render+present｜尾段有效｜入队｜完成｜上传｜卸载｜Mesh3d 实体"
     );
     for (i, f) in 帧表.全部.iter().take(诊断帧数).enumerate() {
         let _ = writeln!(
             r,
-            "  帧{}｜{:.2}｜{:.2}｜{:.2}｜{:.2}｜{}｜{}｜{}｜{}｜{}",
+            "  帧{}｜{:.2}｜{:.2}｜{:.2}｜{:.2}｜{:.2}｜{:.2}｜{:.2}｜{}｜{}｜{}｜{}｜{}｜{}",
             i + 1,
             f.帧时间ms,
             f.上帧尾段ms,
             f.本帧前段ms,
             f.块流ms,
+            f.上帧Update尾部ms,
+            f.上帧Last内ms,
+            f.上帧渲染段ms,
+            f.尾分解有效,
             f.入队,
             f.完成,
             f.上传,
             f.卸载,
             f.实体数
+        );
+    }
+    // ★ `t14` 帧3（首次真实呈现帧）两段主控判定 —— 本单的核心判据。
+    if let Some(f) = 帧表.全部.get(2) {
+        let 段 = [
+            ("Update 尾部", f.上帧Update尾部ms),
+            ("Last 内", f.上帧Last内ms),
+            ("render+present", f.上帧渲染段ms),
+        ];
+        let (名, 值) = 段
+            .iter()
+            .copied()
+            .fold(("", f64::NEG_INFINITY), |acc, x| if x.1 > acc.1 { x } else { acc });
+        let _ = writeln!(
+            r,
+            "[帧3 两段切分] 墙钟 {:.2} ms｜主控段 = **{名}**（{值:.2} ms，占 {:.1}%）｜三段 = Update 尾 {:.2} ∕ Last 内 {:.2} ∕ render+present {:.2}｜上帧尾段合计 {:.2}｜本帧前段 {:.2}｜块流 {:.2}",
+            f.帧时间ms,
+            值 / f.帧时间ms * 100.0,
+            f.上帧Update尾部ms,
+            f.上帧Last内ms,
+            f.上帧渲染段ms,
+            f.上帧尾段ms,
+            f.本帧前段ms,
+            f.块流ms
         );
     }
     // ★ `t13` 归因摘要：逐个点名帧1 ∕ 帧3 ∕ 帧5 的主控段（三段取最大者）。
@@ -1025,11 +1187,12 @@ fn 退出调度(
     mut 流程: ResMut<流程>,
     帧表: Res<帧表>,
     预热: Res<预热开关>,
+    阴影: Res<本次阴影配置>,
     路径: Res<报告落盘>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if 流程.阶段 == 阶段::收尾 && 流程.帧 - 流程.阶段起帧 >= 20 {
-        let 报告 = 生成报告(&帧表, 预热.0);
+        let 报告 = 生成报告(&帧表, 预热.0, &阴影.0);
         println!("{报告}");
         if let Err(e) = std::fs::create_dir_all(报告目录).and_then(|_| std::fs::write(&路径.0, &报告))
         {
