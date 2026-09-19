@@ -333,7 +333,7 @@ examples/check_creature_integrity.rs	7aa7f6ce9a8c63ac1f7dd59ed9feee21d82a0ef0c0d
 examples/import_creatures.rs	038389d8b5efe15f0f3d21dbc0b0461606a509bd66c8fd9edf387a27b35050a4	31574	Get-FileHash examples/import_creatures.rs -Algorithm SHA256
 examples/import_effect_templates.rs	1195e178eb9def0c5c152f2ac55a564a7b7c4bd781905de97c6ce32b48decbc8	13860	Get-FileHash examples/import_effect_templates.rs -Algorithm SHA256
 examples/read_creatures.rs	c183d787cdbe725e2ca7afb18311cd48035dd16da67bf32b5f23546728533ff3	1080	Get-FileHash examples/read_creatures.rs -Algorithm SHA256
-examples/render_demo.rs	20ba889ddb1e83c583e541c6b97f6cef11892485e78131a13ba1452275abbe96	11440	Get-FileHash examples/render_demo.rs -Algorithm SHA256
+examples/render_demo.rs	bc6d3e7482aefcd6b55494f713f8b883867510dc1ee9d2dc8e3979c9577c42d0	37508	Get-FileHash examples/render_demo.rs -Algorithm SHA256
 examples/skill_rating_demo.rs	a462c3fd98dc0954580f8665e30cc6be5add8508e2b9209f2b7cb3b15fd6f997	5592	Get-FileHash examples/skill_rating_demo.rs -Algorithm SHA256
 examples/w11t2_common/anchor.rs	af31aa2885923ba59022ea206e9d97df962480fc306135f2f73cb58211ac8455	9204	Get-FileHash examples/w11t2_common/anchor.rs -Algorithm SHA256
 examples/w11t2_v1v2_probe.rs	95d4e1fe55c07e027d08fda5dc49fe0dd665264e7868fba29689f6d6808f55f7	41711	Get-FileHash examples/w11t2_v1v2_probe.rs -Algorithm SHA256
@@ -359,7 +359,7 @@ okf/技术债/index.md	8c6355c912c1f396516a7066ef60bedfc2e3cbeb5835553a752228074
 okf/技术债/log.md	852a7283f24bd5e63109e8d30020a8fdb724e7872b305a7e9b3e267f9202ff2f	66822	Get-FileHash okf/技术债/log.md -Algorithm SHA256
 okf/技术债/台账.md	61c864448f8b0774d18cb741ef389b8b27b2d3a6f0d12bda40c60f652d9cb47d	121886	Get-FileHash okf/技术债/台账.md -Algorithm SHA256
 src/render/app.rs	16f8585e7b3d70ba528f52537e5da0b93dfcacd02ab2493694e61f06e7b929b3	2966	Get-FileHash src/render/app.rs -Algorithm SHA256
-src/render/chunk.rs	6a4ae669101bc2303f39420fdd4fe4961102bc9bb6d4380ba5bba7a8881f8bbf	10390	Get-FileHash src/render/chunk.rs -Algorithm SHA256
+src/render/chunk.rs	769dd6ce559773531c772027afb8a28f3dbd31921ebc0cb96ab90e14f1eb0c8f	13424	Get-FileHash src/render/chunk.rs -Algorithm SHA256
 src/render/density.rs	88aab8280f20f78bdd48ba5c4e71e0f3ef37615275887ee120942cab92d1f54f	39215	Get-FileHash src/render/density.rs -Algorithm SHA256
 src/render/m1.rs	e03cb27ec9e5d458f62bb4ebb7d361db0ff2eca8669dd6afb75e3fd004d874d8	80830	Get-FileHash src/render/m1.rs -Algorithm SHA256
 src/render/m2.rs	e6547cd2c8e5e558e7975bc32181327c2bd2f46bbec85b3b1a58d63f499c5a29	18951	Get-FileHash src/render/m2.rs -Algorithm SHA256
