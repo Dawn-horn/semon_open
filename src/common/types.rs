@@ -12,7 +12,7 @@ pub struct 协议版本 {
 }
 
 impl 协议版本 {
-    pub const 当前版本: Self = Self { 主版本: 1, 次版本: 0 };
+pub const 当前版本: Self = Self { 主版本: 2, 次版本: 0 };
 
     /// 从字符串解析版本号（支持 "1.0"、"v1.2"、"0.1.0" 等格式）
     pub fn 从字符串解析(版本号: &str) -> Self {
@@ -204,6 +204,10 @@ pub enum 消息类型 {
     /// **★ 位置即契约**：与 `吊销凭证` 同理 —— **追加在枚举末尾** ⇒ 既有变体索引（进而字节）
     /// **逐位不变**；**不得**插到中间、**不得**重排既有变体（`t276` 的体序判据守着它）。
     吊销凭证响应 { 成功: bool, 消息: String },
+    Pvp行动请求(crate::common::pvp::Pvp行动请求),
+    Pvp行动响应(crate::common::pvp::Pvp行动响应),
+    Pvp状态推送(crate::common::pvp::Pvp快照),
+    取消挑战请求 { 挑战id: u64 },
 }
 
 // T-18: 探索相关类型定义
@@ -454,7 +458,25 @@ pub struct 效果引用 {
     /// 已知权衡（#5）：`toml::Value` 在 bincode 序列化时先被转为 TOML 字符串
     /// 再被 bincode 二次序列化（struct→bincode→TOML string→bincode），
     /// 存在冗余开销。因数据库层依赖 toml::Value 的灵活 schema，暂不替换。
+    #[serde(with = "toml参数线格式")]
     pub 参数: toml::Value,
+}
+
+/// `toml::Value` 使用 `deserialize_any`，bincode 无法直接编码；经 JSON 字符串承载任意表/数组/标量。
+mod toml参数线格式 {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &toml::Value, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() { return value.serialize(serializer); }
+        let json = serde_json::to_string(value).map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&json)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<toml::Value, D::Error> {
+        if deserializer.is_human_readable() { return toml::Value::deserialize(deserializer); }
+        let json = String::deserialize(deserializer)?;
+        serde_json::from_str(&json).map_err(serde::de::Error::custom)
+    }
 }
 
 // ── 持续效果 ──────────────────────────────────────────────────────
@@ -463,6 +485,7 @@ pub struct 持续效果 {
     pub 效果类型: String,
     pub 剩余回合数: u32,
     /// 已知权衡（#5）：同 `效果引用.参数`，toml::Value 存在双重序列化开销。
+    #[serde(with = "toml参数线格式")]
     pub 参数: toml::Value,
 }
 
@@ -1467,6 +1490,10 @@ mod tests {
             "查询进行中对局响应(查询进行中对局响应),",
             "凭证请求 { 会话令牌: String, 内层: Box<消息类型> },",
             "吊销凭证 { 会话令牌: String },",
+            "吊销凭证响应 { 成功: bool, 消息: String },",
+            "Pvp行动请求(crate::common::pvp::Pvp行动请求),",
+            "Pvp行动响应(crate::common::pvp::Pvp行动响应),",
+            "Pvp状态推送(crate::common::pvp::Pvp快照),",
         ]
     }
 
@@ -1585,7 +1612,7 @@ mod tests {
         // ★ `t290`：末项期望**随协议面推进** —— `吊销凭证` 已进**登记清单**（= 受冻结的前缀），
         //   新的末项 = `吊销凭证响应 { 成功: bool, 消息: String },`（同样**分段拼接**构造，
         //   防将来被改成计数式；判定面仍**只**钉在枚举体上，不做全文计数）。
-        let 末项期望 = concat!("吊销", "凭证响应 { 成功: bool, 消息: String },");
+        let 末项期望 = concat!("取消", "挑战请求 { 挑战id: u64 },");
         let 末项现役 = 变体.last().map(String::as_str).unwrap_or("");
         if 末项现役 != 末项期望 {
             return Err(format!(

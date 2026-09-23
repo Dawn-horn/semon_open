@@ -20,6 +20,24 @@ pub struct 生灵数据缓存 {
     pub 作用模板缓存: HashMap<String, 效果模板定义>,
 }
 
+fn 规范化旧作用键(raw: &str) -> String {
+    fn quote(segment: &str) -> String {
+        let key = segment.trim();
+        if key.starts_with('"') || key.starts_with('\'') { key.to_string() }
+        else { format!("\"{}\"", key.replace('"', "\\\"")) }
+    }
+    raw.lines().map(|line| {
+        let trimmed = line.trim();
+        if let Some(inner) = trimmed.strip_prefix("[[").and_then(|v| v.strip_suffix("]]")) {
+            format!("[[{}]]", inner.split('.').map(quote).collect::<Vec<_>>().join("."))
+        } else if let Some(inner) = trimmed.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            format!("[{}]", inner.split('.').map(quote).collect::<Vec<_>>().join("."))
+        } else if let Some((key, value)) = line.split_once('=') {
+            format!("{} = {}", quote(key), value.trim())
+        } else { line.to_string() }
+    }).collect::<Vec<_>>().join("\n")
+}
+
 impl 生灵数据缓存 {
     /// 以只读模式打开 data/生灵.db，加载全部模板和技巧到内存
     pub fn 加载(路径: &str) -> 结果<Self> {
@@ -80,11 +98,13 @@ impl 生灵数据缓存 {
                         let 作用 = if 作用字符串.is_empty() {
                             作用 { 效果列表: vec![] }
                         } else {
-                            match toml::from_str::<作用>(&作用字符串) {
+                            // 现有技能库沿用中文裸键（旧导入器写法）；标准 TOML 要求这些键加引号。
+                            // 仅在原样解析失败时规范化键名，避免把合法新数据误改。
+                            match toml::from_str::<作用>(&作用字符串)
+                                .or_else(|_| toml::from_str::<作用>(&规范化旧作用键(&作用字符串))) {
                                 Ok(a) => a,
                                 Err(e) => {
-                                    log::warn!("解析技巧 {} 作用失败: {}", id, e);
-                                    作用 { 效果列表: vec![] }
+                                    return Err(错误类型::数据库错误(format!("解析技巧 {} 作用失败: {}", id, e)));
                                 }
                             }
                         };

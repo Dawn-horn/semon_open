@@ -19,6 +19,7 @@ pub mod theme;
 pub mod components;
 pub mod resources;
 pub mod animation;
+pub mod pvp;
 pub mod pages;
 pub mod widgets;
 
@@ -43,6 +44,7 @@ pub enum UiPage {
     // Phase 5 overlay：注册页 / 玩家搜索页（追加在枚举末尾，无破坏）
     注册页,
     玩家搜索页,
+    Pvp战斗页,
 }
 
 // ── ★ `t188`（`VULN-013` ② 收尾）：旧弱加密副本的**退役**判据（纯函数 ⇒ 可单测）──────
@@ -246,6 +248,8 @@ pub fn 启动新ui(配置: &客户端节配置) {
         .insert_resource(搜索数据::default())
         .insert_resource(初始生灵弹窗数据::default())
         .insert_resource(挑战邀请数据::default())
+        .insert_resource(pvp::Pvp界面::default())
+        .add_systems(EguiPrimaryContextPass, pvp::界面系统)
         .insert_resource(动画状态 {
             总帧数: 0,
             当前帧索引: 0,
@@ -376,8 +380,7 @@ pub fn 启动新ui(配置: &客户端节配置) {
         .add_systems(Update, pages::初始生灵_管理系统)
         .add_systems(Update, pages::初始生灵_交互系统)
         // ── Phase 5 overlay：PVP 挑战邀请弹窗（接收方，全局 + 30s 倒计时）──
-        .add_systems(Update, pages::挑战邀请_管理系统)
-        .add_systems(Update, pages::挑战邀请_交互系统.after(pages::挑战邀请_管理系统))
+        // PvP 邀请与选阵由 pvp::界面系统统一管理。
         // T7-1 Phase 3a：生灵列表 / 生灵详情 / 携行队伍管理
         .add_systems(OnEnter(UiPage::生灵列表), pages::on_enter_生灵列表)
         .add_systems(OnExit(UiPage::生灵列表), pages::on_exit_生灵列表)
@@ -749,6 +752,7 @@ struct Phase5桥接资源<'w> {
     搜索数据: ResMut<'w, 搜索数据>,
     初始生灵弹窗数据: ResMut<'w, 初始生灵弹窗数据>,
     挑战邀请数据: ResMut<'w, 挑战邀请数据>,
+    pvp: ResMut<'w, pvp::Pvp界面>,
 }
 
 fn 网络桥接系统(
@@ -773,6 +777,7 @@ fn 网络桥接系统(
         搜索数据,
         初始生灵弹窗数据,
         挑战邀请数据,
+        pvp,
     } = &mut phase5;
     // T9-5（P0）：单帧排空设上限，防止突发事件洪峰（如卡死战斗房间的实况推送）拖死主循环
     // ——保证 网络桥接系统 每帧必然返回，窗口事件（含 CloseRequested）可被正常处理。
@@ -786,6 +791,24 @@ fn 网络桥接系统(
             break;
         }
         match 事件 {
+            网络事件::Pvp快照(snapshot) => {
+                if pvp.应用快照(snapshot) {
+                    挑战邀请数据.邀请 = None;
+                    会话数据.有进行中对局 = pvp.快照.as_ref().filter(|s| s.结果.is_none()).map(|s| s.战斗id);
+                    next_page.set(UiPage::Pvp战斗页);
+                }
+            }
+            网络事件::Pvp行动结果(response) => {
+                pvp.应用响应(response);
+            }
+            网络事件::断线重连中 | 网络事件::重连失败 => {
+                pvp.断线 = true;
+                pvp.提示 = "连接中断，正在恢复对局；断线宽限累计 120 秒".into();
+            }
+            网络事件::重连成功 => {
+                pvp.断线 = false;
+                let _ = 网络通道.gui指令发送端.send(GUI指令::查询进行中对局);
+            }
             网络事件::登录成功 { 会话令牌, 携行队伍, .. } => {
                 会话数据.会话令牌 = Some(会话令牌);
                 会话数据.登录状态 = 登录状态::已登录;
@@ -1268,6 +1291,9 @@ fn 网络桥接系统(
                 搜索数据.版本 = 搜索数据.版本.wrapping_add(1);
             }
             网络事件::发起挑战结果(resp) => {
+                pvp.邀请处理中 = false;
+                pvp.发出邀请 = resp.挑战id;
+                pvp.提示 = resp.消息.clone();
                 if resp.成功 {
                     let 挑战id = resp.挑战id.unwrap_or(0);
                     搜索数据.消息 = Some(format!("挑战已发出，等待对方响应（挑战ID: {挑战id}）"));
@@ -1291,6 +1317,9 @@ fn 网络桥接系统(
                 挑战邀请数据.收到时刻 = std::time::Instant::now();
             }
             网络事件::挑战响应(resp) => {
+                pvp.邀请处理中 = false;
+                pvp.发出邀请 = None;
+                pvp.提示 = resp.消息.clone();
                 // 发起方收到对方响应（接受 → 服务端开始战斗并推 战斗状态更新；
                 // 拒绝 → Toast 提示；PVP 战斗中展示复用现有 战斗中页，另行扩展）
                 if resp.成功 {
@@ -1316,11 +1345,14 @@ fn 网络桥接系统(
                 }
             }
             网络事件::挑战已取消 { 挑战id } => {
+                if pvp.发出邀请 == Some(挑战id) { pvp.发出邀请 = None; }
+                if 挑战邀请数据.邀请.as_ref().is_some_and(|i| i.挑战id == 挑战id) { 挑战邀请数据.邀请 = None; }
+                pvp.邀请处理中 = false;
                 // 发起方收到：邀请超时（服务端 30s 自动取消）
                 pve消息.write(PVE消息 {
                     类型: 通知类型::警示,
-                    标题: "挑战已超时取消".into(),
-                    详情: format!("挑战ID: {挑战id} · 对方未在 30 秒内响应"),
+                    标题: "挑战邀请已关闭".into(),
+                    详情: format!("挑战ID: {挑战id} · 已取消、过期或玩家进入其他对局"),
                 });
             }
             网络事件::初始生灵选择成功(实例) => {

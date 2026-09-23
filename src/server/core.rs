@@ -739,7 +739,7 @@ impl 服务器核心 {
         let 克制矩阵_arc = Arc::new(
             克制矩阵::从文件解析("config/属相.txt").unwrap_or_else(|e| {
                 log::warn!("加载克制矩阵失败: {}，使用默认矩阵", e);
-                克制矩阵::从字符串解析(&默认克制矩阵字符串()).expect("默认矩阵解析失败")
+                克制矩阵::新建()
             })
         );
 
@@ -1712,6 +1712,13 @@ impl 服务器核心 {
                             let resp = 战斗处理器.处理响应挑战(用户id, 请求).await;
                             Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::响应挑战响应(resp)).await;
                         }
+                        Ok(Some(消息类型::Pvp行动请求(请求))) => {
+                            let resp = 战斗处理器.pvp提交(用户id, 请求).await;
+                            Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::Pvp行动响应(resp)).await;
+                        }
+                        Ok(Some(消息类型::取消挑战请求 { 挑战id })) => {
+                            战斗处理器.pvp取消(用户id, 挑战id).await;
+                        }
                         Ok(Some(消息类型::提交出招请求(请求))) => {
                             let resp = 战斗处理器.处理提交出招(用户id, 请求).await;
                             Self::发送响应给用户(&活跃连接池, &用户名, 消息类型::提交出招响应(resp)).await;
@@ -2240,21 +2247,6 @@ fn 记录心跳(连接键: &str, 最后心跳: &mut Instant, 客户端上报时�
 ///      **必 panic ⇒ 红**。
 fn 是否心跳超时(现在: Instant, 最后心跳: Instant, 连接超时: Duration) -> bool {
     现在.duration_since(最后心跳) > 连接超时
-}
-
-fn 默认克制矩阵字符串() -> String {
-    // 生成全1.0的默认矩阵
-    let 属相名 = ["水","木","火","土","金","气","雷","冰","蛊","岩","毒","斗"];
-    let mut s = String::new();
-    s.push('\t');
-    s.push_str(&属相名.join("\t"));
-    s.push('\n');
-    for &行名 in &属相名 {
-        s.push_str(行名);
-        for _ in 0..12 { s.push_str("\t1"); }
-        s.push('\n');
-    }
-    s
 }
 
 fn 服务端校验昵称(昵称: &str) -> Option<&'static str> {
