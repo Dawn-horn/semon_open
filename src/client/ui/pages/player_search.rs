@@ -258,6 +258,7 @@ pub fn 搜索页_挑战按钮系统(
     mut 搜索数据: ResMut<搜索数据>,
     会话数据: Res<会话数据>,
     网络通道: Res<网络通道>,
+    mut pvp: ResMut<crate::client::ui::pvp::Pvp界面>,
 ) {
     for (interaction, 按钮) in &mut interaction_query {
         if *interaction != Interaction::Pressed {
@@ -270,12 +271,9 @@ pub fn 搜索页_挑战按钮系统(
             搜索数据.消息 = Some("请先在携行队伍管理中选择参战生灵".to_string());
             continue;
         }
-        let _ = 网络通道.gui指令发送端.send(GUI指令::发起挑战(发起挑战请求 {
-            目标用户id: Some(按钮.用户id),
-            目标昵称: None,
-            战斗规模: 战斗规模::一对一,
-            参战生灵: 会话数据.携行队伍.clone(),
-        }));
+        pvp.目标 = Some(按钮.用户id);
+        pvp.提示.clear();
+        let _ = 网络通道.gui指令发送端.send(GUI指令::请求生灵列表);
         搜索数据.消息 = None;
         log::info!("已发送发起挑战请求: 目标用户id={}", 按钮.用户id);
     }

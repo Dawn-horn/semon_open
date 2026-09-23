@@ -1,5 +1,6 @@
 pub mod config;
 pub mod types;
+pub mod pvp;
 pub mod network;
 pub mod tls;
 // 统一传输抽象（「连接 ＝ 一条字节流」）：**声明在 `common/mod.rs`**（C-6 的原意 = 位置上移）。

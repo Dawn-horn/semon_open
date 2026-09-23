@@ -231,6 +231,8 @@ pub enum GUI指令 {
     发起挑战(crate::common::types::发起挑战请求),
     响应挑战(crate::common::types::响应挑战请求),
     提交出招(crate::common::types::提交出招请求),
+    Pvp行动(crate::common::pvp::Pvp行动请求),
+    取消挑战(u64),
     放弃战斗 { 战斗id: u64 },
     设置携行队伍(crate::common::types::设置携行队伍请求),
     搜索玩家(crate::common::types::搜索玩家请求),
@@ -292,7 +294,8 @@ impl GUI指令 {
             GUI指令::退出 => 指令类型::退出,
             GUI指令::发起挑战(_) => 指令类型::发起挑战,
             GUI指令::响应挑战(_) => 指令类型::响应挑战,
-            GUI指令::提交出招(_) => 指令类型::提交出招,
+            GUI指令::提交出招(_) | GUI指令::Pvp行动(_) => 指令类型::提交出招,
+            GUI指令::取消挑战(_) => 指令类型::响应挑战,
             GUI指令::放弃战斗 { .. } => 指令类型::放弃战斗,
             GUI指令::设置携行队伍(_) => 指令类型::设置携行队伍,
             GUI指令::搜索玩家(_) => 指令类型::搜索玩家,
@@ -389,6 +392,8 @@ pub enum 网络事件 {
     挑战响应(crate::common::types::响应挑战响应),
     战斗状态更新(crate::common::types::回合结算结果),
     战斗结束(crate::common::types::战斗结束推送),
+    Pvp快照(crate::common::pvp::Pvp快照),
+    Pvp行动结果(crate::common::pvp::Pvp行动响应),
     搜索玩家结果(crate::common::types::搜索玩家响应),
     携行队伍已更新,
     /// 设置携行队伍失败（服务端校验拒绝/异常）— 客户端据此复位 `队伍数据.保存中` 并提示。
@@ -554,7 +559,8 @@ pub async fn 运行网络任务(
             Some(GUI指令::捕获生灵) | Some(GUI指令::请求生灵列表) | Some(GUI指令::请求生灵详情(_)) => {
                 continue; // 未登录时忽略
             }
-            Some(GUI指令::发起挑战(_)) | Some(GUI指令::响应挑战(_)) | Some(GUI指令::提交出招(_))
+            Some(GUI指令::Pvp行动(_)) | Some(GUI指令::取消挑战(_))
+            | Some(GUI指令::发起挑战(_)) | Some(GUI指令::响应挑战(_)) | Some(GUI指令::提交出招(_))
             | Some(GUI指令::放弃战斗 { .. }) | Some(GUI指令::设置携行队伍(_)) | Some(GUI指令::搜索玩家(_))
             | Some(GUI指令::调整常用技巧 { .. }) | Some(GUI指令::发起PVE挑战(_))
             | Some(GUI指令::旅行(_)) | Some(GUI指令::派出探测舱(_)) | Some(GUI指令::探索移动(_))
@@ -919,6 +925,7 @@ async fn 已连接循环(
                         有在途请求 = false;
                         // 跟踪战斗状态
                         match &消息 {
+                            crate::common::消息类型::Pvp状态推送(s) => { 有活跃战斗 = s.结果.is_none(); }
                             crate::common::消息类型::战斗状态推送(_) => { 有活跃战斗 = true; }
                             crate::common::消息类型::战斗结束推送(_) => { 有活跃战斗 = false; }
                             crate::common::消息类型::PVE战斗状态推送(_) => { 有活跃战斗 = true; }
@@ -1029,6 +1036,12 @@ async fn 已连接循环(
                         if !发送身份帧(流, 重连上下文, 类型, 消息类型::响应挑战请求(请求), 事件发送端).await {
                             return false;
                         }
+                    }
+                    GUI指令::Pvp行动(请求) => {
+                        if !发送身份帧(流, 重连上下文, 类型, 消息类型::Pvp行动请求(请求), 事件发送端).await { return false; }
+                    }
+                    GUI指令::取消挑战(挑战id) => {
+                        if !发送身份帧(流, 重连上下文, 类型, 消息类型::取消挑战请求 { 挑战id }, 事件发送端).await { return false; }
                     }
                     GUI指令::提交出招(请求) => {
                         if !发送身份帧(流, 重连上下文, 类型, 消息类型::提交出招请求(请求), 事件发送端).await {
@@ -1188,6 +1201,12 @@ fn 处理服务器消息(
         消息类型::响应挑战响应(resp) => {
             let _ = 事件发送端.send(网络事件::挑战响应(resp));
             true
+        }
+        消息类型::Pvp状态推送(snapshot) => {
+            let _ = 事件发送端.send(网络事件::Pvp快照(snapshot)); true
+        }
+        消息类型::Pvp行动响应(response) => {
+            let _ = 事件发送端.send(网络事件::Pvp行动结果(response)); true
         }
         消息类型::战斗状态推送(结算) => {
             let _ = 事件发送端.send(网络事件::战斗状态更新(结算));
