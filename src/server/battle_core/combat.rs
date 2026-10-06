@@ -17,7 +17,8 @@ impl 战斗处理器 {
         if pvp_mode {
             let blocked = [损伤状态类型::眠靡, 损伤状态类型::霜凝, 损伤状态类型::烬焰, 损伤状态类型::痹滞].iter().any(|state| {
                 let v = a.损伤值表.get(state).copied().unwrap_or(0);
-                v >= 重症阈值 || (matches!(state, 损伤状态类型::眠靡 | 损伤状态类型::痹滞) && v >= 轻症阈值 && rng.gen_bool(0.25))
+                a.重症状态表.get(state).is_some_and(|turns| *turns > 0) || v >= 重症阈值
+                    || (matches!(state, 损伤状态类型::眠靡 | 损伤状态类型::痹滞) && v >= 轻症阈值 && rng.gen_bool(0.25))
             });
             if blocked { result.效果触发信息.push("受到控制，本回合无法行动，不扣怒气".into()); return result; }
         }
@@ -63,6 +64,19 @@ impl 战斗处理器 {
         if source.类型 != 技巧类型::妙窍 && source.属相.as_ref().is_some_and(|t| self.克制矩阵.查询克制倍率(t, &b.属相) == 0.0) { immune = true; }
         result.克制倍率 = multiplier; result.stab加成 = stab; result.超常发挥 = critical; result.免疫 = immune;
         if immune { result.效果触发信息.push("对手免疫，该技巧未产生效果".into()); return result; }
+        // 先合成本次技巧的伤害，再统一经过障壁和招架；固伤不能绕过防护。
+        let before = b.当前生命值;
+        let mut damage_target = b.clone();
+        damage_target.当前生命值 = damage_target.当前生命值.saturating_sub(damage);
+        for effect in &source.作用.效果列表 {
+            if matches!(effect.效果类型.as_str(), "固伤" | "扣挠" | "秒杀") {
+                if effect.效果类型 == "固伤" { damage_target.当前生命值 = u32::MAX; }
+                let prior = damage_target.当前生命值;
+                Self::运行效果(&registry, effect, a, &mut damage_target, source, damage, first, rng, &mut result.效果触发信息);
+                damage = damage.saturating_add(prior.saturating_sub(damage_target.当前生命值));
+                damage_target.当前生命值 = before.saturating_sub(damage);
+            }
+        }
         if matches!(source.类型, 技巧类型::攻法物理 | 技巧类型::攻法能量) {
             let refund = if pvp_mode { pvp::攻法回怒 } else { 15 };
             a.当前怒气值 = a.当前怒气值.saturating_add(refund).min(100);
@@ -79,15 +93,14 @@ impl 战斗处理器 {
                 if kind == "两者" || (kind == "物理" && source.类型 == 技巧类型::攻法物理) || (kind == "能量" && matches!(source.类型, 技巧类型::攻法能量 | 技巧类型::必杀)) { damage /= 2; }
             }
         }
-        if let Some(parry) = b.持续效果列表.iter_mut().find(|e| e.效果类型 == "招架") {
+        if let Some(parry) = b.持续效果列表.iter_mut().find(|e| e.效果类型 == "招架" && e.剩余回合数 > 0) {
             let count = parry.参数.get("次数").and_then(|v| v.as_integer()).unwrap_or(1);
             if damage > 0 && count > 0 { damage = 0; parry.参数["次数"] = toml::Value::Integer(count - 1); result.效果触发信息.push("招架抵挡伤害".into()); }
         }
-        let before = b.当前生命值;
         b.当前生命值 = b.当前生命值.saturating_sub(damage);
-        // 固伤/比例伤害属于本次命中，不再由旧兜底分支重复执行。
+        // 仁慈在最终扣血之后生效，吸取和反伤只使用实际损失。
         for effect in &source.作用.效果列表 {
-            if matches!(effect.效果类型.as_str(), "固伤" | "扣挠" | "秒杀" | "仁慈") {
+            if effect.效果类型 == "仁慈" {
                 Self::运行效果(&registry, effect, a, b, source, damage, first, rng, &mut result.效果触发信息);
             }
         }
@@ -95,7 +108,7 @@ impl 战斗处理器 {
         result.伤害 = actual;
         if actual > 0 {
             result.效果触发信息.push(format!("造成 {actual} 伤害{}", if critical { "（超常发挥）" } else { "" }));
-            result.损伤值变化 = Self::结算损伤值(b, &effective, actual, stab, &registry);
+            result.损伤值变化 = Self::结算损伤值_随机(b, &effective, actual, stab, &registry, rng);
         }
         // 击倒后仍完成吸取、自伤、反伤，才能正确处理同归于尽。
         for effect in &source.作用.效果列表 {
@@ -120,7 +133,10 @@ impl 战斗处理器 {
                     Some("渗蚀") => Some(损伤状态类型::渗蚀), Some("眠靡") => Some(损伤状态类型::眠靡), Some("霜凝") => Some(损伤状态类型::霜凝), Some("烬焰") => Some(损伤状态类型::烬焰), Some("痹滞") => Some(损伤状态类型::痹滞), _ => None };
                 if let Some(kind) = kind {
                     let amount = effect.参数.get("数值").and_then(|v| v.as_integer()).unwrap_or(0).max(0) as u32;
-                    Self::积累损伤值(if target_self { a } else { b }, &kind, amount, &registry);
+                    let target = if target_self { &mut *a } else { &mut *b };
+                    let prior = target.损伤值表.get(&kind).copied().unwrap_or(0);
+                    Self::积累损伤值_随机(target, &kind, amount, &registry, rng);
+                    result.损伤值变化.push((kind.clone(), target.损伤值表.get(&kind).copied().unwrap_or(0).saturating_sub(prior)));
                     result.效果触发信息.push(format!("{kind:?}损伤 +{amount}"));
                 }
             } else { Self::运行效果(&registry, effect, a, b, source, actual, first, rng, &mut result.效果触发信息); }
@@ -131,6 +147,8 @@ impl 战斗处理器 {
             b.当前怒气值 = b.当前怒气值.saturating_add(refund).min(100);
             if refund > 0 { result.效果触发信息.push(format!("对手回怒 +{refund}")); }
         }
+        result.力竭触发 = if b.当前生命值 == 0 { Some(参与方::乙方) }
+            else if a.当前生命值 == 0 { Some(参与方::甲方) } else { None };
         result
     }
 
