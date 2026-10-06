@@ -303,8 +303,17 @@ pub async fn 连接传输(地址: &str, tls配置: &crate::common::tls::Tls配�
 /// 循环 —— 否则"什么算有序关闭"就有两个定义；而若因为拿不到所有权就退回 `drop`，
 /// 那就**回退成 RST**（正是 `t146` 的现场成因，见上段文档）。
 pub(crate) async fn 有序关闭借用(传输: &mut 传输流) {
+    关闭写侧(传输).await;
+    读尽关闭流(传输).await;
+}
+
+/// 分流后的发送端也复用同一个有界 FIN 实现。
+pub(crate) async fn 关闭写侧<S: AsyncWriteExt + Unpin>(传输: &mut S) {
     // ① 半关闭：发送 `FIN`（此后本端不再写任何字节）
     let _ = timeout(写入超时, 传输.shutdown()).await;
+}
+
+pub(crate) async fn 读尽关闭流<S: AsyncReadExt + Unpin>(传输: &mut S) {
     // ② 读尽：把对端可能已经写来的字节读完（有界；`EOF`／错误／超时都收工）
     let mut 丢弃缓冲 = [0u8; 256];
     let _ = timeout(关闭读尽超时, async {

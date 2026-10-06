@@ -792,7 +792,14 @@ fn 网络桥接系统(
         }
         match 事件 {
             网络事件::Pvp快照(snapshot) => {
+                let 正在恢复 = pvp.断线;
                 if pvp.应用快照(snapshot) {
+                    if 正在恢复 {
+                        // 断线前的提交可能未送达；以同一请求 ID 重发，服务端幂等处理。
+                        if let Some(request) = pvp.待提交.clone() {
+                            let _ = 网络通道.gui指令发送端.send(GUI指令::Pvp行动(request));
+                        }
+                    }
                     挑战邀请数据.邀请 = None;
                     会话数据.有进行中对局 = pvp.快照.as_ref().filter(|s| s.结果.is_none()).map(|s| s.战斗id);
                     next_page.set(UiPage::Pvp战斗页);
@@ -801,12 +808,17 @@ fn 网络桥接系统(
             网络事件::Pvp行动结果(response) => {
                 pvp.应用响应(response);
             }
-            网络事件::断线重连中 | 网络事件::重连失败 => {
+            网络事件::断线重连中 => {
                 pvp.断线 = true;
                 pvp.提示 = "连接中断，正在恢复对局；断线宽限累计 120 秒".into();
             }
+            网络事件::重连失败 => {
+                pvp.断线 = true;
+                pvp.提示 = "自动重连未成功，请重新登录后查询对局结果".into();
+                next_page.set(UiPage::登录页);
+            }
             网络事件::重连成功 => {
-                pvp.断线 = false;
+                会话数据.登录状态 = 登录状态::已登录;
                 let _ = 网络通道.gui指令发送端.send(GUI指令::查询进行中对局);
             }
             网络事件::登录成功 { 会话令牌, 携行队伍, .. } => {
@@ -914,6 +926,15 @@ fn 网络桥接系统(
                 会话数据.熔断冷却剩余 = Some(剩余秒数);
             }
             网络事件::已断开 => {
+                if pvp.快照.as_ref().is_some_and(|s| s.结果.is_none()) {
+                    pvp.断线 = true;
+                    pvp.提示 = "连接中断，等待恢复对局；选招倒计时已暂停".into();
+                    挑战邀请数据.邀请 = None;
+                    pvp.发出邀请 = None;
+                    pvp.邀请处理中 = false;
+                    next_page.set(UiPage::Pvp战斗页);
+                    continue;
+                }
                 会话数据.会话令牌 = None;
                 会话数据.登录状态 = 登录状态::未登录;
                 会话数据.用户信息 = None;

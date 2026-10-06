@@ -66,11 +66,17 @@ impl Pvp房间 {
     }
 
     fn 计时(&mut self, now: Instant) {
+        let now = now.max(self.上次计时);
         let elapsed = now.saturating_duration_since(self.上次计时);
         self.上次计时 = now;
         if self.结果.is_some() { return; }
         if self.断线.iter().any(|x| *x) {
-            for i in 0..2 { if self.断线[i] { self.断线累计[i] += elapsed; } }
+            // 按最先耗尽的时点结束，不能因清扫间隔把先后耗尽误判为同时耗尽。
+            let first_expiry = (0..2).filter(|&i| self.断线[i])
+                .map(|i| Duration::from_secs(断线宽限秒数).saturating_sub(self.断线累计[i]))
+                .min().unwrap();
+            let charged = elapsed.min(first_expiry);
+            for i in 0..2 { if self.断线[i] { self.断线累计[i] += charged; } }
             let expired = self.断线累计.map(|d| d >= Duration::from_secs(断线宽限秒数));
             match expired {
                 [true, true] => self.结束(None, "双方断线超时"),
@@ -272,6 +278,8 @@ impl 战斗处理器 {
             let (attacker, defender) = if i == 0 { (&mut left[0], &mut right[0]) } else { (&mut right[0], &mut left[0]) };
             let result = self.结算技巧核心(attacker, defender, skill.as_ref(), i == first, true, &mut room.随机);
             for event in result.效果触发信息 { room.记录(format!("{}：{}", room.昵称[i], event)); }
+            // 一次行动的吸取、自伤、反伤已经执行完；此处出现力竭立即结束。
+            if Self::pvp判定力竭(room) { return; }
         }
         // 已力竭不会在回合末复活；双方末尾状态均执行完再判断平局。
         for i in 0..2 {
@@ -281,13 +289,19 @@ impl 战斗处理器 {
             }
         }
         room.版本 += 1;
+        if Self::pvp判定力竭(room) { return; }
+        if room.回合 >= 回合上限 { room.结束(None, "达到 100 回合上限"); }
+        else { room.开始回合(); }
+    }
+
+    fn pvp判定力竭(room: &mut Pvp房间) -> bool {
         match room.生灵.each_ref().map(|s| s.当前生命值 == 0) {
             [true, true] => room.结束(None, "双方力竭，平局"),
             [true, false] => room.结束(Some(room.用户[1]), "生灵力竭"),
             [false, true] => room.结束(Some(room.用户[0]), "生灵力竭"),
-            _ if room.回合 >= 回合上限 => room.结束(None, "达到 100 回合上限"),
-            _ => room.开始回合(),
+            _ => return false,
         }
+        true
     }
 
     pub async fn pvp提交(&self, user: u64, req: Pvp行动请求) -> Pvp行动响应 {
@@ -342,6 +356,8 @@ impl 战斗处理器 {
 
     pub(super) async fn pvp连接变化(&self, user: u64, offline: bool) {
         let mut lobby = self.pvp大厅.lock().await;
+        // 旧连接收尾可能晚于新连接注册，不能把已经重连的人再次标为离线。
+        if offline && self.活跃连接池.contains_key(&user.to_string()) { return; }
         let id = self.用户战斗状态.get(&user).map(|v| *v);
         let mut messages = vec![];
         if let Some(id) = id {
@@ -486,6 +502,93 @@ mod tests {
         assert_eq!(r.结果.as_ref().unwrap().胜者, Some(22));
     }
 
+    #[test]
+    fn pvp_断线清扫按最先耗尽时点判负() {
+        let now = Instant::now();
+        let mut r = room(now);
+        r.断线 = [true, true];
+        r.断线累计 = [Duration::from_secs(119), Duration::from_millis(119500)];
+        r.计时(now + Duration::from_secs(2));
+        assert_eq!(r.结果.as_ref().unwrap().胜者, Some(11));
+        assert_eq!(r.断线累计[0], Duration::from_millis(119500));
+
+        let mut simultaneous = room(now);
+        simultaneous.断线 = [true, true];
+        simultaneous.计时(now + Duration::from_secs(120));
+        assert_eq!(simultaneous.结果.unwrap().胜者, None);
+    }
+
+    #[tokio::test]
+    async fn pvp_击倒立即终局与行动双杀() {
+        let h = handler();
+        let mut r = room(Instant::now());
+        r.生灵[0].能力值表[4] = 1000;
+        r.生灵[0].当前生命值 = 1;
+        r.生灵[0].损伤值表.insert(损伤状态类型::渗蚀, 重症阈值);
+        r.技能[0][0].攻击性 = 1000;
+        r.行动 = [Some(Pvp行动::技巧(1)), Some(Pvp行动::技巧(1))];
+        h.pvp结算(&mut r);
+        assert_eq!(r.结果.as_ref().unwrap().胜者, Some(11));
+        assert_eq!(r.生灵[0].当前生命值, 1, "终局后不再执行持续伤害或后手行动");
+
+        let mut double = room(Instant::now());
+        double.生灵[0].能力值表[4] = 1000;
+        double.技能[0][0].攻击性 = 1000;
+        double.生灵[1].持续效果列表.push(持续效果 {
+            效果类型: "荆棘".into(), 剩余回合数: 1,
+            参数: effect("荆棘", "比例 = 1.0").参数,
+        });
+        double.行动 = [Some(Pvp行动::技巧(1)), Some(Pvp行动::调息)];
+        h.pvp结算(&mut double);
+        assert_eq!(double.结果.unwrap().胜者, None, "致命攻击后仍完成反伤");
+        assert_eq!(double.生灵.each_ref().map(|s| s.当前生命值), [0, 0]);
+    }
+
+    #[tokio::test]
+    async fn pvp_真实结算_固伤也经过障壁和招架() {
+        let h = handler();
+        let mut rng = StdRng::seed_from_u64(2);
+        let mut fixed = skill(8, 技巧类型::攻法能量, 10, 精准度::必中);
+        fixed.攻击性 = 0;
+        fixed.作用.效果列表 = vec![effect("固伤", "数值 = 40")];
+        let (mut a, mut b) = (creature(1), creature(2));
+        b.持续效果列表.push(持续效果 { 效果类型: "障壁".into(), 剩余回合数: 2,
+            参数: effect("障壁", "伤害类型 = '两者'").参数 });
+        let out = h.结算技巧核心(&mut a, &mut b, Some(&fixed), true, true, &mut rng);
+        assert_eq!(out.伤害, 20);
+        assert_eq!(b.当前生命值, 80);
+        let anger = b.当前怒气值;
+        b.持续效果列表.push(持续效果 { 效果类型: "招架".into(), 剩余回合数: 2,
+            参数: effect("招架", "次数 = 1").参数 });
+        let out = h.结算技巧核心(&mut a, &mut b, Some(&fixed), true, true, &mut rng);
+        assert_eq!(out.伤害, 0);
+        assert_eq!(b.当前怒气值, anger, "零伤害不触发受击回怒");
+        assert_eq!(b.当前生命值, 80);
+        let out = h.结算技巧核心(&mut a, &mut b, Some(&fixed), true, true, &mut rng);
+        assert_eq!(out.伤害, 20, "招架次数耗尽后不能继续抵挡");
+    }
+
+    #[tokio::test]
+    async fn pvp_真实结算_重症控制不提前解除且力竭不复活() {
+        let h = handler();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut a, mut b) = (creature(1), creature(2));
+        a.损伤值表.insert(损伤状态类型::眠靡, 75);
+        a.重症状态表.insert(损伤状态类型::眠靡, 1);
+        let anger = a.当前怒气值;
+        let out = h.结算技巧核心(&mut a, &mut b, None, true, true, &mut rng);
+        assert!(!out.命中);
+        assert_eq!(a.当前怒气值, anger);
+        assert!(out.效果触发信息.iter().any(|s| s.contains("受到控制")));
+        a.损伤值表.clear(); a.重症状态表.clear();
+        let mut lethal = skill(9, 技巧类型::攻法物理, 0, 精准度::必中);
+        lethal.属相 = Some(属相::毒); lethal.攻击性 = 2000;
+        b.损伤值表.insert(损伤状态类型::渗蚀, 110);
+        let out = h.结算技巧核心(&mut a, &mut b, Some(&lethal), true, true, &mut rng);
+        assert_eq!(b.当前生命值, 0, "击倒后积累损伤不能恢复到 1 HP");
+        assert_eq!(out.力竭触发, Some(参与方::乙方));
+    }
+
     #[tokio::test]
     async fn pvp_真实结算_怒气与必杀边界() {
         let h = handler();
@@ -604,7 +707,7 @@ mod tests {
             let (stream, _) = listener.accept().await.unwrap();
             peers.push(peer);
             connections.insert(user.to_string(), 活跃连接推送句柄 {
-                流: Arc::new(Mutex::new(crate::common::network::传输流::明文(stream))),
+                流: Arc::new(Mutex::new(tokio::io::split(crate::common::network::传输流::明文(stream)).1)),
                 用户信息: 用户信息 { id: user, 昵称: name.into(), 创建时间: 0 },
             });
         }

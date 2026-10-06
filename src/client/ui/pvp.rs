@@ -2,6 +2,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use std::time::Instant;
+use std::collections::HashSet;
 use crate::common::{pvp::*, types::*};
 use crate::client::network_task::GUI指令;
 use super::{resources::*, UiPage};
@@ -17,14 +18,21 @@ pub struct Pvp界面 {
     pub 断线: bool,
     pub 待提交: Option<Pvp行动请求>,
     收到时刻: Option<Instant>,
-    已关闭: Option<u64>,
+    已关闭: HashSet<u64>,
 }
 
 impl Pvp界面 {
     pub fn 应用快照(&mut self, snapshot: Pvp快照) -> bool {
-        if self.已关闭 == Some(snapshot.战斗id) { return false; }
-        if self.快照.as_ref().is_some_and(|old| old.战斗id == snapshot.战斗id && old.版本 > snapshot.版本) { return false; }
+        if self.已关闭.contains(&snapshot.战斗id) { return false; }
+        if self.快照.as_ref().is_some_and(|old| old.战斗id == snapshot.战斗id && old.版本 >= snapshot.版本) { return false; }
         if snapshot.己方位置 > 1 { return false; }
+        if let Some(old) = &self.快照 {
+            if old.战斗id != snapshot.战斗id {
+                // 新房间只在上一场结束后接管；旧房间消息不能覆盖新一场。
+                if old.结果.is_none() { return false; }
+                self.已关闭.insert(old.战斗id);
+            }
+        }
         if snapshot.已提交[snapshot.己方位置] || self.待提交.as_ref().is_some_and(|r| r.回合 != snapshot.回合 || r.战斗id != snapshot.战斗id) || snapshot.结果.is_some() { self.待提交 = None; }
         self.发出邀请 = None; self.目标 = None; self.邀请处理中 = false; self.断线 = false;
         self.收到时刻 = Some(Instant::now()); self.快照 = Some(snapshot);
@@ -93,11 +101,11 @@ pub fn 界面系统(
                 ui.label(&result.原因);
                 ui.horizontal(|ui| {
                     if ui.button("再次挑战").clicked() {
-                        data.已关闭 = Some(snapshot.战斗id); data.快照 = None; data.目标 = Some(snapshot.用户[them]);
+                        data.已关闭.insert(snapshot.战斗id); data.快照 = None; data.目标 = Some(snapshot.用户[them]);
                         data.提示.clear(); next.set(UiPage::玩家搜索页);
                         let _ = channel.gui指令发送端.send(GUI指令::请求生灵列表);
                     }
-                    if ui.button("返回主页").clicked() { data.已关闭 = Some(snapshot.战斗id); data.快照 = None; next.set(UiPage::主页); }
+                    if ui.button("返回主页").clicked() { data.已关闭.insert(snapshot.战斗id); data.快照 = None; next.set(UiPage::主页); }
                 });
             } else {
                 let ready = !data.断线 && data.待提交.is_none() && !snapshot.已提交[me] && snapshot.阶段 == Pvp阶段::选招;
@@ -135,7 +143,10 @@ pub fn 界面系统(
             }
             let selection = data.选中.filter(|id| session.携行队伍.contains(id));
             let selected_detail = details.实例.as_ref().filter(|s| Some(s.实例id) == selection);
-            let skills: Vec<_> = details.已解锁技巧.iter().filter(|skill| selected_detail.is_some_and(|s| s.常用技巧.is_empty() || s.常用技巧.contains(&skill.id))).take(4).collect();
+            let skills: Vec<_> = details.已解锁技巧.iter().filter(|skill| selected_detail.is_some_and(|s| {
+                (s.常用技巧.is_empty() || s.常用技巧.contains(&skill.id))
+                    && (skill.类型 != 技巧类型::必杀 || matches!(s.成长阶段, 成长阶段::熟 | 成长阶段::巅))
+            })).take(4).collect();
             let valid = selected_detail.is_some() && !skills.is_empty();
             for skill in &skills { ui.label(format!("{} · {} 怒", skill.名称, 技巧消耗(skill))).on_hover_text(技巧说明(skill)); }
             if selection.is_none() { ui.label("请选择一只生灵"); }
@@ -160,5 +171,61 @@ pub fn 界面系统(
             if ui.button("取消邀请").clicked() { let _ = channel.gui指令发送端.send(GUI指令::取消挑战(id)); }
             ui.label(&data.提示);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn 快照(id: u64, version: u64, side: usize) -> Pvp快照 {
+        let creature = 战斗生灵快照 {
+            实例id: 1, 模板编号: 1, 昵称: None, 属相: 属相::普, 成长度: 10,
+            最大生命值: 100, 当前生命值: 100, 当前怒气值: 35,
+            群类_物理: 50, 群类_能量: 50, 群类_物甲: 50, 群类_能抗: 50, 群类_敏捷: 50,
+            常用技巧: vec![], 损伤值表: Default::default(), 重症状态表: Default::default(),
+            临时属性修正: 临时属性修正 { 物甲减少: 0, 能抗减少: 0, 敏捷减少: 0 },
+            能力值表: [50; 5], 能力等级表: Default::default(), 持续效果列表: vec![],
+            连击计数表: Default::default(), 已使用必杀技: false,
+        };
+        Pvp快照 { 战斗id: id, 战斗类型: 战斗类型::PVP, 版本: version, 回合: 1,
+            己方位置: side, 用户: [11, 22], 昵称: ["甲".into(), "乙".into()], 生灵: [creature.clone(), creature],
+            阶段: Pvp阶段::选招, 已提交: [false; 2], 已断线: [false; 2], 断线剩余秒数: [120; 2],
+            选招剩余毫秒: 60_000, 截止时间: None, 技能: vec![], 日志: vec![], 结果: None }
+    }
+
+    #[test]
+    fn pvp_ui_重复乱序与旧对局快照不能覆盖新局() {
+        let mut data = Pvp界面::default();
+        assert!(data.应用快照(快照(7, 2, 1)));
+        assert_eq!(data.快照.as_ref().unwrap().己方位置, 1);
+        let received = data.收到时刻;
+        assert!(!data.应用快照(快照(7, 2, 1)), "重复消息不能重置倒计时或导航");
+        assert_eq!(data.收到时刻, received);
+        assert!(!data.应用快照(快照(7, 1, 1)));
+        let mut end = 快照(7, 3, 1);
+        end.阶段 = Pvp阶段::已结束; end.结果 = Some(Pvp结果 { 胜者: Some(22), 原因: "正常结束".into() });
+        assert!(data.应用快照(end.clone()));
+        assert!(data.应用快照(快照(8, 1, 0)));
+        end.版本 = 100;
+        assert!(!data.应用快照(end), "已结束的旧房间不能抢回画面");
+        assert_eq!(data.快照.as_ref().unwrap().战斗id, 8);
+    }
+
+    #[test]
+    fn pvp_ui_恢复快照保留未确认请求并按己方提交解除等待() {
+        let mut data = Pvp界面::default();
+        data.应用快照(快照(7, 1, 1));
+        data.待提交 = Some(Pvp行动请求 { 战斗id: 7, 回合: 1, 请求id: 99, 行动: Pvp行动::调息 });
+        data.断线 = true;
+        assert!(data.应用快照(快照(7, 2, 1)));
+        assert_eq!(data.待提交.as_ref().unwrap().请求id, 99, "可幂等重发原请求");
+        let mut ack = 快照(7, 3, 1);
+        ack.已提交[0] = true;
+        data.应用快照(ack.clone());
+        assert!(data.待提交.is_some(), "对手提交不能当成己方确认");
+        ack.版本 += 1; ack.已提交[1] = true;
+        data.应用快照(ack);
+        assert!(data.待提交.is_none());
     }
 }
