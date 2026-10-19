@@ -14,7 +14,7 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::tasks::{Task, TaskPool, TaskPoolBuilder};
 use bevy::window::PrimaryWindow;
 
-use semon::render::app::build_terrain_app;
+use semon::render::app::{build_terrain_app_带配置, 读取阴影配置};
 use semon::render::chunk::{ChunkCoord, 所在块坐标};
 use semon::render::density::{DensityField, sample_to_array_sequential, 体积密度场};
 use semon::render::surface_nets::{SurfaceNetsResult, extract_interpolated};
@@ -131,10 +131,15 @@ fn main() -> AppExit {
         }
     }
     let benchmark = args.iter().any(|a| a == "--benchmark");
+    let mut shadow_config = 读取阴影配置();
+    if args.iter().any(|a| a == "--no-shadows") {
+        shadow_config.开阴影 = false;
+        shadow_config.档位 = "B";
+    }
     let config = DemoConfig {
         benchmark,
         show_hud: !benchmark || args.iter().any(|a| a == "--show-hud"),
-        shadows: !args.iter().any(|a| a == "--no-shadows"),
+        shadows: shadow_config.开阴影,
     };
     if let Err(e) = std::fs::create_dir_all(OUTPUT) {
         eprintln!("无法创建输出目录 {OUTPUT}：{e}");
@@ -144,7 +149,7 @@ fn main() -> AppExit {
     let pool = TaskPoolBuilder::new().num_threads(workers).thread_name("terrain".into()).build();
     println!("Semon 地形探索 · {} · {workers} 个地形线程 · 水平半径 {RADIUS}",
         if benchmark { "自动验收" } else { "自由探索：按 F1 查看操作，Esc 退出" });
-    let mut app = build_terrain_app();
+    let mut app = build_terrain_app_带配置(shadow_config);
     app.insert_resource(config)
         .insert_resource(TerrainPool(pool))
         .insert_resource(StreamState::default())
@@ -355,13 +360,12 @@ fn camera_controls(
     config: Res<DemoConfig>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>, mouse: Res<AccumulatedMouseMotion>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<&mut Transform, With<Camera3d>>, mut lights: Query<&mut DirectionalLight>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
     mut initialized: Local<bool>,
 ) {
     let Ok(mut camera) = cameras.single_mut() else { return };
     if !*initialized {
         *camera = initial_view();
-        for mut light in &mut lights { light.shadows_enabled = config.shadows; }
         *initialized = true;
     }
     if config.benchmark || !windows.single().is_ok_and(|w| w.focused) { return; }

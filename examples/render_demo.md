@@ -36,4 +36,16 @@ cargo run --example render_demo -- --benchmark --show-hud
 
 使用 `--no-shadows` 可进行无阴影性能对照。基准模式禁止手动移动，避免改变测量路线；超时、截图/报告写入失败或飞行中近处缺块会返回非零退出码。
 
+## 启动与渲染性能诊断
+
+远端开发分支的专用诊断保留为独立入口：
+
+```powershell
+cargo run --example render_probe
+```
+
+该入口自动加载、飞行、截图并退出，保留墙钟与虚拟帧时间对照、启动里程碑、Update/Last/render+present 分段诊断和预热对照。历史输出路径与诊断标签保持原样；地形流送和采样参数与自由探索入口不同，性能数字不能直接比较。
+
+两个入口共享 `src/render/app.rs` 的阴影配置：`SEMON_SHADOW=on|off`、`SEMON_CASCADE` 和 `SEMON_SHADOWMAP`。诊断入口另支持 `SEMON_WARMUP=on|off`；自由探索入口的 `--no-shadows` 优先于阴影环境变量。
+
 演示采用半单位体素、密度零交点插值和密度梯度法线；旧中点提取入口保留供现有调用方使用。后台专用线程池限制在途任务，并按距离加载固定高度带；雾的远端位于正常加载范围内。
