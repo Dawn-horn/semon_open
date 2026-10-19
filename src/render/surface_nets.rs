@@ -53,6 +53,20 @@ fn 角索引(编码: usize) -> [usize; 3] {
 /// * `origin`：体素 `(0,0,0)` 中心的世界坐标。
 /// * `voxel_size`：体素边长（体素中心间距）。
 pub fn extract(density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: f32) -> SurfaceNetsResult {
+    extract_impl(density, dims, origin, voxel_size, false)
+}
+
+/// 按密度线性插值零交点，避免中点量化造成的地形台阶。
+/// 与 `extract` 共用拓扑与绕向；原入口保留已有中点契约。
+pub fn extract_interpolated(
+    density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: f32,
+) -> SurfaceNetsResult {
+    extract_impl(density, dims, origin, voxel_size, true)
+}
+
+fn extract_impl(
+    density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: f32, interpolate: bool,
+) -> SurfaceNetsResult {
     let [nx, ny, nz] = dims;
     let need = nx * ny * nz;
     if nx < 2 || ny < 2 || nz < 2 || density.len() < need {
@@ -95,8 +109,17 @@ pub fn extract(density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: 
                 for e in CELL_EDGES {
                     let (a, b) = (e[0], e[1]);
                     if (角密度[a] > 0.0) != (角密度[b] > 0.0) {
+                        let t = if interpolate {
+                            (角密度[a] / (角密度[a] - 角密度[b])).clamp(0.0, 1.0)
+                        } else {
+                            0.5
+                        };
                         for m in 0..3 {
-                            和[m] += (角世界[a][m] + 角世界[b][m]) * 0.5;
+                            和[m] += if interpolate {
+                                角世界[a][m] + (角世界[b][m] - 角世界[a][m]) * t
+                            } else {
+                                (角世界[a][m] + 角世界[b][m]) * 0.5
+                            };
                         }
                         交边数 += 1;
                     }
@@ -187,6 +210,31 @@ pub fn extract(density: &[f32], dims: [usize; 3], origin: [f32; 3], voxel_size: 
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn 插值_非格点斜面精确且保持旧拓扑() {
+        let dims = [10usize; 3];
+        let origin = [8.0f32, -8.0, 16.0];
+        let step = 0.5;
+        let plane = |p: [f32; 3]| -5.87 + 0.17 * (p[0] - 8.0)
+            - 0.09 * (p[2] - 16.0) - p[1];
+        let mut values = Vec::new();
+        for x in 0..10 {
+            for y in 0..10 {
+                for z in 0..10 {
+                    values.push(plane([origin[0] + x as f32 * step,
+                        origin[1] + y as f32 * step, origin[2] + z as f32 * step]));
+                }
+            }
+        }
+        let smooth = extract_interpolated(&values, dims, origin, step);
+        let midpoint = extract(&values, dims, origin, step);
+        assert!(!smooth.indices.is_empty());
+        assert_eq!(smooth.indices, midpoint.indices);
+        let max_error = smooth.vertices.iter().map(|&p| plane(p).abs()).fold(0.0f32, f32::max);
+        assert!(max_error < 0.00001, "插值顶点应落在解析斜面：{max_error}");
+        assert!(midpoint.vertices.iter().any(|&p| plane(p).abs() > 0.01), "中点对照必须暴露量化误差");
+    }
 
     /// ① `2×2×2` 单 `cell` 全负 ⇒ 空网格。
     #[test]

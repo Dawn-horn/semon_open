@@ -214,6 +214,33 @@ pub fn sample_to_array(
     out
 }
 
+/// 串行采样版本，供“外层已经按块并行”的调用方使用。
+///
+/// `sample_to_array` 适合单块独立计算；Bevy 的 `ComputeTaskPool` 同时处理多个块时若继续在
+/// 每个块内启动 Rayon，会形成嵌套并行并抢占渲染线程。此函数保持完全相同的行主序与浮点
+/// 计算顺序，只把并行层交给调用方。
+pub fn sample_to_array_sequential(
+    field: &dyn DensityField,
+    origin: [f32; 3],
+    dims: [usize; 3],
+    voxel_size: f32,
+) -> Vec<f32> {
+    let [nx, ny, nz] = dims;
+    let mut out = vec![0.0f32; nx * ny * nz];
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                out[(i * ny + j) * nz + k] = field.sample([
+                    origin[0] + i as f32 * voxel_size,
+                    origin[1] + j as f32 * voxel_size,
+                    origin[2] + k as f32 * voxel_size,
+                ]);
+            }
+        }
+    }
+    out
+}
+
 /// 桥接 ＋ 提取一步到位（便捷封装；等价于 `surface_nets::extract(&sample_to_array(..), ..)`）。
 pub fn sample_and_extract(
     field: &dyn DensityField,
@@ -222,6 +249,21 @@ pub fn sample_and_extract(
     voxel_size: f32,
 ) -> SurfaceNetsResult {
     surface_nets::extract(&sample_to_array(field, origin, dims, voxel_size), dims, origin, voxel_size)
+}
+
+/// 串行采样后提取；用于外层已经通过任务池并行多个块的场景。
+pub fn sample_and_extract_sequential(
+    field: &dyn DensityField,
+    origin: [f32; 3],
+    dims: [usize; 3],
+    voxel_size: f32,
+) -> SurfaceNetsResult {
+    surface_nets::extract(
+        &sample_to_array_sequential(field, origin, dims, voxel_size),
+        dims,
+        origin,
+        voxel_size,
+    )
 }
 
 // ══════════════════════ 真三维体积密度场（`t5` · Sprint 1 · 2.5D → 3D） ══════════════════════
@@ -264,6 +306,10 @@ pub struct 体积密度场 {
     pub 洞穴阈值: f32,
     /// 洞穴雕刻深度（空腔中心的最大负密度贡献；世界单位）。
     pub 洞穴深度: f32,
+    /// 地表下必须保留的最小覆土厚度（按未雕刻密度近似世界距离）。
+    pub 洞穴覆土: f32,
+    /// 从完整覆土到完整洞穴雕刻的平滑过渡厚度。
+    pub 洞穴过渡: f32,
     /// 噪声种子（同种子 ⇒ 确定性）。
     pub seed: u64,
     /// 域扭曲噪声机（构造时预建；种子 = `seed ^ 0xA5A5…`）。
@@ -289,6 +335,8 @@ impl 体积密度场 {
             洞穴频率: 0.08,
             洞穴阈值: 0.12,
             洞穴深度: 6.0,
+            洞穴覆土: 1.75,
+            洞穴过渡: 1.5,
             seed,
             扭曲机: Perlin::new(seed ^ 0xA5A5_5A5A_1234_5678),
             地形机: Perlin::new(seed ^ 0x5A5A_A5A5_9ABC_DEF0),
@@ -335,7 +383,12 @@ impl DensityField for 体积密度场 {
     fn sample(&self, pos: [f32; 3]) -> f32 {
         let r = self.扭曲坐标(pos);
         let 位移 = self.位移振幅 * fbm(&self.地形机, r, self.位移频率, self.位移倍频);
-        self.基准密度(pos[1]) + 位移 + self.洞穴密度(pos)
+        let 未雕刻密度 = self.基准密度(pos[1]) + 位移;
+        // 洞穴只在地表覆土层以下逐渐生效，避免噪声薄带直接把地表切成整齐断崖与漂浮岛。
+        // smoothstep 让洞壁在过渡带连续，不引入新的硬密度台阶。
+        let t = ((未雕刻密度 - self.洞穴覆土) / self.洞穴过渡.max(f32::EPSILON)).clamp(0.0, 1.0);
+        let 覆土混合 = t * t * (3.0 - 2.0 * t);
+        未雕刻密度 + self.洞穴密度(pos) * 覆土混合
     }
 }
 
@@ -428,6 +481,20 @@ mod tests {
             }
         }
         assert!(不同点 > 0, "不同 seed 应产生不同噪声（判别力）");
+    }
+
+    /// 串行采样与 Rayon 采样必须逐位一致，确保任务级并行只改变调度、不改变地形。
+    #[test]
+    fn 串行采样_与并行逐位一致() {
+        let field = 地形密度场::new(1.0, NoiseDensity::new(0.08, 2.0, 3, 0.0, 17));
+        let origin = [-3.0, -2.0, 1.0];
+        let dims = [9, 7, 8];
+        let a = sample_to_array(&field, origin, dims, 0.5);
+        let b = sample_to_array_sequential(&field, origin, dims, 0.5);
+        assert_eq!(a.len(), 9 * 7 * 8, "判定面规模必须非零且等于 504");
+        for (i, (va, vb)) in a.iter().zip(&b).enumerate() {
+            assert_eq!(va.to_bits(), vb.to_bits(), "串并行采样必须逐位一致 @ {i}");
+        }
     }
 
     /// ⑤ 桥接顺序口径（`P-19`）：`sample_to_array[k]` 必须等于
@@ -683,6 +750,34 @@ mod t5_tests {
         }
         assert_eq!(总点, 128, "判定面规模 = 128 采样点（非 0）");
         assert!(不同点 > 0, "不同 seed 应产生不同密度（判别力）：不同点 = {不同点}");
+    }
+
+    /// 洞穴不得切穿预留覆土层，同时在更深处仍必须真实参与密度场。
+    #[test]
+    fn 体积场_洞穴覆土保护_且深层仍生效() {
+        let field = 体积密度场::new(0.0, 42);
+        let mut 无洞穴 = 体积密度场::new(0.0, 42);
+        无洞穴.洞穴深度 = 0.0;
+        let mut 覆土点 = 0usize;
+        let mut 深层变化点 = 0usize;
+        for xi in 0..12usize {
+            for zi in 0..12usize {
+                for yi in 0..40usize {
+                    let p = [xi as f32 * 2.0 - 11.0, yi as f32 * 0.5 - 14.0, zi as f32 * 2.0 - 11.0];
+                    let base = 无洞穴.sample(p);
+                    let carved = field.sample(p);
+                    if base > 0.0 && base <= field.洞穴覆土 {
+                        覆土点 += 1;
+                        assert_eq!(carved.to_bits(), base.to_bits(), "覆土层不得被洞穴改写 @ {p:?}");
+                    }
+                    if base > field.洞穴覆土 + field.洞穴过渡 && carved.to_bits() != base.to_bits() {
+                        深层变化点 += 1;
+                    }
+                }
+            }
+        }
+        assert!(覆土点 > 0, "覆土判定面必须非空");
+        assert!(深层变化点 > 0, "深层洞穴必须仍参与密度场（可失败对照）");
     }
 
     /// ④ **域扭曲**（A2）：① 扭曲位移非平凡（最大位移 > 0.5 世界单位 ⇒ 山脉 ∕ 峡谷的

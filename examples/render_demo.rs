@@ -1,762 +1,614 @@
-//! Sprint 2 无限块流 demo（`t7` → `t8` 仪表 → `t9` 优化 → **`t10` 永不阻塞 ∕ 帧预算 ∕ 延迟构建**）。
-//!
-//! **目标 = 飞到哪生成到哪 ∕ 无限世界 ∕ 0.1% low ≤ 16ms。**
-//! 管线（每帧，`Update`；★ `t10` 四原则）：
-//!   ① `块流调度`：`Camera Transform` → `所在块坐标` → 缺失块按契曼距离排序 → 每帧 ≤`4` 任务
-//!      spawn 到 `ComputeTaskPool`；worker 侧产出**完整 `Mesh`**（顶点 ∕ 索引 ∕ 平滑法线全在
-//!      worker ⇒ **A3 延迟构建**）；
-//!   ② `提取收割`：**只收割 `is_finished` 任务**，`poll_once` 非阻塞取值（**`block_on` 全删**
-//!      ⇒ **A1 永不阻塞**；未完成留队列下帧续收）⇒ 每帧 ≤`2`；
-//!   ②′ `上传系统`：每帧 ≤`1` 个 `Mesh` → 主线程只做 `Assets::add` → `Commands::spawn` **延迟
-//!      实体**（**A4**：下一帧应用 ⇒ 零帧内开销）；
-//!   ③ `卸载系统`：`应卸载`（契曼 > R+1 迟滞）⇒ `despawn`；
-//!   ④ **A2 帧预算**：本帧块流操作起点计时 ⇒ 任何一步超 `8ms` ⇒ 立即停止 ⇒ 下帧续。
-//! **自动飞行验证**：加载稳定 → 截图 A → 自动飞行 `8 s` → 截图 B → 退出 ＋ 完整统计 ＋ t9 基线对照。
-//! ★ **只调用不改**：`surface_nets` ∕ `density` ∕ `chunk` ∕ `plugin` 均按现役契约（本单 `outOfScope`）。
+//! 持续自由探索：cargo run --example render_demo
+//! 自动验收：cargo run --example render_demo -- --benchmark --show-hud
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bevy::app::AppExit;
 use bevy::asset::RenderAssetUsages;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::tasks::{ComputeTaskPool, Task, TaskPool};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use bevy::tasks::{Task, TaskPool, TaskPoolBuilder};
+use bevy::window::PrimaryWindow;
 
 use semon::render::app::build_terrain_app;
-use semon::render::chunk::{所在块坐标, 应卸载, 块距离, ChunkCoord};
-use semon::render::density::{sample_and_extract, 体积密度场};
-use semon::render::surface_nets::SurfaceNetsResult;
+use semon::render::chunk::{ChunkCoord, 所在块坐标};
+use semon::render::density::{DensityField, sample_to_array_sequential, 体积密度场};
+use semon::render::surface_nets::{SurfaceNetsResult, extract_interpolated};
 
-/// 高度基准 ∕ 种子（`体积密度场`；同 `seed` ⇒ 三台 Perlin 确定 ⇒ 逐位可复现）。
-const 高度基准: f32 = 0.0;
-const 密度种子: u64 = 42;
-/// 块世界尺寸（与 `plugin::CHUNK_WORLD_SIZE` 同值口径）。
-const 块尺寸: f32 = 8.0;
-/// 体素尺寸（= `块尺寸 / 32`，与 `chunk::Lod::Near` 口径一致）。
-const 体素: f32 = 0.25;
-/// 采样维度（= `CHUNK_DIMS + 2` 共享边界圈，与 `chunk::SAMPLE_DIMS` 同口径）。
-const 采样维度: [usize; 3] = [34, 34, 34];
-/// 渲染半径（块；契曼距离 ∕ 立方环 `−R..=R`；派单 A2 指定 `R = 3`）。
-const 渲染半径: i32 = 3;
-/// 每帧最多入队的提取任务数（`t9` A3：`8 → 4`，摊平 `ComputeTaskPool` 负载）。
-const 每帧提取上限: usize = 4;
-/// 每帧最多收割的已完成任务数（`t9` A1 ∕ `t10` A1：`poll_once` 非阻塞取值）。
-const 每帧收割上限: usize = 2;
-/// 每帧最多上传的 `Mesh` 数（`t9` A2 ∕ `t10` A4：`Commands::spawn` 延迟实体）。
-const 每帧上传上限: usize = 1;
-/// 已提取待上传队列容量（收割背压：队列满 ⇒ 暂停收割，已完成任务留 `提取中` 下帧续收）。
-const 已提取上限: usize = 4;
-/// 帧预算（`t10` A2）：本帧块流操作总时长上限 —— 超出 ⇒ 立即停止 ⇒ 下帧续。
-const 帧预算ms: f64 = 8.0;
-/// 自动飞行速度（世界单位 ∕ 秒）与时长（秒）。
-const 飞行速度: f32 = 12.0;
-const 飞行秒: f32 = 8.0;
-/// 加载稳定兜底（秒）：加载阶段超时也进入飞行阶段（截图内容如实反映当时状态）。
-const 加载兜底秒: u64 = 40;
-const 截图A路径: &str = ".dsh/work/p3/screenshot-stream-a.png";
-const 截图B路径: &str = ".dsh/work/p3/screenshot-stream-b.png";
-/// 帧时间环形缓冲容量（`t8` A1）与性能报告落盘路径（`t10` → `p4fix2`）。
-const 帧缓冲容量: usize = 1000;
-const 性能报告路径: &str = ".dsh/work/p4fix2/性能报告-优化后2.txt";
-/// 稳态口径（补充信息项）：跳过前 N 帧（启动 ∕ GPU 初始化抖动不计入稳态判定面）。
-const 稳态起始帧: usize = 30;
+const CHUNK_SIZE: f32 = 8.0;
+const VOXEL_SIZE: f32 = 0.5;
+const SAMPLE_DIMS: [usize; 3] = [18; 3];
+const RADIUS: i32 = 6;
+const MIN_Y: i32 = -2;
+const MAX_Y: i32 = 0;
+const FLIGHT_SECONDS: f32 = 8.0;
+const FLIGHT_SPEED: f32 = 12.0;
+const OUTPUT: &str = ".dsh/work/terrain-polish";
+const BUDGET: Duration = Duration::from_millis(2);
+const MAX_UPLOADS: usize = 2;
+const MAX_READY: usize = 12;
 
-/// ★ `t9` 基线读数（A4 对照基准；实测于 `t9` 同飞行路径，见 `.dsh/work/p4fix/性能报告-优化后.txt`）。
-const 基线_平均帧ms: f64 = 16.08;
-const 基线_low1ms: f64 = 150.66;
-const 基线_low01ms: f64 = 250.00;
-const 基线_p99ms: f64 = 37.67;
-const 基线_提取帧ms: f64 = 18.97;
-const 基线_非提取帧ms: f64 = 9.47;
-
-/// 单帧记录（`t8` A1 ∕ A3）：帧时间 ＋ 本帧块流操作计数 ＋ 阶段标记。
-#[derive(Clone, Copy, Debug)]
-struct 帧记录 {
-    /// 本帧时长（`Time::delta_secs_f64` × 1000 = ms）。
-    帧时间ms: f64,
-    /// 本帧新入队提取任务数。
-    入队: u32,
-    /// 本帧完成提取的块数（含空结果）。
-    完成: u32,
-    /// 本帧生成实体的块数（上传 `Mesh`；空结果不计）。
-    上传: u32,
-    /// 本帧卸载的块数。
-    卸载: u32,
-    /// 阶段标记：`0` = 加载 ∕ `1` = 飞行 ∕ `2` = 收尾。
-    阶段标记: u8,
-}
-
-/// 帧表（`t8` A1）：帧时间环形缓冲（容量 `1000`）＋ 全程向量（百分位判定面）＋ 本帧计数器。
 #[derive(Resource)]
-struct 帧表 {
-    环形: VecDeque<f64>,
-    全部: Vec<帧记录>,
-    本帧入队: u32,
-    本帧完成: u32,
-    本帧上传: u32,
-    本帧卸载: u32,
+struct DemoConfig { benchmark: bool, show_hud: bool, shadows: bool }
+#[derive(Resource)]
+struct TerrainPool(TaskPool);
+#[derive(Resource)]
+struct TerrainMaterial(Handle<StandardMaterial>);
+
+#[derive(Resource, Default)]
+struct StreamState {
+    loaded: HashMap<ChunkCoord, Option<Entity>>,
+    running: HashMap<ChunkCoord, Task<Option<Mesh>>>,
+    ready: VecDeque<(ChunkCoord, Mesh)>,
+    wanted: Vec<ChunkCoord>,
+    center: Option<ChunkCoord>,
+    added: usize,
+    removed: usize,
+    max_running: usize,
+    max_loaded: usize,
 }
 
-impl 帧表 {
-    fn 记录(&mut self, 帧时间ms: f64, 阶段标记: u8) {
-        self.环形.push_back(帧时间ms);
-        if self.环形.len() > 帧缓冲容量 {
-            self.环形.pop_front();
+impl StreamState {
+    fn settled(&self) -> bool {
+        !self.wanted.is_empty() && self.wanted.iter().all(|c| self.loaded.contains_key(c))
+    }
+    fn near_missing(&self) -> usize {
+        let Some(center) = self.center else { return 0 };
+        self.wanted.iter().filter(|c| {
+            horizontal_distance(**c, center) <= 3 && !self.loaded.contains_key(c)
+        }).count()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase { Loading, CaptureA, Warmup, Flight, Settle, CaptureB, Finished }
+
+#[derive(Resource)]
+struct BenchmarkState {
+    phase: Phase,
+    since: Instant,
+    frames: u32,
+    start: Vec3,
+    screenshot_pending: bool,
+    screenshot_error: Option<String>,
+    screenshot_count: usize,
+    missing_frames: usize,
+    max_missing: usize,
+    distance: f32,
+}
+
+impl BenchmarkState {
+    fn enter(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.since = Instant::now();
+        self.frames = 0;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FrameSample { ms: f64, phase: Phase, uploads: usize }
+
+#[derive(Resource, Default)]
+struct FrameStats {
+    previous: Option<Instant>,
+    previous_phase: Option<Phase>,
+    uploads: usize,
+    recent: VecDeque<f64>,
+    all: Vec<FrameSample>,
+}
+
+#[derive(Component)]
+struct StatusText;
+#[derive(Component)]
+struct HelpPanel;
+
+fn initial_view() -> Transform {
+    Transform::from_xyz(-16.0, 7.5, -16.0)
+        .looking_at(Vec3::new(8.0, -0.5, 12.0), Vec3::Y)
+}
+
+fn terrain_field() -> 体积密度场 {
+    let mut field = 体积密度场::new(0.0, 42);
+    field.位移振幅 = 5.5;
+    field.位移频率 = 0.04;
+    field
+}
+
+fn main() -> AppExit {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("Semon 地形探索\n默认：自由探索\n--benchmark：8 秒自动飞行、截图、报告并退出\n--show-hud：基准截图保留界面\n--no-shadows：关闭阴影作性能对照\nWASD 移动 / 左键拖动转向 / Space、E 上升 / Q、Ctrl 下降 / Shift 加速 / R 重置 / F1 提示 / F12 截图 / Esc 退出");
+        return AppExit::Success;
+    }
+    for arg in &args {
+        if !["--benchmark", "--show-hud", "--no-shadows"].contains(&arg.as_str()) {
+            eprintln!("未知参数：{arg}；使用 --help 查看用法");
+            std::process::exit(2);
         }
-        self.全部.push(帧记录 {
-            帧时间ms,
-            入队: self.本帧入队,
-            完成: self.本帧完成,
-            上传: self.本帧上传,
-            卸载: self.本帧卸载,
-            阶段标记,
-        });
-        self.本帧入队 = 0;
-        self.本帧完成 = 0;
-        self.本帧上传 = 0;
-        self.本帧卸载 = 0;
     }
-}
-
-/// 帧时间统计（`t8` A2）：口径见派单 §一 —— `1% low` = 最差 `1%` 帧的帧时间均值
-/// （`FPS = 1000 ∕ 帧时间ms`）∕ `p` 分位 = 升序第 `⌈n·p⌉` 位（最差侧）。
-#[derive(Clone, Copy, Debug)]
-struct 帧统计 {
-    n: usize,
-    平均帧ms: f64,
-    fps: f64,
-    low1ms: f64,
-    low01ms: f64,
-    p99ms: f64,
-    p999ms: f64,
-    最大ms: f64,
-}
-
-/// 对帧记录切片做统计（`帧` 必须非空；调用侧保证）。
-fn 统计帧(帧: &[帧记录]) -> 帧统计 {
-    assert!(!帧.is_empty(), "统计帧：空切片（调用侧必须保证非空）");
-    let mut t: Vec<f64> = 帧.iter().map(|r| r.帧时间ms).collect();
-    t.sort_by(|a, b| a.partial_cmp(b).expect("帧时间无 NaN"));
-    let n = t.len();
-    let 总: f64 = t.iter().sum();
-    let 平均帧ms = 总 / n as f64;
-    let k1 = (((n as f64) * 0.01).ceil() as usize).max(1);
-    let k01 = (((n as f64) * 0.001).ceil() as usize).max(1);
-    let low1ms = t[n - k1..].iter().sum::<f64>() / k1 as f64;
-    let low01ms = t[n - k01..].iter().sum::<f64>() / k01 as f64;
-    let i99 = (((n as f64) * 0.99).ceil() as usize).clamp(1, n) - 1;
-    let i999 = (((n as f64) * 0.999).ceil() as usize).clamp(1, n) - 1;
-    帧统计 {
-        n,
-        平均帧ms,
-        fps: 1000.0 / 平均帧ms,
-        low1ms,
-        low01ms,
-        p99ms: t[i99],
-        p999ms: t[i999],
-        最大ms: t[n - 1],
-    }
-}
-
-/// 统计块 → 报告行（`t8` A2 ∕ A5）。
-fn 统计行(名: &str, s: 帧统计) -> String {
-    format!(
-        "{名}：n={}｜平均帧 {:.2} ms（FPS {:.1}）｜1% low {:.2} ms（FPS {:.1}）｜0.1% low {:.2} ms（FPS {:.1}）｜p99 {:.2} ms｜p99.9 {:.2} ms｜最大 {:.2} ms",
-        s.n,
-        s.平均帧ms,
-        s.fps,
-        s.low1ms,
-        1000.0 / s.low1ms,
-        s.low01ms,
-        1000.0 / s.low01ms,
-        s.p99ms,
-        s.p999ms,
-        s.最大ms
-    )
-}
-
-/// 共享地形材质（`Startup` 期注册）。
-#[derive(Resource)]
-struct 地形材质(Handle<StandardMaterial>);
-
-/// 块流状态：已加载（`None` = 已提取但空网格 ∕ 不生成实体）∕ 已提取待上传 ∕ 提取中任务 ∕ 累计计数。
-#[derive(Resource)]
-struct 块流状态 {
-    起: Instant,
-    已加载: HashMap<ChunkCoord, Option<Entity>>,
-    /// 已收割、排队等待上传（`t9` A2 分帧；容量 = `已提取上限` 背压；`t10`：存完整 `Mesh`）。
-    已提取: VecDeque<(ChunkCoord, Option<Mesh>)>,
-    提取中: HashMap<ChunkCoord, Task<Option<Mesh>>>,
-    累计新增: usize,
-    累计卸载: usize,
-}
-
-/// 帧预算（`t10` A2）：本帧块流操作起点 ⇒ 各块流系统查 `起.elapsed()` 超 `帧预算ms` 即停。
-#[derive(Resource)]
-struct 帧预算 {
-    起: Instant,
-}
-
-/// 流程阶段：加载（静止）→ 飞行（自动 +x）→ 收尾（稳定 20 帧 → 退出）。
-#[derive(PartialEq, Clone, Copy, Debug)]
-enum 阶段 {
-    加载,
-    飞行,
-    收尾,
-}
-
-#[derive(Resource)]
-struct 流程 {
-    帧: u32,
-    阶段: 阶段,
-    阶段起帧: u32,
-    已存A: bool,
-    已存B: bool,
-}
-
-fn main() {
-    if let Err(e) = std::fs::create_dir_all(".dsh/work/p3") {
-        panic!("创建 .dsh/work/p3 失败：{e}");
-    }
-    println!(
-        "=== Sprint 2 无限块流（examples/render_demo.rs；R={渲染半径} ∕ 每帧提取上限 {每帧提取上限}）==="
-    );
-    println!(
-        "=== 截图 A → {截图A路径}｜截图 B → {截图B路径}（飞行 {飞行秒}s @ {飞行速度} u/s）==="
-    );
-    let mut app = build_terrain_app();
-    app.insert_resource(ClearColor(Color::srgb(0.47, 0.65, 0.85)));
-    app.insert_resource(块流状态 {
-        起: Instant::now(),
-        已加载: HashMap::new(),
-        已提取: VecDeque::new(),
-        提取中: HashMap::new(),
-        累计新增: 0,
-        累计卸载: 0,
-    });
-    app.insert_resource(帧预算 {
-        起: Instant::now(),
-    });
-    app.insert_resource(流程 {
-        帧: 0,
-        阶段: 阶段::加载,
-        阶段起帧: 0,
-        已存A: false,
-        已存B: false,
-    });
-    app.insert_resource(帧表 {
-        环形: VecDeque::with_capacity(帧缓冲容量),
-        全部: Vec::new(),
-        本帧入队: 0,
-        本帧完成: 0,
-        本帧上传: 0,
-        本帧卸载: 0,
-    });
-    app.add_systems(Startup, 准备材质);
-    app.add_systems(
-        Update,
-        (
-            首帧校正,
-            (块流调度, 提取收割, 上传系统, 卸载系统, 帧表系统).chain(),
-            阶段调度,
-            自动飞行,
-            飞行相机,
-            进度日志,
-            退出调度,
-        ),
-    );
-    app.run();
-}
-
-/// 注册共享材质（`Startup`）。
-fn 准备材质(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let h = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.38, 0.52, 0.26), // 绿棕（草地基调）
-        perceptual_roughness: 0.95,
-        ..default()
-    });
-    commands.insert_resource(地形材质(h));
-}
-
-/// 首帧校正（`t4` 沿用）：视角斜上方 ∕ 环境光 500。★ `app.rs` 不在本单 inScope ⇒ 在本件改。
-fn 首帧校正(
-    mut 完成: Local<bool>,
-    mut 相机: Query<(&mut Transform, &mut AmbientLight), (With<Camera3d>, With<AmbientLight>)>,
-) {
-    if *完成 {
-        return;
-    }
-    *完成 = true;
-    if let Ok((mut tf, mut 环境光)) = 相机.single_mut() {
-        *tf = Transform::from_xyz(-26.0, 20.0, -26.0).looking_at(Vec3::new(0.0, -1.0, 0.0), Vec3::Y);
-        环境光.brightness = 500.0;
-        println!("[首帧校正] 视角 → (-26,20,-26) 斜上朝 (0,-1,0)｜环境光 300 → 500");
-    }
-}
-
-/// ① 块流调度（A1 ∕ A2）：玩家块 → 立方环缺失块按契曼距离排序 → 分帧入队并行提取。
-fn 块流调度(
-    相机: Query<&Transform, With<Camera3d>>,
-    mut 状态: ResMut<块流状态>,
-    mut 帧表: ResMut<帧表>,
-    mut 预算: ResMut<帧预算>,
-) {
-    预算.起 = Instant::now(); // A2：本帧块流预算起点
-    let Ok(tf) = 相机.single() else {
-        return;
+    let benchmark = args.iter().any(|a| a == "--benchmark");
+    let config = DemoConfig {
+        benchmark,
+        show_hud: !benchmark || args.iter().any(|a| a == "--show-hud"),
+        shadows: !args.iter().any(|a| a == "--no-shadows"),
     };
-    let player = 所在块坐标([tf.translation.x, tf.translation.y, tf.translation.z], 块尺寸);
-    // 收集缺失块（不在已加载 ∕ 不在已提取 ∕ 不在提取中）＋ 距离排序（近者先提取）。
-    let mut 缺失: Vec<(i32, ChunkCoord)> = Vec::new();
-    for dx in -渲染半径..=渲染半径 {
-        for dy in -渲染半径..=渲染半径 {
-            for dz in -渲染半径..=渲染半径 {
-                let c = ChunkCoord([player.0[0] + dx, player.0[1] + dy, player.0[2] + dz]);
-                let 在已提取 = 状态.已提取.iter().any(|(k, _)| *k == c);
-                if !状态.已加载.contains_key(&c) && !在已提取 && !状态.提取中.contains_key(&c) {
-                    缺失.push((块距离(c, player), c));
-                }
-            }
-        }
+    if let Err(e) = std::fs::create_dir_all(OUTPUT) {
+        eprintln!("无法创建输出目录 {OUTPUT}：{e}");
+        std::process::exit(1);
     }
-    if 缺失.is_empty() {
-        return;
-    }
-    缺失.sort_by_key(|(d, _)| *d);
-    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-    for (_, c) in 缺失.into_iter().take(每帧提取上限) {
-        if 预算.起.elapsed().as_secs_f64() * 1000.0 > 帧预算ms {
-            break; // A2：超帧预算 ⇒ 立即停止 ⇒ 下帧续
-        }
-        let origin = [
-            c.0[0] as f32 * 块尺寸,
-            c.0[1] as f32 * 块尺寸,
-            c.0[2] as f32 * 块尺寸,
-        ];
-        // 每任务就地构造密度场（三台 Perlin 构造 ≈ 微秒级；任务自持 ⇒ `Send` 无碍）。
-        // ★ `t10` A3 延迟构建：worker 侧产出**完整 `Mesh`**（顶点 ∕ 索引 ∕ 平滑法线计算全在
-        //   worker thread）⇒ 主线程只做 `Assets::add`（数据已就绪 ⇒ 上传极快）。
-        let task = pool.spawn(async move {
-            let field = 体积密度场::new(高度基准, 密度种子);
-            let r = sample_and_extract(&field, origin, 采样维度, 体素);
-            if r.vertices.is_empty() {
-                return None;
-            }
-            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, r.vertices);
-            mesh.insert_indices(Indices::U32(r.indices));
-            Some(mesh.with_computed_smooth_normals())
-        });
-        状态.提取中.insert(c, task);
-        帧表.本帧入队 += 1;
-    }
+    let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 4).clamp(2, 4));
+    let pool = TaskPoolBuilder::new().num_threads(workers).thread_name("terrain".into()).build();
+    println!("Semon 地形探索 · {} · {workers} 个地形线程 · 水平半径 {RADIUS}",
+        if benchmark { "自动验收" } else { "自由探索：按 F1 查看操作，Esc 退出" });
+    let mut app = build_terrain_app();
+    app.insert_resource(config)
+        .insert_resource(TerrainPool(pool))
+        .insert_resource(StreamState::default())
+        .insert_resource(FrameStats::default())
+        .insert_resource(BenchmarkState {
+            phase: Phase::Loading, since: Instant::now(), frames: 0,
+            start: initial_view().translation, screenshot_pending: false,
+            screenshot_error: None, screenshot_count: 0,
+            missing_frames: 0, max_missing: 0, distance: 0.0,
+        })
+        .insert_resource(ClearColor(Color::srgb(0.47, 0.64, 0.77)))
+        .add_systems(Startup, setup)
+        .add_systems(Update, (
+            measure_frame, camera_controls, benchmark_motion, stream_chunks,
+            benchmark_flow, update_hud, keyboard_actions, stamp_phase,
+        ).chain());
+    app.run()
 }
 
-/// ② 提取收割（`t9` A1 分帧）：每帧**最多 `每帧收割上限`（=2）个**已完成任务 `block_on`
-/// ⇒ 消除单帧全量收割阻塞；非空结果进 `已提取` 待上传队列（背压：队列满 ⇒ 暂停收割）；
-/// 空结果只记账不生成。
-/// 单次非阻塞轮询（`t10` A1）：`no-op Waker` ＋ `Future::poll` 一次 —— 就绪 ⇒ `Some(输出)` ∕
-/// 未就绪 ⇒ `None` ∕ **零等待**（派单伪码 `task.extract()` 的现役等价实现：`bevy_tasks 0.18.1`
-/// 的 `Task` 无 `extract` ⇒ 以 `Future::poll` 一次实现同语义 ∕ `block_on` 已全删）。
-fn 轮询一次<T>(task: &mut Task<T>) -> Option<T> {
-    let waker = std::task::Waker::noop();
-    let mut cx = std::task::Context::from_waker(waker);
+fn setup(
+    mut commands: Commands, config: Res<DemoConfig>,
+    mut materials: ResMut<Assets<StandardMaterial>>, mut fonts: ResMut<Assets<Font>>,
+) {
+    commands.insert_resource(TerrainMaterial(materials.add(StandardMaterial {
+        base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.12, ..default()
+    })));
+    if !config.show_hud { return; }
+    // 嵌入仓库现有中文字体，直接运行 exe 时不依赖 assets 相对路径。
+    let font = fonts.add(Font::try_from_bytes(
+        include_bytes!("../fonts/HarmonyOS_SansSC_Semibold.ttf").to_vec()
+    ).expect("仓库内中文字体必须有效"));
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute, left: px(22), top: px(22),
+            padding: UiRect::all(px(16)), flex_direction: FlexDirection::Column,
+            row_gap: px(6), ..default()
+        }, BackgroundColor(Color::srgba(0.025, 0.05, 0.055, 0.82)),
+    )).with_children(|parent| {
+        parent.spawn((Text::new("SEMON / 荒野漫游"),
+            TextFont { font: font.clone(), font_size: 22.0, ..default() },
+            TextColor(Color::srgb(0.88, 0.95, 0.84))));
+        parent.spawn((Text::new("正在准备周围地形…"), StatusText,
+            TextFont { font: font.clone(), font_size: 14.0, ..default() },
+            TextColor(Color::srgb(0.72, 0.81, 0.80))));
+    });
+    commands.spawn((HelpPanel,
+        Node {
+            position_type: PositionType::Absolute, left: px(22), bottom: px(22),
+            max_width: percent(95), padding: UiRect::all(px(16)), ..default()
+        }, BackgroundColor(Color::srgba(0.025, 0.05, 0.055, 0.82)),
+    )).with_children(|parent| {
+        parent.spawn((Text::new("WASD  移动     左键拖动  转向     Shift  加速\n空格 / E  上升     Q / Ctrl  下降     R  回到起点\nF1  隐藏提示     F12  截图     Esc  退出"),
+            TextFont { font, font_size: 15.0, ..default() },
+            TextColor(Color::srgb(0.90, 0.94, 0.91))));
+    });
+}
+
+fn horizontal_distance(a: ChunkCoord, b: ChunkCoord) -> i32 {
+    (a.0[0] - b.0[0]).abs().max((a.0[2] - b.0[2]).abs())
+}
+
+fn desired_chunks(center: ChunkCoord) -> Vec<ChunkCoord> {
+    let mut wanted = Vec::new();
+    for dx in -RADIUS..=RADIUS {
+        for dz in -RADIUS..=RADIUS {
+            for y in MIN_Y..=MAX_Y {
+                wanted.push(ChunkCoord([center.0[0] + dx, y, center.0[2] + dz]));
+            }
+        }
+    }
+    wanted.sort_by_key(|c| {
+        let dx = c.0[0] - center.0[0];
+        let dz = c.0[2] - center.0[2];
+        (dx * dx + dz * dz, -c.0[1])
+    });
+    wanted
+}
+
+fn poll_ready<T>(task: &mut Task<T>) -> Option<T> {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     match std::pin::Pin::new(task).poll(&mut cx) {
-        std::task::Poll::Ready(v) => Some(v),
+        std::task::Poll::Ready(value) => Some(value),
         std::task::Poll::Pending => None,
     }
 }
 
-/// ② 提取收割（`t9` 分帧 ∕ **`t10` A1 永不阻塞**）：每帧**最多 `每帧收割上限`（=2）个**已完成
-/// 任务，`轮询一次` 非阻塞取值（未完成任务留 `提取中` 下帧续收）；预算超限即停（A2）；
-/// 非空 `Mesh` 进 `已提取` 待上传队列（背压）；空结果（`None`）只记账。
-fn 提取收割(
-    mut 状态: ResMut<块流状态>,
-    mut 帧表: ResMut<帧表>,
-    预算: Res<帧预算>,
+fn stream_chunks(
+    mut commands: Commands, cameras: Query<&Transform, With<Camera3d>>,
+    mut state: ResMut<StreamState>, pool: Res<TerrainPool>, material: Res<TerrainMaterial>,
+    mut meshes: ResMut<Assets<Mesh>>, mut stats: ResMut<FrameStats>,
 ) {
-    let mut 收割数 = 0usize;
-    while 收割数 < 每帧收割上限 && 状态.已提取.len() < 已提取上限 {
-        if 预算.起.elapsed().as_secs_f64() * 1000.0 > 帧预算ms {
-            break; // A2：超帧预算 ⇒ 立即停止 ⇒ 下帧续
+    let start = Instant::now();
+    let Ok(camera) = cameras.single() else { return };
+    let center = 所在块坐标(camera.translation.to_array(), CHUNK_SIZE);
+    let horizontal = ChunkCoord([center.0[0], 0, center.0[2]]);
+    if state.center != Some(horizontal) {
+        state.center = Some(horizontal);
+        state.wanted = desired_chunks(horizontal);
+        let stale: Vec<_> = state.loaded.keys().copied()
+            .filter(|c| horizontal_distance(*c, horizontal) > RADIUS + 2).collect();
+        for coord in stale {
+            if let Some(Some(entity)) = state.loaded.remove(&coord) { commands.entity(entity).despawn(); }
+            state.removed += 1;
         }
-        let Some(c) = 状态.提取中.iter().find(|(_, t)| t.is_finished()).map(|(c, _)| *c) else {
-            break;
-        };
-        let Some(mut task) = 状态.提取中.remove(&c) else { break };
-        // ★ A1：`轮询一次`（任务已 `is_finished` ⇒ 立即返回 `Some` ∕ **零等待 ∕ 零阻塞**）。
-        match 轮询一次(&mut task) {
-            Some(r) => {
-                状态.累计新增 += 1;
-                收割数 += 1;
-                帧表.本帧完成 += 1;
-                if let Some(mesh) = r {
-                    状态.已提取.push_back((c, Some(mesh))); // 排队等上传（≤ 每帧上传上限 ∕ 帧）
-                } else {
-                    状态.已加载.insert(c, None); // 全空 ∕ 全实块：记账不生成
-                }
-            }
-            None => {
-                状态.提取中.insert(c, task); // 未就绪 ⇒ 原样放回 ∕ 下帧续收
-                break;
-            }
+        state.ready.retain(|(c, _)| horizontal_distance(*c, horizontal) <= RADIUS + 2);
+        state.running.retain(|c, _| horizontal_distance(*c, horizontal) <= RADIUS + 2);
+    }
+    // 按距离收割，避免 HashMap 随机顺序让近块排在远块后面。
+    let mut finished: Vec<_> = state.running.iter().filter(|(_, t)| t.is_finished())
+        .map(|(c, _)| *c).collect();
+    finished.sort_by_key(|c| horizontal_distance(*c, horizontal));
+    for coord in finished.into_iter().take(8) {
+        if state.ready.len() >= MAX_READY || start.elapsed() >= BUDGET { break; }
+        let Some(mut task) = state.running.remove(&coord) else { continue };
+        match poll_ready(&mut task) {
+            Some(Some(mesh)) => state.ready.push_back((coord, mesh)),
+            Some(None) => { state.loaded.insert(coord, None); state.added += 1; }
+            None => { state.running.insert(coord, task); }
         }
     }
+    for _ in 0..MAX_UPLOADS {
+        if start.elapsed() >= BUDGET { break; }
+        let Some((coord, mesh)) = state.ready.pop_front() else { break };
+        let entity = commands.spawn((Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material.0.clone()), Transform::default())).id();
+        state.loaded.insert(coord, Some(entity));
+        state.added += 1;
+        stats.uploads += 1;
+    }
+    let ready_coords: HashSet<_> = state.ready.iter().map(|(c, _)| *c).collect();
+    let capacity = (pool.0.thread_num() * 2).saturating_sub(state.running.len());
+    let missing: Vec<_> = state.wanted.iter().copied().filter(|c|
+        !state.loaded.contains_key(c) && !state.running.contains_key(c) && !ready_coords.contains(c)
+    ).take(capacity.min(4)).collect();
+    if state.ready.len() < MAX_READY {
+        for coord in missing {
+            if start.elapsed() >= BUDGET { break; }
+            state.running.insert(coord, pool.0.spawn(async move { build_chunk(coord) }));
+        }
+    }
+    state.max_running = state.max_running.max(state.running.len());
+    state.max_loaded = state.max_loaded.max(state.loaded.len());
 }
 
-/// ②′ `Mesh` 上传（`t9` A2 ∕ **`t10` A3 ∕ A4**）：每帧**最多 `每帧上传上限`（=1）个**；
-/// `Mesh` **已含法线**（worker 侧构建）⇒ 主线程只做 `Assets::add`；实体经 `Commands::spawn`
-/// **延迟**到下一帧应用 ⇒ 零帧内开销；预算超限即停。
-fn 上传系统(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    材质: Option<Res<地形材质>>,
-    mut 状态: ResMut<块流状态>,
-    mut 帧表: ResMut<帧表>,
-    预算: Res<帧预算>,
+fn build_chunk(coord: ChunkCoord) -> Option<Mesh> {
+    let field = terrain_field();
+    let origin = coord.0.map(|v| v as f32 * CHUNK_SIZE);
+    let density = sample_to_array_sequential(&field, origin, SAMPLE_DIMS, VOXEL_SIZE);
+    let SurfaceNetsResult { vertices, indices } =
+        extract_interpolated(&density, SAMPLE_DIMS, origin, VOXEL_SIZE);
+    if indices.is_empty() { return None; }
+    let mut normals = Vec::with_capacity(vertices.len());
+    let mut colors = Vec::with_capacity(vertices.len());
+    for &v in &vertices {
+        // 正密度为固体，外法线取负梯度。共享位置采样相同，避免块边明暗接缝。
+        let e = 0.12;
+        let mut gradient = [0.0; 3];
+        for axis in 0..3 {
+            let mut lo = v;
+            let mut hi = v;
+            lo[axis] -= e;
+            hi[axis] += e;
+            gradient[axis] = field.sample(lo) - field.sample(hi);
+        }
+        let normal = Vec3::from_array(gradient).try_normalize().unwrap_or(Vec3::Y);
+        normals.push(normal.to_array());
+        let grass_weight = ((normal.y - 0.65) / 0.28).clamp(0.0, 1.0);
+        let variation = ((v[0] * 0.18).sin() * (v[2] * 0.13).cos() * 0.5 + 0.5).clamp(0.0, 1.0);
+        let grass = Vec3::new(0.16, 0.27, 0.10).lerp(Vec3::new(0.32, 0.42, 0.15), variation);
+        let c = Vec3::new(0.31, 0.29, 0.25).lerp(grass, grass_weight);
+        // Bevy 顶点色用线性空间；直接填 sRGB 会发白。
+        colors.push(Color::srgb(c.x, c.y, c.z).to_linear().to_f32_array());
+    }
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vertices);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    Some(mesh)
+}
+
+fn measure_frame(
+    mut stats: ResMut<FrameStats>, config: Res<DemoConfig>,
 ) {
-    let Some(材质) = 材质 else { return };
-    for _ in 0..每帧上传上限 {
-        if 预算.起.elapsed().as_secs_f64() * 1000.0 > 帧预算ms {
-            break; // A2：超帧预算 ⇒ 立即停止 ⇒ 下帧续
+    let now = Instant::now();
+    if let Some(previous) = stats.previous {
+        let ms = now.duration_since(previous).as_secs_f64() * 1000.0;
+        stats.recent.push_back(ms);
+        if stats.recent.len() > 120 { stats.recent.pop_front(); }
+        if config.benchmark {
+            // 上一 Update 上传次数归入刚结束的帧，不标到当前帧。
+            let sample = FrameSample {
+                ms, phase: stats.previous_phase.unwrap_or(Phase::Loading), uploads: stats.uploads,
+            };
+            stats.all.push(sample);
         }
-        let Some((c, mesh)) = 状态.已提取.pop_front() else { break };
-        if let Some(mesh) = mesh {
-            let handle = meshes.add(mesh);
-            let eid = commands
-                .spawn((Mesh3d(handle), MeshMaterial3d(材质.0.clone()), Transform::default()))
-                .id();
-            状态.已加载.insert(c, Some(eid));
-        } else {
-            状态.已加载.insert(c, None);
-        }
-        帧表.本帧上传 += 1;
     }
+    stats.previous = Some(now);
+    stats.uploads = 0;
+    // 当前帧阶段在 Update 末尾记录，包含本帧发生的阶段切换。
 }
 
-/// ③ 卸载系统（A3）：`应卸载`（契曼 > R+1 迟滞）⇒ `despawn` ∕ 移出表（`Mesh` 句柄随实体
-/// 丢弃 ⇒ bevy 资产引用计数归零 ⇒ GPU 资源释放；提取中超距的任务完成后再被本系统卸载）。
-fn 卸载系统(
-    mut commands: Commands,
-    相机: Query<&Transform, With<Camera3d>>,
-    mut 状态: ResMut<块流状态>,
-    mut 帧表: ResMut<帧表>,
+fn stamp_phase(mut stats: ResMut<FrameStats>, run: Res<BenchmarkState>) {
+    stats.previous_phase = Some(run.phase);
+}
+
+fn camera_controls(
+    config: Res<DemoConfig>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>, mouse: Res<AccumulatedMouseMotion>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>, mut lights: Query<&mut DirectionalLight>,
+    mut initialized: Local<bool>,
 ) {
-    let Ok(tf) = 相机.single() else { return };
-    let player = 所在块坐标([tf.translation.x, tf.translation.y, tf.translation.z], 块尺寸);
-    let mut 卸下: Vec<ChunkCoord> = Vec::new();
-    for (c, _) in &状态.已加载 {
-        if 应卸载(*c, player, 渲染半径) {
-            卸下.push(*c);
-        }
+    let Ok(mut camera) = cameras.single_mut() else { return };
+    if !*initialized {
+        *camera = initial_view();
+        for mut light in &mut lights { light.shadows_enabled = config.shadows; }
+        *initialized = true;
     }
-    for c in 卸下 {
-        if let Some(Some(e)) = 状态.已加载.remove(&c) {
-            commands.entity(e).despawn();
-        }
-        状态.累计卸载 += 1;
-        帧表.本帧卸载 += 1;
+    if config.benchmark || !windows.single().is_ok_and(|w| w.focused) { return; }
+    if keys.just_pressed(KeyCode::KeyR) { *camera = initial_view(); return; }
+    if buttons.pressed(MouseButton::Left) {
+        let (yaw, pitch, _) = camera.rotation.to_euler(EulerRot::YXZ);
+        camera.rotation = Quat::from_euler(EulerRot::YXZ,
+            yaw - mouse.delta.x * 0.0022, (pitch - mouse.delta.y * 0.0022).clamp(-1.5, 1.5), 0.0);
+    }
+    let f = *camera.forward();
+    let r = *camera.right();
+    let forward = Vec3::new(f.x, 0.0, f.z).normalize_or_zero();
+    let right = Vec3::new(r.x, 0.0, r.z).normalize_or_zero();
+    let mut direction = Vec3::ZERO;
+    for (key, delta) in [(KeyCode::KeyW, forward), (KeyCode::KeyS, -forward),
+        (KeyCode::KeyD, right), (KeyCode::KeyA, -right)] {
+        if keys.pressed(key) { direction += delta; }
+    }
+    if keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::KeyE) { direction.y += 1.0; }
+    if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::KeyQ) { direction.y -= 1.0; }
+    let speed = if keys.pressed(KeyCode::ShiftLeft) { 24.0 } else { 8.0 };
+    camera.translation += direction.normalize_or_zero() * speed * time.delta_secs().min(0.05);
+}
+
+fn benchmark_motion(
+    config: Res<DemoConfig>, mut run: ResMut<BenchmarkState>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
+) {
+    if !config.benchmark || run.phase != Phase::Flight { return; }
+    if let Ok(mut camera) = cameras.single_mut() {
+        let distance = run.since.elapsed().as_secs_f32().min(FLIGHT_SECONDS) * FLIGHT_SPEED;
+        camera.translation = run.start + Vec3::X * distance;
+        run.distance = distance;
     }
 }
 
-/// ④ 帧表系统（`t8` A1 ∕ A3）：记录本帧时长 ＋ 块流操作计数（链在三个块流系统之后 ⇒ 计数完整）。
-fn 帧表系统(time: Res<Time>, 流程: Res<流程>, mut 帧表: ResMut<帧表>) {
-    let 标记 = match 流程.阶段 {
-        阶段::加载 => 0u8,
-        阶段::飞行 => 1u8,
-        阶段::收尾 => 2u8,
-    };
-    帧表.记录(time.delta_secs_f64() * 1000.0, 标记);
-}
-
-/// 阶段调度 + 截图触发（A5）：加载稳定 → 截图 A → 飞行 `8s` → 截图 B → 收尾。
-fn 阶段调度(mut 流程: ResMut<流程>, mut 状态: ResMut<块流状态>, mut commands: Commands) {
-    流程.帧 += 1;
-    match 流程.阶段 {
-        阶段::加载 => {
-            let 稳定 = 状态.提取中.is_empty() && 状态.已提取.is_empty() && !状态.已加载.is_empty();
-            let 超时 = 状态.起.elapsed().as_secs() > 加载兜底秒;
-            if (稳定 && 流程.帧 > 60) || 超时 {
-                if !流程.已存A {
-                    commands
-                        .spawn(Screenshot::primary_window())
-                        .observe(save_to_disk(截图A路径));
-                    流程.已存A = true;
-                    println!(
-                        "[阶段] 加载稳定（块 {}）⇒ 截图 A → {截图A路径} ⇒ 进入自动飞行",
-                        状态.已加载.len()
-                    );
-                }
-                流程.阶段 = 阶段::飞行;
-                流程.阶段起帧 = 流程.帧;
-            }
+fn capture(commands: &mut Commands, run: &mut BenchmarkState, name: &str) {
+    let path = format!("{OUTPUT}/{name}.png");
+    run.screenshot_pending = true;
+    commands.spawn(Screenshot::primary_window()).observe(
+        move |event: On<ScreenshotCaptured>, mut state: ResMut<BenchmarkState>| {
+            let result = event.image.clone().try_into_dynamic()
+                .map_err(|e| format!("{e:?}"))
+                .and_then(|img| img.to_rgb8().save(&path).map_err(|e| e.to_string()));
+            if let Err(e) = result { state.screenshot_error = Some(format!("{path}: {e}")); }
+            else { state.screenshot_count += 1; println!("[截图] {path}"); }
+            state.screenshot_pending = false;
         }
-        阶段::飞行 => {
-            if 流程.帧 - 流程.阶段起帧 >= (飞行秒 * 60.0) as u32 {
-                if !流程.已存B {
-                    commands
-                        .spawn(Screenshot::primary_window())
-                        .observe(save_to_disk(截图B路径));
-                    流程.已存B = true;
-                    println!("[阶段] 飞行结束 ⇒ 截图 B → {截图B路径}");
-                }
-                流程.阶段 = 阶段::收尾;
-                流程.阶段起帧 = 流程.帧;
-            }
-        }
-        阶段::收尾 => {}
-    }
-}
-
-/// 自动飞行（A5）：飞行阶段沿 `+x` 匀速平移相机（手动 `WASD` 叠加可用）。
-fn 自动飞行(流程: Res<流程>, time: Res<Time>, mut 相机: Query<&mut Transform, With<Camera3d>>) {
-    if 流程.阶段 != 阶段::飞行 {
-        return;
-    }
-    if let Ok(mut tf) = 相机.single_mut() {
-        tf.translation.x += 飞行速度 * time.delta_secs();
-    }
-}
-
-/// 性能报告（`t8` A2 ∕ A3 ∕ A5）：全程 ∕ 最近 1000 帧 ∕ 分阶段 ∕ **提取帧 vs 非提取帧对照** ∕
-/// Top-10 最差帧归因（每帧的块流操作计数 ⇒ 定位卡顿操作）。
-fn 生成报告(帧表: &帧表) -> String {
-    let mut r = String::new();
-    let _ = writeln!(r, "=== Sprint 2 飞行基准报告（t9 → t10 优化 ∕ 指标口径见派单 §一）===");
-    if 帧表.全部.is_empty() {
-        let _ = writeln!(r, "（无帧记录）");
-        return r;
-    }
-    let 全 = 统计帧(&帧表.全部);
-    let _ = writeln!(r, "[全程] {}", 统计行("全程", 全));
-    // ★ 稳态口径（补充信息项）：跳过前 `稳态起始帧` 帧（启动 ∕ GPU 初始化抖动）。
-    if 帧表.全部.len() > 稳态起始帧 {
-        let 稳: Vec<帧记录> = 帧表.全部[稳态起始帧..].to_vec();
-        let _ = writeln!(r, "[稳态（跳过前 {} 帧）] {}", 稳态起始帧, 统计行("稳态", 统计帧(&稳)));
-    }
-    let 起点 = 帧表.全部.len().saturating_sub(帧缓冲容量);
-    let 窗口: Vec<帧记录> = 帧表.全部[起点..].to_vec();
-    let _ = writeln!(
-        r,
-        "[最近 {} 帧（环形缓冲）] {}",
-        窗口.len(),
-        统计行("窗口", 统计帧(&窗口))
     );
-    for (标, 名) in [(0u8, "加载"), (1u8, "飞行"), (2u8, "收尾")] {
-        let 段: Vec<帧记录> = 帧表.全部.iter().copied().filter(|f| f.阶段标记 == 标).collect();
-        if !段.is_empty() {
-            let _ = writeln!(r, "[阶段·{名}] {}", 统计行(名, 统计帧(&段)));
-        }
-    }
-    // A3 关联：提取帧 = 本帧有任何块流操作（入队 ∨ 完成 ∕ 上传 ∨ 卸载）；否则 = 非提取帧。
-    let 提取帧: Vec<帧记录> = 帧表
-        .全部
-        .iter()
-        .copied()
-        .filter(|f| f.入队 > 0 || f.完成 > 0 || f.上传 > 0 || f.卸载 > 0)
-        .collect();
-    let 非提取帧: Vec<帧记录> = 帧表
-        .全部
-        .iter()
-        .copied()
-        .filter(|f| f.入队 == 0 && f.完成 == 0 && f.上传 == 0 && f.卸载 == 0)
-        .collect();
-    if !提取帧.is_empty() {
-        let _ = writeln!(r, "[提取帧] {}", 统计行("提取帧", 统计帧(&提取帧)));
-    }
-    if !非提取帧.is_empty() {
-        let _ = writeln!(r, "[非提取帧] {}", 统计行("非提取帧", 统计帧(&非提取帧)));
-    }
-    if !提取帧.is_empty() && !非提取帧.is_empty() {
-        let 本次 = 统计帧(&提取帧);
-        let 本次非 = 统计帧(&非提取帧);
-        let 倍数 = 本次.平均帧ms / 本次非.平均帧ms;
-        let _ = writeln!(
-            r,
-            "[对照] 提取帧均值 ∕ 非提取帧均值 = {:.2}×（>1 ⇒ 块流操作与帧时间正相关）",
-            倍数
-        );
-        // ★ `t10` A4 基线对照（基线 = `t9` 同路径实测，见 `.dsh/work/p4fix/性能报告-优化后.txt`）。
-        let _ = writeln!(r, "[基线对照（t9 → t10 优化后）]");
-        let _ = writeln!(
-            r,
-            "  平均帧：{:.2} → {:.2} ms（{:.1}%）",
-            基线_平均帧ms,
-            全.平均帧ms,
-            (1.0 - 全.平均帧ms / 基线_平均帧ms) * 100.0
-        );
-        let _ = writeln!(
-            r,
-            "  1% low：{:.2} → {:.2} ms（{:.1}%）",
-            基线_low1ms,
-            全.low1ms,
-            (1.0 - 全.low1ms / 基线_low1ms) * 100.0
-        );
-        let _ = writeln!(
-            r,
-            "  0.1% low：{:.2} → {:.2} ms（{:.1}%）",
-            基线_low01ms,
-            全.low01ms,
-            (1.0 - 全.low01ms / 基线_low01ms) * 100.0
-        );
-        let _ = writeln!(
-            r,
-            "  p99：{:.2} → {:.2} ms（{:.1}%）",
-            基线_p99ms,
-            全.p99ms,
-            (1.0 - 全.p99ms / 基线_p99ms) * 100.0
-        );
-        let _ = writeln!(
-            r,
-            "  提取帧均值：{:.2} → {:.2} ms（{:.1}%）",
-            基线_提取帧ms,
-            本次.平均帧ms,
-            (1.0 - 本次.平均帧ms / 基线_提取帧ms) * 100.0
-        );
-        let _ = writeln!(
-            r,
-            "  非提取帧均值：{:.2} → {:.2} ms（{:.1}%）",
-            基线_非提取帧ms,
-            本次非.平均帧ms,
-            (1.0 - 本次非.平均帧ms / 基线_非提取帧ms) * 100.0
-        );
-    }
-    // Top-10 最差帧（归因：看最差帧在做什么块流操作）。
-    let _ = writeln!(r, "[Top-10 最差帧] 帧号 ∕ 帧时间ms ∕ 入队 ∕ 完成 ∕ 上传 ∕ 卸载 ∕ 阶段");
-    let mut 序: Vec<usize> = (0..帧表.全部.len()).collect();
-    序.sort_by(|a, b| {
-        帧表.全部[*b]
-            .帧时间ms
-            .partial_cmp(&帧表.全部[*a].帧时间ms)
-            .expect("帧时间无 NaN")
-    });
-    for (排名, i) in 序.iter().take(10).enumerate() {
-        let f = &帧表.全部[*i];
-        let 名 = match f.阶段标记 {
-            0 => "加载",
-            1 => "飞行",
-            _ => "收尾",
-        };
-        let _ = writeln!(
-            r,
-            "  #{} 帧{} {:.2} ms｜入队 {}｜完成 {}｜上传 {}｜卸载 {}｜{}",
-            排名 + 1,
-            i + 1,
-            f.帧时间ms,
-            f.入队,
-            f.完成,
-            f.上传,
-            f.卸载,
-            名
-        );
-    }
-    r
 }
 
-/// 退出调度：先落性能报告（stdout ∕ `.dsh/work/p4/性能报告.txt`）再写 `AppExit::Success`。
-fn 退出调度(
-    mut 状态: ResMut<块流状态>,
-    mut 流程: ResMut<流程>,
-    帧表: Res<帧表>,
+fn benchmark_flow(
+    mut commands: Commands, config: Res<DemoConfig>, mut run: ResMut<BenchmarkState>,
+    stream: Res<StreamState>, stats: Res<FrameStats>, mut exit: MessageWriter<AppExit>,
+) {
+    if !config.benchmark || run.phase == Phase::Finished { return; }
+    run.frames += 1;
+    if let Some(error) = &run.screenshot_error {
+        eprintln!("[验收失败] 截图写入失败：{error}");
+        exit.write(AppExit::error()); run.enter(Phase::Finished); return;
+    }
+    if run.since.elapsed() > Duration::from_secs(60) {
+        eprintln!("[验收失败] {:?} 阶段超时；未加载 {} 块", run.phase,
+            stream.wanted.iter().filter(|c| !stream.loaded.contains_key(c)).count());
+        exit.write(AppExit::error()); run.enter(Phase::Finished); return;
+    }
+    match run.phase {
+        Phase::Loading if stream.settled() && run.frames >= 60 => {
+            println!("[阶段] 已加载 {} 块，拍摄起点", stream.loaded.len());
+            run.enter(Phase::CaptureA); capture(&mut commands, &mut run, "start");
+        }
+        Phase::CaptureA if !run.screenshot_pending => run.enter(Phase::Warmup),
+        Phase::Warmup if run.frames >= 30 && run.since.elapsed().as_secs_f32() >= 0.5 => {
+            run.enter(Phase::Flight); println!("[阶段] 真实计时飞行 8 秒 / 96 单位");
+        }
+        Phase::Flight => {
+            let missing = stream.near_missing();
+            if missing > 0 { run.missing_frames += 1; }
+            run.max_missing = run.max_missing.max(missing);
+            if run.since.elapsed().as_secs_f32() >= FLIGHT_SECONDS { run.enter(Phase::Settle); }
+        }
+        Phase::Settle if stream.settled() && run.frames >= 10 => {
+            run.enter(Phase::CaptureB); capture(&mut commands, &mut run, "finish");
+        }
+        Phase::CaptureB if !run.screenshot_pending => {
+            let report = build_report(&stats, &stream, &run, &config);
+            println!("{report}");
+            let path = format!("{OUTPUT}/performance.txt");
+            let success = match std::fs::write(&path, report) {
+                Ok(()) => { println!("[报告] {path}"); run.missing_frames == 0 && run.screenshot_count == 2 }
+                Err(e) => { eprintln!("报告写入失败：{e}"); false }
+            };
+            exit.write(if success { AppExit::Success } else { AppExit::error() });
+            run.enter(Phase::Finished);
+        }
+        _ => {}
+    }
+}
+
+fn summarize(values: &[f64]) -> String {
+    if values.is_empty() { return "无样本".into(); }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let n = sorted.len();
+    let mean = sorted.iter().sum::<f64>() / n as f64;
+    let worst_count = ((n as f64 * 0.01).ceil() as usize).max(1);
+    let low_ms = sorted[n - worst_count..].iter().sum::<f64>() / worst_count as f64;
+    let p99 = sorted[((n as f64 * 0.99).ceil() as usize).clamp(1, n) - 1];
+    format!("n={n} | 平均 {mean:.2} ms / {:.1} FPS | 1% low {:.1} FPS ({low_ms:.2} ms) | p99 {p99:.2} ms | 最大 {:.2} ms",
+        1000.0 / mean, 1000.0 / low_ms, sorted[n - 1])
+}
+
+fn build_report(stats: &FrameStats, stream: &StreamState, run: &BenchmarkState, config: &DemoConfig) -> String {
+    let mut report = format!("Semon 地形探索 / 墙钟帧时间报告\n计时：连续 Update 起点 Instant 差值，无 250 ms 截断。\n飞行单列：截图、加载、预热不混入飞行样本；旧 Time 口径不可直接对比。\n构建：{} | 阴影：{} | 体素：{VOXEL_SIZE} | 半径：{RADIUS}\n",
+        if cfg!(debug_assertions) { "debug" } else { "release" }, config.shadows);
+    for (name, phase) in [("加载", Phase::Loading), ("截图 A", Phase::CaptureA),
+        ("预热", Phase::Warmup), ("飞行", Phase::Flight), ("补齐", Phase::Settle), ("截图 B", Phase::CaptureB)] {
+        let values: Vec<_> = stats.all.iter().filter(|f| f.phase == phase).map(|f| f.ms).collect();
+        let _ = writeln!(report, "[{name}] {}", summarize(&values));
+    }
+    for (name, uploaded) in [("飞行/上传帧", true), ("飞行/无上传帧", false)] {
+        let values: Vec<_> = stats.all.iter().filter(|f| f.phase == Phase::Flight && (f.uploads > 0) == uploaded)
+            .map(|f| f.ms).collect();
+        let _ = writeln!(report, "[{name}] {}", summarize(&values));
+    }
+    let _ = writeln!(report, "[流送验收] 实际位移 {:.2} / 96.00 | 近处缺块帧 {} | 最大缺块 {} | 截图成功 {} / 2\n[资源] 在途任务峰值 {} | 在载峰值 {} | 累计新增 {} | 累计卸载 {}",
+        run.distance, run.missing_frames, run.max_missing, run.screenshot_count,
+        stream.max_running, stream.max_loaded, stream.added, stream.removed);
+    report
+}
+
+fn update_hud(
+    config: Res<DemoConfig>, time: Res<Time<Real>>, stream: Res<StreamState>, stats: Res<FrameStats>,
+    run: Res<BenchmarkState>,
+    cameras: Query<&Transform, With<Camera3d>>, mut labels: Query<&mut Text, With<StatusText>>,
+    mut next: Local<f64>,
+) {
+    let taking_picture = matches!(run.phase, Phase::CaptureA | Phase::CaptureB);
+    if !config.show_hud || (time.elapsed_secs_f64() < *next && !taking_picture) { return; }
+    *next = time.elapsed_secs_f64() + 0.2;
+    let Ok(camera) = cameras.single() else { return };
+    let mean = stats.recent.iter().sum::<f64>() / stats.recent.len().max(1) as f64;
+    let ready = stream.wanted.iter().filter(|c| stream.loaded.contains_key(c)).count();
+    let state = if ready == stream.wanted.len() { "视野已就绪" } else { "地形生成中" };
+    for mut label in &mut labels {
+        label.0 = format!("{state}  {ready}/{}   ·   {:.0} FPS\n位置  {:.0} / {:.0} / {:.0}   ·   {}",
+            stream.wanted.len(), if mean > 0.0 { 1000.0 / mean } else { 0.0 },
+            camera.translation.x, camera.translation.y, camera.translation.z,
+            if config.benchmark { "自动验收" } else { "自由飞行" });
+    }
+}
+
+fn keyboard_actions(
+    mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, config: Res<DemoConfig>,
+    mut run: ResMut<BenchmarkState>, mut help: Query<&mut Visibility, With<HelpPanel>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if 流程.阶段 == 阶段::收尾 && 流程.帧 - 流程.阶段起帧 >= 20 {
-        let 报告 = 生成报告(&帧表);
-        println!("{报告}");
-        if let Err(e) = std::fs::create_dir_all(".dsh/work/p4")
-            .and_then(|_| std::fs::write(性能报告路径, &报告))
-        {
-            println!("[性能报告] 落盘失败：{e}");
-        } else {
-            println!("[性能报告] 已落盘 → {性能报告路径}");
+    if keys.just_pressed(KeyCode::Escape) { exit.write(AppExit::Success); }
+    if config.benchmark { return; }
+    if keys.just_pressed(KeyCode::F1) {
+        for mut visibility in &mut help {
+            *visibility = if *visibility == Visibility::Hidden { Visibility::Inherited } else { Visibility::Hidden };
         }
-        println!(
-            "[退出] 累计新增 {} ∕ 累计卸载 {} ∕ 在载 {}",
-            状态.累计新增,
-            状态.累计卸载,
-            状态.已加载.len()
-        );
-        exit.write(AppExit::Success);
-        流程.阶段 = 阶段::加载; // 防重复写（幂等，但日志干净）
+    }
+    if keys.just_pressed(KeyCode::F12) && !run.screenshot_pending {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis();
+        capture(&mut commands, &mut run, &format!("explore-{stamp}"));
     }
 }
 
-/// 进度日志（每 120 帧）：玩家块 ∕ 已加载 ∕ 提取中 ∕ 累计新增 ∕ 累计卸载（A5 机器证据）。
-fn 进度日志(
-    相机: Query<&Transform, With<Camera3d>>,
-    状态: Res<块流状态>,
-    帧表: Res<帧表>,
-    mut 流程: ResMut<流程>,
-) {
-    if 流程.帧 % 120 != 0 || 流程.帧 == 0 {
-        return;
-    }
-    let Ok(tf) = 相机.single() else { return };
-    let player = 所在块坐标([tf.translation.x, tf.translation.y, tf.translation.z], 块尺寸);
-    // 实时 FPS（`t8` A4）= 最近 120 帧（环形缓冲尾部）帧时间均值的倒数；无 Text overlay ⇒ 走 stdout。
-    let 尾: Vec<f64> = 帧表.环形.iter().rev().take(120).copied().collect();
-    let fps = if 尾.is_empty() {
-        0.0
-    } else {
-        1000.0 / (尾.iter().sum::<f64>() / 尾.len() as f64)
-    };
-    let 帧时间 = 帧表.环形.back().copied().unwrap_or(0.0);
-    println!(
-        "[块流] 帧 {}｜FPS {:.1}（帧 {:.2} ms）｜玩家块 {:?}｜已加载 {}（提取中 {}）｜累计新增 {} ∕ 累计卸载 {}",
-        流程.帧,
-        fps,
-        帧时间,
-        player.0,
-        状态.已加载.len(),
-        状态.提取中.len(),
-        状态.累计新增,
-        状态.累计卸载
-    );
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// 飞行相机（`t4` 沿用）：`WASD` 移动 ∕ 左键拖动控制朝向（叠加在自动飞行之上）。
-fn 飞行相机(
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
-    mouse: Res<AccumulatedMouseMotion>,
-    mut 相机: Query<&mut Transform, With<Camera3d>>,
-) {
-    let Ok(mut tf) = 相机.single_mut() else {
-        return;
-    };
-    if mouse_buttons.pressed(MouseButton::Left) {
-        let (yaw, pitch, _) = tf.rotation.to_euler(EulerRot::YXZ);
-        let 灵敏度 = 0.0022;
-        let pitch = (pitch - mouse.delta.y * 灵敏度).clamp(-1.55, 1.55);
-        let yaw = yaw - mouse.delta.x * 灵敏度;
-        tf.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+    #[test]
+    fn streaming_retains_surface_at_altitude_and_detects_missing_chunks() {
+        let center = ChunkCoord([-5, 100, 3]);
+        let wanted = desired_chunks(center);
+        assert_eq!(wanted.len(), 13 * 13 * 3);
+        assert_eq!(wanted.iter().copied().collect::<HashSet<_>>().len(), wanted.len());
+        assert!(wanted.contains(&ChunkCoord([-5, 0, 3])));
+        assert!(wanted.iter().all(|c| (MIN_Y..=MAX_Y).contains(&c.0[1])));
+        assert_eq!(wanted[0], ChunkCoord([-5, 0, 3]));
+        let mut state = StreamState { wanted, center: Some(center), ..default() };
+        assert!(!state.settled());
+        for c in &state.wanted { state.loaded.insert(*c, None); }
+        assert!(state.settled());
+        state.loaded.remove(&ChunkCoord([-5, 0, 3]));
+        assert!(!state.settled());
+        assert_eq!(state.near_missing(), 1);
     }
-    let 前 = *tf.forward();
-    let 右 = *tf.right();
-    let mut delta = Vec3::ZERO;
-    if keys.pressed(KeyCode::KeyW) {
-        delta += 前;
+
+    #[test]
+    fn frame_statistics_keep_long_stalls() {
+        let result = summarize(&[10.0, 10.0, 10.0, 900.0]);
+        assert!(result.contains("232.50 ms"));
+        assert!(result.contains("最大 900.00 ms"));
+        assert!(summarize(&[]).contains("无样本"));
     }
-    if keys.pressed(KeyCode::KeyS) {
-        delta -= 前;
+
+    #[test]
+    fn wall_clock_sampler_preserves_long_frame_and_upload_attribution() {
+        let mut app = App::new();
+        app.insert_resource(DemoConfig { benchmark: true, show_hud: false, shadows: false });
+        app.insert_resource(FrameStats {
+            previous: Some(Instant::now() - Duration::from_millis(900)),
+            previous_phase: Some(Phase::Flight), uploads: 2, ..default()
+        });
+        app.add_systems(Update, measure_frame);
+        app.update();
+        let stats = app.world().resource::<FrameStats>();
+        assert_eq!(stats.all.len(), 1);
+        assert!(stats.all[0].ms >= 900.0);
+        assert_eq!(stats.all[0].phase, Phase::Flight);
+        assert_eq!(stats.all[0].uploads, 2);
+        assert_eq!(stats.uploads, 0);
     }
-    if keys.pressed(KeyCode::KeyD) {
-        delta += 右;
+
+    #[test]
+    fn controls_normalize_diagonals_stop_unfocused_and_reset() {
+        let mut app = App::new();
+        app.insert_resource(DemoConfig { benchmark: false, show_hud: false, shadows: false });
+        app.insert_resource(Time::<()>::default());
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(AccumulatedMouseMotion::default());
+        let window = app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow)).id();
+        let camera = app.world_mut().spawn((Camera3d::default(), Transform::default())).id();
+        app.add_systems(Update, camera_controls);
+        app.update();
+        let start = app.world().get::<Transform>(camera).unwrap().translation;
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(16));
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::KeyW); keys.press(KeyCode::KeyD);
+        }
+        app.update();
+        let moved = app.world().get::<Transform>(camera).unwrap().translation;
+        assert!(((moved - start).length() - 0.128).abs() < 0.00001);
+        assert_eq!(moved.y, start.y);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        assert_eq!(app.world().get::<Transform>(camera).unwrap().translation, moved);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        app.update();
+        assert_eq!(app.world().get::<Transform>(camera).unwrap().translation, start);
     }
-    if keys.pressed(KeyCode::KeyA) {
-        delta -= 右;
-    }
-    if keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::KeyE) {
-        delta += Vec3::Y;
-    }
-    if keys.pressed(KeyCode::KeyQ) || keys.pressed(KeyCode::ControlLeft) {
-        delta -= Vec3::Y;
-    }
-    let 速度 = if keys.pressed(KeyCode::ShiftLeft) { 24.0 } else { 8.0 };
-    tf.translation += delta * (速度 * time.delta_secs());
 }

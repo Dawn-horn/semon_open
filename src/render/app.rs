@@ -25,7 +25,7 @@ pub fn build_terrain_app() -> App {
     app.add_plugins(
         DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Semon · Phase 1 地形上屏".into(),
+                title: "Semon · 无限地形探索".into(),
                 // ★ `1280×720` 为物理像素；钉 `scale_factor = 1.0` 防止 OS DPI（本机 1.5）
                 //   把帧面放大到 1920×1080（否则截图 ≠ A1 的 1280×720）。
                 resolution: WindowResolution::new(1280, 720).with_scale_factor_override(1.0),
@@ -48,10 +48,21 @@ fn 装配相机与光照(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
         Transform::from_xyz(-20.0, 15.0, -20.0).looking_at(Vec3::ZERO, Vec3::Y),
-        AmbientLight { brightness: 300.0, ..default() },
+        AmbientLight { brightness: 100.0, color: Color::srgb(0.72, 0.80, 0.92), ..default() },
+        DistanceFog {
+            color: Color::srgb(0.47, 0.64, 0.77),
+            directional_light_color: Color::NONE,
+            directional_light_exponent: 12.0,
+            falloff: FogFalloff::Linear { start: 24.0, end: 42.0 },
+        },
     ));
     commands.spawn((
-        DirectionalLight { shadows_enabled: true, ..default() },
-        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 0.8, -0.9, 0.0)),
+        DirectionalLight {
+            color: Color::srgb(1.0, 0.96, 0.87),
+            illuminance: 8_000.0,
+            shadows_enabled: true,
+            ..default()
+        },
+        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, -0.7, -0.85, 0.0)),
     ));
 }
