@@ -1,8 +1,8 @@
 //! 生灵数据缓存（只读静态数据）与生灵实例数据库操作
 
-use std::collections::{HashMap, HashSet};
-use rusqlite::{Connection, Row, params};
 use rand::Rng;
+use rusqlite::{Connection, Row, params};
+use std::collections::{HashMap, HashSet};
 
 use crate::common::creature::字符串转属相;
 use crate::common::types::{
@@ -175,7 +175,7 @@ impl 生灵数据缓存 {
                             vec![]
                         } else {
                             // 解析 TOML 数组格式的技巧列表
-                            match toml::from_str::<toml::Value>(&技巧列表字符串) {
+                            match 兼容解析::<toml::Value>(&技巧列表字符串) {
                                 Ok(toml::Value::Table(表)) => {
                                     if let Some(数组) = 表.get("条目").and_then(|v| v.as_array()) {
                                         数组.iter().filter_map(|v| {
@@ -425,8 +425,13 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
                     参数定义: 参数列表,
                     说明,
                 };
-                log::debug!("加载效果模板 #{} {} (时点={}, 参数数={})", 
-                    编号, 效果类型, 模板.时点, 模板.参数定义.len());
+                log::debug!(
+                    "加载效果模板 #{} {} (时点={}, 参数数={})",
+                    编号,
+                    效果类型,
+                    模板.时点,
+                    模板.参数定义.len()
+                );
                 缓存.insert(效果类型, 模板);
             }
             Err(e) => {

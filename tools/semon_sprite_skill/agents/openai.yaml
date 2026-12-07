@@ -1,0 +1,4 @@
+interface:
+  display_name: "Semon Sprite"
+  short_description: "Generate Unity-ready Semon creature sprites."
+  default_prompt: "Use $semon-sprite to generate a Unity-ready sprite atlas for a Semon creature."

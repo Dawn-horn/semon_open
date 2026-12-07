@@ -66,3 +66,8 @@ AGENTS.md
 #   ⇒ 必须写成**不带尾斜杠**的形态。同一事实：`AGENTS.md` 也是 symlink，故上一条同样不带斜杠。
 /.agent-teams
 
+
+# 迷雾雨林分支补充
+/tmp
+__pycache__/
+*.pyc

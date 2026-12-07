@@ -2240,6 +2240,22 @@ impl 战斗处理器 {
         难度: &str,
         规模: 战斗规模,
     ) -> Result<u64, String> {
+        self.处理发起pve挑战内部(玩家用户id, 参战生灵列表, 大陆id, 难度, 规模, None).await
+    }
+
+    /// 处理指定敌人模板的 PVE 挑战（探索遭遇战；自迷雾雨林分支合并）
+    pub async fn 处理发起指定pve挑战(
+        &self, 玩家用户id: u64, 参战生灵列表: Vec<u64>, 大陆id: u32,
+        难度: &str, 模板编号: u32, 成长阶段: &str,
+    ) -> Result<u64, String> {
+        self.处理发起pve挑战内部(玩家用户id, 参战生灵列表, 大陆id, 难度,
+            战斗规模::一对一, Some((模板编号, 成长阶段))).await
+    }
+
+    async fn 处理发起pve挑战内部(
+        &self, 玩家用户id: u64, 参战生灵列表: Vec<u64>, 大陆id: u32,
+        难度: &str, 规模: 战斗规模, 指定敌人: Option<(u32, &str)>,
+    ) -> Result<u64, String> {
         let _entry = self.入场锁.lock().await;
         // 验证玩家是否已经在战斗中
         if self.用户是否在战斗中(玩家用户id) {
@@ -2270,7 +2286,11 @@ impl 战斗处理器 {
         // 使用 NPC 战斗处理器生成野生 NPC 队伍
         let npc处理器 = self.get_npc_processor();
         let 规模克隆 = 规模.clone();
-        let Some(npc状态) = npc处理器.生成野生队伍(大陆id, 难度, 规模.clone()).await else {
+        let npc状态 = match 指定敌人 {
+            Some((模板编号, 成长阶段)) => npc处理器.生成指定野生队伍(模板编号, 成长阶段, 难度).await,
+            None => npc处理器.生成野生队伍(大陆id, 难度, 规模.clone()).await,
+        };
+        let Some(npc状态) = npc状态 else {
             return Err("生成 NPC 队伍失败".to_string());
         };
 
@@ -2881,6 +2901,26 @@ impl 战斗处理器 {
                     if let Err(e) = 探索数据库::增加能源(&连接, 甲方用户id, 获得能源) {
                         warn!("PVE 能源奖励发放失败: {}", e);
                     }
+                }
+            }
+            if !玩家胜利 {
+                match self.数据库.获取连接() {
+                    Ok(mut 连接) => match 探索数据库::查询探索会话(&连接, 甲方用户id) {
+                        Ok(Some(会话)) => {
+                            if let Err(e) = 探索数据库::结算探索会话(&mut 连接, &会话, 22.0) {
+                                warn!("PVE 战败自动救援失败: {}", e);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => warn!("查询战败玩家探索会话失败: {}", e),
+                    },
+                    Err(e) => warn!("PVE 战败自动救援无法获取数据库连接: {}", e),
+                }
+            }
+            let 可捕获模板编号 = if 玩家胜利 { 乙方快照列表.first().map(|s| s.模板编号) } else { None };
+            if let Some(模板编号) = 可捕获模板编号 {
+                if let Err(e) = self.数据库.记录待捕获生灵(甲方用户id, 战斗id, 模板编号) {
+                    warn!("记录战后捕获资格失败: {}", e);
                 }
             }
             let pve推送 = PVE战斗结束推送 {

@@ -150,6 +150,10 @@ pub enum 消息类型 {
     探索移动请求(探索移动请求),
     探索移动响应(探索移动响应),
     探索事件触发推送(探索事件触发推送),
+    探索状态请求,
+    探索状态响应(探索状态响应),
+    战后捕获请求 { 战斗id: u64, 接受: bool },
+    战后捕获响应(捕获生灵响应),
     // ── 剧情对话 ────────────────────────────────────────────────────
     剧情对话请求(剧情对话请求),
     剧情对话响应(剧情对话响应),
@@ -257,6 +261,8 @@ pub struct 探索移动响应 {
     pub 新位置: Option<探索位置>,
     pub 消耗能源: f32,
     pub 已揭开格子: Vec<u32>,
+    /// 移动触发的事件推送（遭遇战等；自迷雾雨林分支合并）
+    pub 触发事件: Option<探索事件触发推送>,
 }
 
 /// 探索事件触发推送
@@ -267,6 +273,39 @@ pub struct 探索事件触发推送 {
     pub 事件数据: toml::Value,
     pub 位置: 探索位置,
 }
+
+
+/// 当前探索会话的完整快照，用于首次进入和断线恢复。（自迷雾雨林分支合并）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索状态响应 {
+    pub 成功: bool,
+    pub 消息: String,
+    pub 探索中: bool,
+    pub 大陆id: Option<u32>,
+    pub 大陆名称: Option<String>,
+    pub 宽度: u32,
+    pub 高度: u32,
+    pub 当前位置: Option<探索位置>,
+    pub 初始能源: f32,
+    pub 剩余能源: f32,
+    pub 格子列表: Vec<探索格子视图>,
+    pub 待捕获战斗id: Option<u64>,
+    pub 待捕获模板编号: Option<u32>,
+}
+
+/// 单个格子的客户端视图（自迷雾雨林分支合并）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct 探索格子视图 {
+    pub 格子id: u32,
+    pub x坐标: i32,
+    pub y坐标: i32,
+    pub 地形类型: 地形类型,
+    pub 可通行: bool,
+    pub 已探索: bool,
+    pub 事件类型: Option<事件类型>,
+    pub 事件已触发: bool,
+}
+
 
 /// 剧情对话请求
 #[derive(Debug, Clone, Serialize, Deserialize)]

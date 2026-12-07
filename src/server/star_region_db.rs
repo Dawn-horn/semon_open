@@ -1,8 +1,9 @@
 //! 星域数据缓存（只读静态数据）
 
-use std::collections::HashMap;
 use rusqlite::Connection;
+use std::collections::HashMap;
 
+use crate::common::toml_compat::兼容解析;
 use crate::common::types::*;
 
 // ── 星域缓存 ──────────────────────────────────────────────────────
@@ -12,12 +13,12 @@ pub struct 星域缓存 {
     pub 星域表: HashMap<u32, 星域>,
     pub 星球表: HashMap<u32, 星球>,
     pub 大陆表: HashMap<u32, 大陆>,
-    pub 格子表: HashMap<u32, Vec<格子>>,           // 键=大陆id，值=该大陆所有格子
-    pub 格子索引: HashMap<(u32, i32, i32), 格子>,  // 键=(大陆id, x, y)
+    pub 格子表: HashMap<u32, Vec<格子>>, // 键=大陆id，值=该大陆所有格子
+    pub 格子索引: HashMap<(u32, i32, i32), 格子>, // 键=(大陆id, x, y)
     pub 事件表: HashMap<u32, 事件>,
     pub 事件链表: HashMap<u32, 事件链>,
     pub 事件链节点表: HashMap<u32, Vec<事件链节点>>, // 键=事件链id
-    pub 剧情节点表: HashMap<u32, Vec<剧情节点>>,    // 键=大陆id（或星球id）
+    pub 剧情节点表: HashMap<u32, Vec<剧情节点>>,     // 键=大陆id（或星球id）
     pub 地形能源消耗表: HashMap<地形类型, f32>,
 }
 
@@ -88,6 +89,8 @@ impl 星域缓存 {
                 "星域表存在但没有任何记录（{}）——拒绝以空缓存冒充加载成功",
                 路径
             )));
+        if 缓存.大陆表.is_empty() || 缓存.格子表.is_empty() {
+            return Err(错误类型::数据库错误("星域数据库缺少大陆或格子数据".to_string()));
         }
 
         Ok(缓存)
@@ -106,6 +109,200 @@ impl 星域缓存 {
             剧情节点表: HashMap::new(),
             地形能源消耗表: HashMap::new(),
         }
+    }
+
+    fn 内置原型缓存() -> Self {
+        let mut 缓存 = Self::空缓存();
+        缓存.注入默认地形能源消耗();
+        缓存.注入迷雾雨林原型();
+        缓存
+    }
+
+    #[cfg(test)]
+    pub(crate) fn 测试原型缓存() -> Self {
+        Self::内置原型缓存()
+    }
+
+    fn 注入默认地形能源消耗(&mut self) {
+        self.地形能源消耗表.insert(地形类型::平原, 1.0);
+        self.地形能源消耗表.insert(地形类型::森林, 1.2);
+        self.地形能源消耗表.insert(地形类型::山地, 1.5);
+        self.地形能源消耗表.insert(地形类型::水域, 99.0);
+        self.地形能源消耗表.insert(地形类型::沙漠, 1.4);
+        self.地形能源消耗表.insert(地形类型::岩浆, 99.0);
+        self.地形能源消耗表.insert(地形类型::海洋, 99.0);
+    }
+
+    fn 注入迷雾雨林原型(&mut self) {
+        const 星域ID: u32 = 1;
+        const 星球ID: u32 = 1;
+        const 大陆ID: u32 = 1;
+        const 宽度: u32 = 7;
+        const 高度: u32 = 7;
+
+        self.星域表.insert(星域ID, 星域 {
+            星域id: 星域ID,
+            名称: "原型星域".to_string(),
+            描述: Some("用于本地内容验证的原型星域".to_string()),
+        });
+
+        self.星球表.insert(星球ID, 星球 {
+            星球id: 星球ID,
+            所属星域id: 星域ID,
+            名称: "原型星球".to_string(),
+            描述: Some("承载迷雾雨林探索原型".to_string()),
+            解锁条件: 星球解锁条件 { 前置星球: vec![] },
+        });
+
+        self.大陆表.insert(大陆ID, 大陆 {
+            大陆id: 大陆ID,
+            所属星球id: 星球ID,
+            名称: "迷雾雨林".to_string(),
+            描述: Some("青苔遗迹与水路交错的新手原型区域".to_string()),
+            宽度,
+            高度,
+            生态系统预留: "森林遗迹".to_string(),
+        });
+
+        let 森林格 = [
+            (0, 0), (1, 0), (2, 0),
+            (0, 1), (1, 1), (2, 1), (3, 1),
+            (1, 2), (2, 2), (3, 2), (4, 2),
+            (2, 3), (3, 3), (4, 3), (5, 3),
+            (1, 4), (2, 4), (3, 4), (4, 4), (5, 4),
+            (1, 5), (2, 5), (3, 5), (4, 5),
+            (3, 6), (4, 6), (5, 6),
+        ];
+
+        let 水域格 = [
+            (4, 1), (5, 1),
+            (0, 2), (5, 2), (6, 2),
+            (0, 3), (1, 3), (6, 3),
+            (0, 4), (6, 4),
+            (0, 5), (5, 5), (6, 5),
+            (0, 6), (1, 6), (2, 6), (6, 6),
+        ];
+
+        let 桥格 = [(4, 5)];
+
+        let 格子事件: [((i32, i32), u32); 6] = [
+            ((2, 1), 1001), // 敌人1
+            ((5, 3), 1002), // 敌人2
+            ((4, 6), 1003), // 敌人3 / 出口前
+            ((1, 4), 1101), // 宝箱
+            ((4, 2), 1201), // 篝火
+            ((5, 6), 1301), // 调查点
+        ];
+
+        let mut 格子列表 = Vec::new();
+        let mut 格子编号 = 1u32;
+        for y in 0..高度 as i32 {
+            for x in 0..宽度 as i32 {
+                let 地形类型 = if 水域格.contains(&(x, y)) {
+                    地形类型::水域
+                } else if 森林格.contains(&(x, y)) {
+                    地形类型::森林
+                } else if 桥格.contains(&(x, y)) {
+                    地形类型::平原
+                } else {
+                    地形类型::山地
+                };
+
+                let 事件id = 格子事件
+                    .iter()
+                    .find(|((gx, gy), _)| *gx == x && *gy == y)
+                    .map(|(_, id)| *id);
+
+                let 高度值 = match 地形类型 {
+                    地形类型::山地 => 2.0,
+                    地形类型::森林 => 1.0,
+                    地形类型::平原 => 0.5,
+                    _ => 0.0,
+                };
+
+                let 格子 = 格子 {
+                    格子id: 格子编号,
+                    所属大陆id: 大陆ID,
+                    x坐标: x,
+                    y坐标: y,
+                    地形类型,
+                    高度: 高度值,
+                    初始迷雾: true,
+                    事件id,
+                };
+                格子编号 += 1;
+
+                self.格子索引.insert((大陆ID, x, y), 格子.clone());
+                格子列表.push(格子);
+            }
+        }
+        self.格子表.insert(大陆ID, 格子列表);
+
+        self.事件表.insert(1001, 事件 {
+            事件id: 1001,
+            所属大陆id: 大陆ID,
+            事件类型: 事件类型::遭遇战,
+            事件数据: 兼容解析(r#"
+名称 = "苔角鹿"
+难度 = "简单"
+描述 = "一只拦在遗迹石道前的草木兽。"
+"#).unwrap_or(toml::Value::Table(toml::map::Map::new())),
+            所属事件链id: None,
+        });
+        self.事件表.insert(1002, 事件 {
+            事件id: 1002,
+            所属大陆id: 大陆ID,
+            事件类型: 事件类型::遭遇战,
+            事件数据: 兼容解析(r#"
+名称 = "溪爪狸"
+难度 = "普通"
+描述 = "在桥头附近游荡的敏捷水兽。"
+"#).unwrap_or(toml::Value::Table(toml::map::Map::new())),
+            所属事件链id: None,
+        });
+        self.事件表.insert(1003, 事件 {
+            事件id: 1003,
+            所属大陆id: 大陆ID,
+            事件类型: 事件类型::遭遇战,
+            事件数据: 兼容解析(r#"
+名称 = "古根兽"
+难度 = "普通"
+描述 = "守在遗迹深处的根须巨兽。"
+"#).unwrap_or(toml::Value::Table(toml::map::Map::new())),
+            所属事件链id: None,
+        });
+        self.事件表.insert(1101, 事件 {
+            事件id: 1101,
+            所属大陆id: 大陆ID,
+            事件类型: 事件类型::拾取,
+            事件数据: 兼容解析(r#"
+名称 = "遗迹宝箱"
+奖励文本 = "获得体力恢复道具 x1 与古木碎片 x2"
+"#).unwrap_or(toml::Value::Table(toml::map::Map::new())),
+            所属事件链id: None,
+        });
+        self.事件表.insert(1201, 事件 {
+            事件id: 1201,
+            所属大陆id: 大陆ID,
+            事件类型: 事件类型::补给站,
+            事件数据: 兼容解析(r#"
+名称 = "雨林篝火"
+恢复体力 = 6
+描述 = "短暂休整，降低接下来遭遇压力。"
+"#).unwrap_or(toml::Value::Table(toml::map::Map::new())),
+            所属事件链id: None,
+        });
+        self.事件表.insert(1301, 事件 {
+            事件id: 1301,
+            所属大陆id: 大陆ID,
+            事件类型: 事件类型::剧情节点,
+            事件数据: 兼容解析(r#"
+名称 = "古代遗迹线索"
+目标 = "寻找古代遗迹的线索"
+描述 = "残柱上的刻痕记录着某种旧时代的迁徙路径。"
+"#).unwrap_or(toml::Value::Table(toml::map::Map::new())),
+            所属事件链id: None,
+        });
     }
 
     fn 加载星域表(&mut self, 连接: &Connection) {
@@ -304,7 +501,7 @@ impl 星域缓存 {
                             continue;
                         }
                     };
-                    let 数据 = match toml::from_str::<toml::Value>(&事件数据字符串) {
+                    let 数据 = match 兼容解析::<toml::Value>(&事件数据字符串) {
                         Ok(v) => v,
                         Err(e) => {
                             log::warn!("事件 {} 事件数据TOML解析失败: {}，跳过", 事件id, e);
@@ -425,12 +622,9 @@ impl 星域缓存 {
             match 行结果 {
                 Ok((节点id, 所属星球id, 所属大陆id, 节点名称, 触发条件字符串,
                     对话序列字符串, 后续效果字符串, 前置节点id列表字符串, 是否主线整数)) => {
-                    let 触发条件 = match toml::from_str::<触发条件>(&触发条件字符串) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            log::warn!("剧情节点 {} 触发条件解析失败: {}，跳过", 节点id, e);
-                            continue;
-                        }
+                    let Some(触发条件) = 解析触发条件(&触发条件字符串) else {
+                        log::warn!("剧情节点 {} 触发条件解析失败，跳过", 节点id);
+                        continue;
                     };
                     let 对话序列 = 解析对话序列(&对话序列字符串, 节点id);
                     let 后续效果 = 解析后续效果(&后续效果字符串, 节点id);
@@ -498,12 +692,35 @@ pub fn 解析星球解锁条件(s: &str) -> Option<星球解锁条件> {
     if s.is_empty() {
         return Some(星球解锁条件 { 前置星球: vec![] });
     }
-    match toml::from_str::<星球解锁条件>(s) {
+    match 兼容解析::<星球解锁条件>(s) {
         Ok(条件) => Some(条件),
         Err(e) => {
             log::warn!("解析星球解锁条件失败: {}", e);
             None
         }
+    }
+}
+
+fn 解析触发条件(s: &str) -> Option<触发条件> {
+    if let Ok(条件) = 兼容解析::<触发条件>(s) {
+        return Some(条件);
+    }
+    #[derive(serde::Deserialize)]
+    struct 旧触发条件 {
+        #[serde(rename = "类型")]
+        类型名: String,
+        格子id: Option<u32>,
+        事件链条件: Option<String>,
+        格子数: Option<u32>,
+        模板编号: Option<u32>,
+    }
+    let 旧格式 = 兼容解析::<旧触发条件>(s).ok()?;
+    match 旧格式.类型名.as_str() {
+        "踩到指定格子" => 旧格式.格子id.map(触发条件::踩到指定格子),
+        "满足事件链条件" => 旧格式.事件链条件.map(触发条件::满足事件链条件),
+        "累计探索格子数" => 旧格式.格子数.map(触发条件::累计探索格子数),
+        "持有特定生灵" => 旧格式.模板编号.map(触发条件::持有特定生灵),
+        _ => None,
     }
 }
 
@@ -528,7 +745,7 @@ pub fn 解析toml值(s: &str) -> toml::Value {
     if s.is_empty() {
         return toml::Value::Table(toml::map::Map::new());
     }
-    match toml::from_str::<toml::Value>(s) {
+    match 兼容解析::<toml::Value>(s) {
         Ok(v) => v,
         Err(e) => {
             log::warn!("解析TOML值失败: {}", e);
@@ -547,7 +764,7 @@ fn 解析对话序列(s: &str, 节点id: u32) -> Vec<对话条目> {
     #[derive(serde::Deserialize)]
     struct 对话条目原始 { 说话者: String, 文本: String }
 
-    match toml::from_str::<对话序列容器>(s) {
+    match 兼容解析::<对话序列容器>(s) {
         Ok(容器) => 容器.对话.into_iter().map(|d| 对话条目 { 说话者: d.说话者, 文本: d.文本 }).collect(),
         Err(e) => {
             log::warn!("剧情节点 {} 对话序列解析失败: {}", 节点id, e);
@@ -572,7 +789,7 @@ fn 解析后续效果(s: &str, 节点id: u32) -> Vec<后续效果> {
         大陆id: Option<u32>,
     }
 
-    match toml::from_str::<效果列表容器>(s) {
+    match 兼容解析::<效果列表容器>(s) {
         Ok(容器) => 容器.效果.into_iter().filter_map(|e| {
             match e.效果类型.as_str() {
                 "解锁新星球" => e.星球id.map(后续效果::解锁新星球),
@@ -775,6 +992,12 @@ mod tests {
     }
 
     #[test]
+    fn test_旧格式剧情触发条件可以解析() {
+        let 条件 = 解析触发条件("类型 = \"踩到指定格子\"\n格子id = 48");
+        assert!(matches!(条件, Some(触发条件::踩到指定格子(48))));
+    }
+
+    #[test]
     fn test_无效解锁条件() {
         let 条件 = 解析星球解锁条件("这不是有效的TOML{{{");
         assert!(条件.is_none());
@@ -946,5 +1169,10 @@ mod tests {
             "T-28：DB 里事件链节点 2 的 `前置选择条件` = `[\"已触发\" = 1]` ⇒ 解析后必须**非空 Table**；\
              空 ⇒ `解析toml值` 把 TOML **静默降级成了空表**（同上：本表不跳行，行数守恒无判别力）"
         );
+    fn test_数据库不存在时返回空缓存() {
+        let 缓存 = 星域缓存::测试原型缓存();
+        assert!(!缓存.星域表.is_empty());
+        assert!(!缓存.星球表.is_empty());
+        assert_eq!(缓存.格子表.get(&1).map(Vec::len), Some(49));
     }
 }

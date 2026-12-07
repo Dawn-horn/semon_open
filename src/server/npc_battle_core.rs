@@ -315,6 +315,22 @@ impl Npc战斗处理器 {
         ))
     }
 
+    pub async fn 生成指定野生队伍(
+        &self, 模板编号: u32, 成长阶段: &str, 难度: &str,
+    ) -> Option<Npc战斗状态> {
+        let 难度配置 = self.获取难度配置(难度);
+        let 模板 = {
+            let 缓存 = self.生灵缓存.read().await;
+            缓存.查询生灵模板完整(模板编号, 成长阶段, "基础").cloned()
+        }?;
+        let 名称 = 模板.名称.clone();
+        let mut 快照 = self.生成野生生灵快照(模板, &难度配置).await?;
+        快照.昵称 = Some(名称.clone());
+        let npc用户id = self.生成_npc_id();
+        Some(Npc战斗状态::新建(npc用户id, format!("野生 {}", 名称), 难度配置,
+            vec![快照], self.克制矩阵.clone()))
+    }
+
     /// 随机选择野生生灵模板
     async fn 随机选择野生模板(&self, 难度: &Npc难度配置) -> Option<生灵模板> {
         let 缓存 = self.生灵缓存.read().await;

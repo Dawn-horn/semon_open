@@ -1,0 +1,100 @@
+{
+  "jobs": [
+    {
+      "id": "base",
+      "kind": "base",
+      "status": "pending",
+      "promptFile": "prompts/base.md",
+      "inputImages": [],
+      "outputPath": "decoded/base.png"
+    },
+    {
+      "id": "idle",
+      "kind": "action-row",
+      "status": "pending",
+      "dependsOn": [
+        "base"
+      ],
+      "promptFile": "prompts/idle.md",
+      "inputImages": [
+        {
+          "path": "decoded/base.png",
+          "role": "canonical-base"
+        },
+        {
+          "path": "references/layout-guides/idle.png",
+          "role": "layout-guide"
+        }
+      ],
+      "outputPath": "decoded/idle.png",
+      "frames": 6,
+      "row": 0
+    },
+    {
+      "id": "attack",
+      "kind": "action-row",
+      "status": "pending",
+      "dependsOn": [
+        "base"
+      ],
+      "promptFile": "prompts/attack.md",
+      "inputImages": [
+        {
+          "path": "decoded/base.png",
+          "role": "canonical-base"
+        },
+        {
+          "path": "references/layout-guides/attack.png",
+          "role": "layout-guide"
+        }
+      ],
+      "outputPath": "decoded/attack.png",
+      "frames": 6,
+      "row": 1
+    },
+    {
+      "id": "hit",
+      "kind": "action-row",
+      "status": "pending",
+      "dependsOn": [
+        "base"
+      ],
+      "promptFile": "prompts/hit.md",
+      "inputImages": [
+        {
+          "path": "decoded/base.png",
+          "role": "canonical-base"
+        },
+        {
+          "path": "references/layout-guides/hit.png",
+          "role": "layout-guide"
+        }
+      ],
+      "outputPath": "decoded/hit.png",
+      "frames": 3,
+      "row": 2
+    },
+    {
+      "id": "faint",
+      "kind": "action-row",
+      "status": "pending",
+      "dependsOn": [
+        "base"
+      ],
+      "promptFile": "prompts/faint.md",
+      "inputImages": [
+        {
+          "path": "decoded/base.png",
+          "role": "canonical-base"
+        },
+        {
+          "path": "references/layout-guides/faint.png",
+          "role": "layout-guide"
+        }
+      ],
+      "outputPath": "decoded/faint.png",
+      "frames": 5,
+      "row": 3
+    }
+  ]
+}

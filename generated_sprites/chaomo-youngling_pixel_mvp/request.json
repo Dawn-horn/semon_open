@@ -1,0 +1,44 @@
+{
+  "id": "chaomo-youngling",
+  "displayName": "潮沫幼灵",
+  "description": "原创水系幼体生灵，圆润水滴身形，短小鳍状手足，额头有一枚浅青色潮泡核心，性格警觉轻盈，适合回合制战斗首测。",
+  "cellWidth": 192,
+  "cellHeight": 192,
+  "pixelsPerUnit": 100,
+  "pivot": {
+    "x": 0.5,
+    "y": 0.15
+  },
+  "chroma": "#ff00ff",
+  "styleNotes": "pixel art, crisp square pixels, limited 16-color palette, readable 2D side-facing battle sprite, dark clean outline, no anti-aliased blur",
+  "actions": [
+    {
+      "id": "idle",
+      "frames": 6,
+      "fps": 8,
+      "loop": true,
+      "row": 0
+    },
+    {
+      "id": "attack",
+      "frames": 6,
+      "fps": 12,
+      "loop": false,
+      "row": 1
+    },
+    {
+      "id": "hit",
+      "frames": 3,
+      "fps": 12,
+      "loop": false,
+      "row": 2
+    },
+    {
+      "id": "faint",
+      "frames": 5,
+      "fps": 8,
+      "loop": false,
+      "row": 3
+    }
+  ]
+}
