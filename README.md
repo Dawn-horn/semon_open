@@ -57,57 +57,87 @@ semon/
 ├── src/
 │   ├── main.rs              # 入口，根据 feature 决定运行模式
 │   ├── lib.rs               # 模块导出
-│   ├── common/
+│   ├── common/              # 跨端共享层
 │   │   ├── config.rs        # 配置加载/保存、AES-GCM 密码加密/解密
 │   │   ├── creature.rs      # 属相解析器、克制矩阵（13 种属相）
 │   │   ├── types.rs         # 共享数据结构、消息枚举、错误类型
 │   │   ├── network.rs       # TCP 收发、帧协议、心跳
+│   │   ├── transport.rs     # 统一传输抽象（连接 = 一条字节流；明文/TLS 双策略）
+│   │   ├── tls.rs           # TLS 传输层（rustls + 证书自签发）
+│   │   ├── pvp.rs           # PVP 协议数据结构（挑战/出招/快照）
+│   │   ├── validation.rs    # 输入校验（邮箱/昵称/口令策略）
+│   │   ├── toml_compat.rs   # 中文键 TOML 兼容解析（迷雾雨林分支并入）
 │   │   └── mod.rs
-│   ├── server/
-│   │   ├── core.rs          # 服务器核心：连接管理、心跳检测、消息处理
+│   ├── server/              # 服务端
+│   │   ├── core.rs ＋ core/    # 服务器核心：连接管理、心跳检测、消息分发（协议 v2）
 │   │   ├── db.rs            # 数据库层：SQLite 用户存储 + r2d2 连接池
 │   │   ├── creature_db.rs   # 生灵静态数据缓存 + 生灵实例 DB 操作
 │   │   ├── creature_core.rs # 生灵业务逻辑：熔断器、单用户限流
-│   │   ├── battle_core.rs   # 战斗处理器：回合结算、伤害计算、状态结算
+│   │   ├── battle_core.rs ＋ battle_core/  # 战斗处理器：回合结算、伤害计算、PVP/PVE 状态机
 │   │   ├── battle_db.rs     # 携行队伍 DB 操作、战斗结果持久化、蛋孵化
-│   │   ├── npc_battle_core.rs # NPC PVE 战斗处理器
+│   │   ├── npc_battle_core.rs # NPC PVE 战斗处理器（含 指定模板 生成，遭遇战用）
 │   │   ├── npc_ai.rs        # NPC AI 策略：简单/普通/困难三种难度
-│   │   ├── star_region_db.rs # 星域缓存（从 星域.db 加载静态数据）
-│   │   ├── exploration_core.rs # 探索引擎：移动/事件触发/能源管理
-│   │   ├── exploration_db.rs   # 探索数据库操作
+│   │   ├── star_region_db.rs # 星域缓存（从 星域.db 加载静态数据；含迷雾雨林原型注入）
+│   │   ├── exploration_core.rs # 探索引擎：格子移动/事件触发/救援幂等/会话持久化恢复
+│   │   ├── exploration_db.rs   # 探索数据库操作（会话状态/救援幂等表）
 │   │   ├── skill_designer.rs   # 技巧设计工具
 │   │   ├── effects/            # 效果管线（42 个效果处理器）
 │   │   ├── skill_rating/       # 技巧评分系统
 │   │   └── mod.rs
-│   └── client/
-│       ├── network_task.rs  # 后台网络任务：TCP 连接、熔断器、消息收发
-│       ├── audio.rs         # fundsp 程序化音效合成
-│       ├── fonts.rs         # 字体嵌入（HarmonyOS Sans SC）
-│       ├── ui/              # 新 Bevy UI（feature: new-ui）
-│       │   ├── mod.rs       # App 注册 + 网络桥接 + 初始化相机
-│       │   ├── theme.rs     # 色彩/字体/间距常量
-│       │   ├── animation.rs # 动画辅助（`t228` 补登）
-│       │   ├── components.rs# 标记组件定义
-│       │   ├── resources.rs # Resource 定义
-│       │   ├── pages/       # 页面（现役 **16** 个文件：battle/challenge_invite/creatures/creature_detail/home/initial_creature/login/nickname/overlay_common/player_search/profile/pve_challenge/register/settings/team ＋ mod —— `t228` 实测）
-│       │   ├── widgets/     # 可复用组件（按钮/HP条/Toast 等）
-│       │   └── （本目录无 shaders/） # 霓虹 UiMaterial 的 WGSL 位于 assets/ui/shaders/（`t228` 实测）
-│       └── mod.rs
-├── okf/                     # OKF 知识库（本目录，含全部设计文档）
+│   ├── client/              # 客户端（feature: client / new-ui）
+│   │   ├── network_task.rs  # 后台网络任务：TCP 连接、熔断器、重连令牌、消息收发
+│   │   ├── audio.rs         # fundsp 程序化音效合成
+│   │   ├── fonts.rs         # 字体嵌入（HarmonyOS Sans SC）
+│   │   ├── ui/              # 新 Bevy UI
+│   │   │   ├── mod.rs       # App 注册 + 网络桥接 + 初始化相机
+│   │   │   ├── theme.rs     # 色彩/字体/间距常量
+│   │   │   ├── animation.rs # 动画辅助
+│   │   │   ├── components.rs# 标记组件定义
+│   │   │   ├── resources.rs # Resource 定义
+│   │   │   ├── pvp.rs       # PVP 对局 UI 状态机
+│   │   │   ├── pages/       # 页面（16 个：battle/challenge_invite/creatures/creature_detail/home/initial_creature/login/nickname/overlay_common/player_search/profile/pve_challenge/register/settings/team ＋ mod）
+│   │   │   ├── widgets/     # 可复用组件（按钮/HP条/Toast/Modal 等）
+│   │   │   └── （本目录无 shaders/） # 霓虹 UiMaterial 的 WGSL 位于 assets/ui/shaders/
+│   │   └── mod.rs
+│   ├── render/              # 3D 渲染（DH开发分支）：Surface Nets 等值面提取
+│   │   ├── surface_nets.rs  # 核心算法（非流形修复 + 共享面无缝）
+│   │   ├── density.rs       # 体积密度场（域扭曲 fBm + 洞穴噪声）
+│   │   ├── chunk.rs         # 分块系统（32³ / LOD 三级 / 迟滞卸载）
+│   │   ├── plugin.rs        # Bevy 渲染插件（分块提取 + Mesh 上传）
+│   │   └── app.rs / m*.rs   # 里程碑实现与探针
+│   ├── world/               # 世界核（DH开发分支）：契约化地形生成
+│   │   ├── field.rs / extract.rs / carrier.rs / dig.rs
+│   └── world_assets/        # 世界资产（程序化生成：星站/单位）
+├── okf/                     # OKF 知识库（AI 可消费的项目知识资产）
+├── docs/                    # 工程文档
+│   ├── architecture/        # 架构说明（5 篇）
+│   ├── design/              # 设计方案（含 Bevy 移植、传输抽象、精灵生成指南等）
+│   ├── audit/               # 审计台账（00-baseline.sha256 字节锚基线 + 复核单，DH 纪律体系）
+│   └── qa/                  # 验证计划与 QA 报告
 ├── config/
-│   ├── 配置文件.toml        # 运行时配置
-│   └── 属相.txt             # 13×13 克制矩阵
+│   └── 属相.txt             # 13×13 克制矩阵（运行时配置文件不入库，见 .gitignore）
 ├── data/
-│   ├── 用户.db              # SQLite 用户数据库（运行时创建）
 │   ├── 生灵.db              # SQLite 生灵静态数据库（只读）
-│   └── 生灵参考.db           # SQLite 生灵参考库（`t228` 补登）
+│   ├── 生灵参考.db           # SQLite 生灵参考库
+│   ├── 星域.db              # 星域世界数据库（由 tools/galaxy-db-gen 确定性生成，SHA256 已钉入 t28 门禁）
+│   ├── 星域.db.manifest.json # 建库产物 manifest（逐表行数 + 哈希）
+│   ├── 星域_seed.sql         # 星域建库种子
+│   ├── 雨林遭遇技巧_seed.sql  # 迷雾雨林遭遇技巧种子
+│   └── 用户.db              # 用户数据库（运行时创建，不入库）
 ├── assets/
-│   ├── fonts/HarmonyOS_SansSC_Semibold.ttf        # 字体（`t228` 补登）
-│   └── ui/shaders/_deprecated/neon_border.wgsl    # 霓虹描边 shader（现役路径；`t228` 实测）
+│   ├── fonts/HarmonyOS_SansSC_Semibold.ttf        # 运行时字体
+│   └── ui/shaders/          # 霓虹 UiMaterial WGSL（含 _deprecated/）
 ├── fonts/
-│   └── HarmonyOS_SansSC_Semibold.ttf
-├── examples/                # 示例程序（现役 6 个：check_creature_integrity/import_creatures/import_effect_templates/read_creatures/skill_rating_demo/world_core —— `t228` 实测）
-├── build.rs
+│   └── HarmonyOS_SansSC_Semibold.ttf              # 构建期嵌入字体
+├── examples/                # 示例与探针（生灵库工具 4 个 + 技巧评分 demo + 渲染 demo/探针系列 + world_core）
+├── benches/                 # 基准（surface_nets_bench）
+├── tests/                   # QA 报告与 CI 草案（ps1 汇总脚本）
+├── tools/                   # 工具链（galaxy-db-gen 建库源 / semon_sprite_api·skill 精灵生成 / variant-shape-check）
+├── proptest-regressions/    # proptest 回归用例
+├── build.rs                 # 构建脚本（Windows 资源嵌入 version.rc）
+├── version.rc               # Windows 版本信息
+├── 体验地形.cmd              # 一键启动 3D 地形 demo（cargo run --example render_demo）
+├── LICENSE                  # AGPL-3.0
 └── Cargo.toml
 ```
 
@@ -126,6 +156,18 @@ semon/
 > | 9 | `│   ├── 生灵.db`／`用户.db`（`data/`） | 二者**存在** ✓，另 `生灵参考.db` **存在但树上未列** | **补登 `生灵参考.db`** |
 >
 > ⚠️ **说明**：上表 1／2／3／4／5／6／7 属**文档与现役工作树不一致**，**只需改文档**（已在本文就地更正）；**7（`data/星域.db`）的真正根治须改代码**（建库/迁移，属 `T-28`）⇒ **并入 `t227` 已上报的"需代码 5 条"第 ① 条**，本单**不重复上报**。
+
+> **★ 2026-12-07 开源整备：§二 目录树再对齐**（沿用 `t228` 同款纪律：**原文逐字保留在上块内**，`P-20`；本次为**追加式**对齐）
+>
+> | # | 变更 | 依据 |
+> |---|---|---|
+> | 1 | `common/` 补登 `transport.rs`／`tls.rs`／`pvp.rs`／`validation.rs`／`toml_compat.rs` | 传输抽象收口（T-23）、TLS 特性、PVP 协议、迷雾雨林分支并入 |
+> | 2 | `server/` 补登 `core/`／`battle_core/` 子目录；`exploration_core.rs` 描述更新（救援幂等/会话持久化恢复/遭遇战自动触发） | DH开发分支 ＋ 迷雾雨林分支三方合并 |
+> | 3 | 新增 `src/render/`（Surface Nets 等值面渲染）／`src/world/`（契约化地形生成）／`src/world_assets/` | DH开发分支（t4~t14 系列） |
+> | 4 | `data/` 补登 `星域.db`（t243 建库源确定性产物，SHA256 与 t28 门禁逐位一致）／`星域.db.manifest.json`／两份 seed；`用户.db` 改为不入库 | 2026-12-07 `fix(data)` 提交 ＋ `.gitignore` 裁定 |
+> | 5 | `config/` 移除 `配置文件.toml` 行（凭据不入库，运行时自建） | 开源前安全整备 |
+> | 6 | 新增 `docs/`（architecture/design/audit/qa 四分册）／`benches/`／`tests/`／`tools/`／`proptest-regressions/`／`LICENSE`／`体验地形.cmd`；`examples/` 描述改为"示例与探针系列" | 开源整备（AGPL-3.0）＋ DH 工具链入库 |
+> | 7 | `docs/` 根 6 个零散设计/指南文档归位至 `docs/design/`（均零引用、不在 00-baseline 判定面 ⇒ 移动不触锚） | 本次整理（2026-12-07） |
 
 ---
 
