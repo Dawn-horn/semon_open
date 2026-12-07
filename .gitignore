@@ -3,7 +3,6 @@
 # 本地凭据与用户数据，永不入库
 config/配置文件.toml
 data/用户.db
-wrsk.rar
 AGENTS.md
 .agent-teams/
 .dsh/
