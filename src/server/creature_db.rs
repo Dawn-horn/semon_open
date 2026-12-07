@@ -5,6 +5,7 @@ use rusqlite::{Connection, Row, params};
 use std::collections::{HashMap, HashSet};
 
 use crate::common::creature::字符串转属相;
+use crate::common::toml_compat::兼容解析;
 use crate::common::types::{
     错误类型, 结果, 成长阶段, 成长速度, 技巧类型, 精准度,
     技巧解锁条目, 技巧, 作用, 生灵模板, 生灵实例, 损伤状态类型,

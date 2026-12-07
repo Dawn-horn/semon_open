@@ -318,10 +318,18 @@ impl Npc战斗处理器 {
     pub async fn 生成指定野生队伍(
         &self, 模板编号: u32, 成长阶段: &str, 难度: &str,
     ) -> Option<Npc战斗状态> {
-        let 难度配置 = self.获取难度配置(难度);
+        // DH 侧纪律：未知难度显式不生成（无默认档回退）；成长阶段字符串须可解析
+        let Some(难度配置) = self.获取难度配置(难度) else {
+            warn!("生成指定野生队伍：未知难度名称「{}」⇒ 不生成队伍", 难度);
+            return None;
+        };
+        let Some(目标阶段) = crate::server::creature_db::字符串转成长阶段(成长阶段) else {
+            warn!("生成指定野生队伍：未知成长阶段「{}」⇒ 不生成队伍", 成长阶段);
+            return None;
+        };
         let 模板 = {
             let 缓存 = self.生灵缓存.read().await;
-            缓存.查询生灵模板完整(模板编号, 成长阶段, "基础").cloned()
+            缓存.查询生灵模板完整(模板编号, &目标阶段, "基础").cloned()
         }?;
         let 名称 = 模板.名称.clone();
         let mut 快照 = self.生成野生生灵快照(模板, &难度配置).await?;

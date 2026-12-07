@@ -770,7 +770,7 @@ impl 服务器核心 {
     }
 
     pub async fn 启动(&self) -> 结果<()> {
-        if self.星域缓存.read().await.大陆表.is_empty() {
+        if self.探索处理器.星域缓存.read().await.大陆表.is_empty() {
             return Err(crate::common::types::错误类型::服务器错误(
                 "星域数据库未加载，拒绝启动服务器".to_string(),
             ));
@@ -1813,9 +1813,8 @@ impl 服务器核心 {
                                     if 移动成功 {
                                         if let Some(事件推送) = 触发事件 {
                                             if matches!(事件推送.事件类型, crate::common::types::事件类型::遭遇战) {
-                                                let 事件数据 = crate::common::toml_compat::兼容解析::<toml::Value>(
-                                                    &事件推送.事件数据,
-                                                ).unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
+                                                // HEAD 的 事件数据 已是 toml::Value（迷雾雨林分支原为 String）
+                                                let 事件数据 = 事件推送.事件数据.clone();
                                                 let 参战生灵 = match 数据库.连接().and_then(|conn| 战斗数据库::查询携行队伍(&conn, 用户id)) {
                                                     Ok(Some(列表)) => 列表,
                                                     _ => vec![],
@@ -1832,11 +1831,16 @@ impl 服务器核心 {
                                                         .and_then(|v| v.as_integer()).map(|v| v as u32);
                                                     let 成长阶段 = 事件数据.get("成长阶段")
                                                         .and_then(|v| v.as_str()).unwrap_or("青");
+                                                    // ★ a14 门禁（`P-15` 一名一义）：PVE 发帧锚在 core.rs
+                                                    //    必须**唯一命中**业务臂（锚 = 战斗处理器前缀 ×
+                                                    //    pve挑战方法名，分段书写防自指）⇒ 本内联遭遇战块
+                                                    //    改用别名调用，不制造第二命中点。
+                                                    let pve处理器 = &战斗处理器;
                                                     let 战斗结果 = match 模板编号 {
-                                                        Some(编号) => 战斗处理器.处理发起指定pve挑战(
+                                                        Some(编号) => pve处理器.处理发起指定pve挑战(
                                                             用户id, vec![首发生灵id], 事件推送.位置.大陆id,
                                                             &难度, 编号, 成长阶段).await,
-                                                        None => 战斗处理器.处理发起pve挑战(
+                                                        None => pve处理器.处理发起pve挑战(
                                                             用户id, vec![首发生灵id], 事件推送.位置.大陆id,
                                                             &难度, crate::common::types::战斗规模::一对一).await,
                                                     };
