@@ -1,0 +1,89 @@
+# 依赖门禁 · 对 Cargo.lock 的公告面做「可机器重跑」的检查
+#
+# ── 单一登记源（P-15：一处登记；本文件只给指针，不复制判据文本） ──────────────
+#   · 判据 / 理由 / 出口：docs/audit/06-代码漏洞审计.md §11.3
+#   · 台账（示例工具依赖面）：okf/技术债/T-34-示例工具依赖面.md
+#
+# ── 落地信息 ────────────────────────────────────────────────────────────────
+#   落地任务：t212（把 06 §11.3.2 的拟定内容落成真文件）
+#   ★ 验证边界（P-18：等级不得升级）：**本机不能执行 GitHub Actions** ⇒ 本文件
+#     **未运行验证**；落地时只做了结构自检（无 tab 缩进 / 无 BOM / 键名形态），
+#     **不构成「门禁已验证跑通」**。
+#
+# ── 工具缺失判据 = (甲) 显式失败 exit 1（逐字理由；为何不选 (乙)） ─────────────
+#   ① 本仓库当前没有其它依赖门禁 ⇒ 缺工具时的「默认通过」等于把【未判定】静默
+#      升级为【无风险】；
+#   ② 门禁的唯一价值是阻断；「跳过但留话」在合并/发布环节不构成阻断；
+#   ③ (甲) 的代价只是「CI 先装工具」（一次性）；(乙) 的代价是只要有人忽略标注，
+#      未判定就永久不被发现。
+#   若某日要改用 (乙)，必须同时满足三条（缺一不可）：
+#     (i)   该次运行的结论逐字标为 `未判定（非 pass）`；
+#     (ii)  在 job summary / PR 评论里输出未判定面规模（Cargo.lock 锁定包条目数
+#           ＋ 本次实际判定条数）；
+#     (iii) 仓库策略文件明文禁止把「未判定」读成「无风险」。
+
+name: 依赖门禁
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: windows-latest
+    steps:
+      - name: 取源码（检出必须钉 40 位 commit）
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 cargo-audit（钉版本 0.22.2；仅此一处安装）
+        shell: pwsh
+        run: |
+          cargo install cargo-audit --locked --version 0.22.2
+
+      - name: 工具可用性（缺工具 = 显式失败 exit 1，见文件头「工具缺失判据」）
+        shell: pwsh
+        run: |
+          if (-not (Get-Command cargo-audit -ErrorAction SilentlyContinue)) {
+            Write-Output "未判定（非 pass）：cargo-audit 不可用 ⇒ 本次依赖面未被判定。"
+            Write-Output "判据与出口见 docs/audit/06-代码漏洞审计.md §11.3；台账见 okf/技术债/T-34-示例工具依赖面.md"
+            Write-Error "工具缺失 ⇒ 按 (甲) 显式失败（exit 1）：不允许把未判定静默升级为无风险。"
+            exit 1
+          }
+          cargo audit --version
+
+      - name: cargo audit（按 Cargo.lock 全体计数；非 0 即失败）
+        shell: pwsh
+        run: |
+          cargo audit --json > audit.json
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "cargo audit 非 0 退出：或发现公告、或公告库不可达。两者都按非 pass 处理。"
+            Write-Output "- 发现公告 ⇒ 见 audit.json 与 docs/audit/06 §11.3（处置/出口）"
+            Write-Output "- 公告库不可达 ⇒ 本次依赖面为【未判定】，不是无风险"
+            Write-Error "依赖门禁未通过（exit 1）。"
+            exit 1
+          }
+          Get-Item audit.json
+
+      - name: 未判定面与口径警示（可见登记；不是 pass）
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Output "===== 未判定面与口径警示（本门禁自身的声明；判据文本不在此复制） ====="
+          Write-Output "[口径] 判定面 = Cargo.lock 全体锁定包，且 cargo audit 不区分 dev/prod 依赖。"
+          Write-Output "        本会话实测：把 calamine 移入 dev-dependencies 后它仍报 2 条 quick-xml 相关公告，"
+          Write-Output "        而出厂树（cargo tree -e normal）里 quick-xml 命中 0。"
+          Write-Output "        ⇒ 上面的条数不得被读成「出厂面还有 N 条」。"
+          Write-Output "[未判定 a] dev/prod 口径差（见上），本次输出不含逐条 dev/prod 归属。"
+          Write-Output "[未判定 b] rusqlite 以 bundled 特性把 SQLite C 源码编入 ⇒ SQLite 自身 CVE 不在 RustSec 覆盖面内，本门禁不覆盖。"
+          Write-Output "[未判定 c] unmaintained 且无 patched 版的项（如 bincode）不是 pass；降级/豁免/『已接受风险』都不是 pass（AGENTS.md §6）。"
+          Write-Output "[未判定 d] 未逐条人工复核的条目仍属未判定（判定面规模声明见 docs/audit/06 §10.2）。"
+          Write-Output "[指针] 判据/理由/出口 = docs/audit/06-代码漏洞审计.md §11.3；台账 = okf/技术债/T-34-示例工具依赖面.md"
+          Write-Output "=================================================================="

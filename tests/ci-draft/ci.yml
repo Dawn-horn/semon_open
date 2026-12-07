@@ -1,0 +1,74 @@
+# Semon CI 配置草案（T0-3 · qa-lead）
+# 目标路径：复制到仓库根 .github/workflows/ci.yml 后启用
+#
+# 设计说明：
+# - 运行在 ubuntu-latest：build.rs 的 version.rc/windres 仅 Windows 目标触发，
+#   Linux 上不编译 version.rc，规避当前本机 T0-1 的 windres 阻断问题。
+# - ubuntu 自带 gcc，若后续加入 default/tls feature 时 ring 可正常编译。
+# - server/client 两入口均使用 --no-default-features，与 README §六 一致。
+# - 已知暂缓项（不要现在打开，避免红 job 污染信号）：
+#     * windows-latest 矩阵：被 windres/version.rc 阻断（T0-1 修复后再加）
+#     * 默认 feature 构建（server+client+tls+new-ui）：bevy 版本漂移风险（T0-2 对齐后再加）
+# - proptest-regressions/ 必须保留并提交：proptest 失败会自动写入回归文件。
+
+name: CI
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  test:
+    name: test (${{ matrix.features }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [server, client]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable, edition 2024 >= 1.85)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+
+      # ---- 门禁 G0：编译 ----
+      - name: Build (${{ matrix.features }})
+        run: cargo build --no-default-features --features ${{ matrix.features }} --locked
+
+      # ---- 门禁 G1/G2：测试 ----
+      - name: Test (${{ matrix.features }})
+        run: cargo test --no-default-features --features ${{ matrix.features }} --locked
+
+      # ---- 门禁 G3：clippy 零警告 ----
+      - name: Clippy (${{ matrix.features }}) -D warnings
+        run: cargo clippy --no-default-features --features ${{ matrix.features }} --locked -- -D warnings
+
+  fmt:
+    name: rustfmt check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+
+  # 冒烟（端到端）job 占位：S1-S4 协议层脚本化后启用。
+  # 当前冒烟链路为半自动/手动（登录→捕获→PVE→探索），见 tests/测试基线报告.md §5。
+  # smoke:
+  #   name: smoke (login->capture->pve->explore)
+  #   runs-on: ubuntu-latest
+  #   needs: [test, fmt]
+  #   steps:
+  #     - run: echo "TODO(Sprint 1): run protocol-level smoke script"

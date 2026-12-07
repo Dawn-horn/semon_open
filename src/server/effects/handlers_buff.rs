@@ -89,7 +89,9 @@ impl 效果处理器 for 障壁处理器 {
     fn 优先级(&self) -> i32 { 9 }
     fn 执行(&self, ctx: &mut 战斗上下文, 参数: &toml::Value) -> (Vec<String>, 管线控制流) {
         let 回合数 = 参数.get("回合数").and_then(|v| v.as_integer()).unwrap_or(1) as u32;
-        注册标记(ctx.防御方, "障壁", 回合数, 参数.clone());
+        let 目标 = 参数.get("目标").and_then(|v| v.as_str()).unwrap_or("自身");
+        let 快照 = if 目标 == "自身" { &mut *ctx.攻击方 } else { &mut *ctx.防御方 };
+        注册标记(快照, "障壁", 回合数, 参数.clone());
         (vec![format!("障壁：{}回合", 回合数)], 管线控制流::继续)
     }
 }

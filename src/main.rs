@@ -8,10 +8,7 @@ use semon::server::{服务器核心, 服务器配置};
 use semon::common::config::加载配置;
 
 #[cfg(feature = "client")]
-use semon::client::客户端应用;
-
-#[cfg(feature = "client")]
-use semon::client::加载自定义字体;
+use semon::client::ui::启动新ui;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -50,6 +47,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(feature = "server")]
+// ★ `P-7` 补件（`t292`）· 本行 `dead_code` 豁免的三件：
+//   ① 归属人 = `N7`（`T-31` 清理单，**待派**；★ 在册 = `docs/audit/10-安全与技术债收口总纲.md` 的**待建单队列**行，
+//      `inScope` 含 `core.rs` ⇒ 排在 `core.rs` 串行链之后）
+//   ② 到期里程碑 = `N7` 落地时；判据 = 混合特性集（`server` ＋ `client`）下本函数亦被调用，
+//      或它与孪生入口 `run_client` 一并收敛为单一启动入口
+//   ③ 为何不能立即删：本仓 `default = ["server","client",…]` ⇒ 唯一调用点（`main` 的
+//      `server ∧ ¬client` 臂）在该配置下不编译 ⇒ 本函数确无调用者；删属性会给**默认构建**
+//      新增一条 `never used`，而**同况**的孪生入口 `run_client`（无豁免）已带同一条 ⇒
+//      二者必须**同批收敛**，单删一处只会把隐式债变成噪声
 #[allow(dead_code)]
 async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
     let 应用配置 = 加载配置();
@@ -58,6 +64,9 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
         最大连接数: 应用配置.服务器.最大连接数,
         心跳间隔: time::Duration::from_secs(应用配置.服务器.心跳间隔秒数),
         连接超时: time::Duration::from_secs(应用配置.服务器.连接超时秒数),
+        // ★ C-3 配置链第二段：`应用配置.tls → 服务器配置.tls → 接受传输`
+        //（修复前 accept 站点自己写死默认值 ⇒ 配置文件里的 `[TLS] 启用` 拨不动）
+        tls: 应用配置.tls.clone(),
     };
     
     let 数据库 = semon::server::db::数据库::打开("data/用户.db")?;
@@ -69,29 +78,12 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "client")]
 async fn run_client() -> Result<(), Box<dyn std::error::Error>> {
-    info!("启动客户端图形界面...");
+    info!("启动客户端 (Bevy + bevy_egui)...");
 
     let 应用配置 = 加载配置();
-    let 客户端配置 = 应用配置.客户端;
+    let 配置 = 应用配置.客户端;
 
-    // 使用原生选项运行 eframe 应用
-    let 选项 = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([800.0, 600.0])
-            .with_min_inner_size([400.0, 300.0]),
-        ..Default::default()
-    };
-
-    // 在创建应用时加载字体
-    eframe::run_native(
-        "Semon 客户端",
-        选项,
-        Box::new(|cc| {
-            // 加载自定义字体
-            加载自定义字体(&cc.egui_ctx);
-            Ok(Box::new(客户端应用::新建(客户端配置)))
-        }),
-    )?;
+    启动新ui(&配置);
 
     Ok(())
 }
@@ -102,13 +94,25 @@ async fn run_hybrid() -> Result<(), Box<dyn std::error::Error>> {
     
     // 服务器配置
     let 应用配置 = 加载配置();
+    let 配置 = 应用配置.服务器;
     let 服务器配置 = 服务器配置 {
         监听地址: 应用配置.网络.完整地址(),
-        最大连接数: 应用配置.服务器.最大连接数,
-        心跳间隔: time::Duration::from_secs(应用配置.服务器.心跳间隔秒数),
-        连接超时: time::Duration::from_secs(应用配置.服务器.连接超时秒数),
+        最大连接数: 配置.最大连接数,
+        心跳间隔: time::Duration::from_secs(配置.心跳间隔秒数),
+        连接超时: time::Duration::from_secs(配置.连接超时秒数),
+        // ★ C-3 配置链第二段（同 `run_server`）
+        tls: 应用配置.tls.clone(),
     };
-    
+
+    // ★ C-5：**单机 ＝ 同进程客户端 ↔ 服务端**。一对 `tokio::io::duplex()` 内存双工流：
+    // 客户端侧注册进全局槽位，由客户端**唯一连接入口** `network::连接传输` 取走
+    // ⇒ 本机客户端**根本不拨端口**（无端口占用、无防火墙弹窗、无需 TLS）。
+    // 服务端侧交给 `服务器核心::启动内嵌`：与联机**共用同一条** `处理连接` 路径与
+    // 同一套心跳运行时（游戏逻辑里没有 `if 单机` 分支 —— 这就是"单机其实只是进入了
+    // 一个玩家的服务器"的物理落点）。
+    let (客户端侧, 服务端侧) = tokio::io::duplex(256 * 1024);
+    semon::common::network::注册内嵌端点(客户端侧)?;
+
     // 启动服务器任务
     let 服务器句柄 = tokio::spawn(async move {
         let 数据库 = match semon::server::db::数据库::打开("data/用户.db") {
@@ -118,20 +122,37 @@ async fn run_hybrid() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
         };
-        let 服务器 = 服务器核心::新建(服务器配置, 数据库);
+        let 服务器 = std::sync::Arc::new(服务器核心::新建(服务器配置, 数据库));
+
+        // 内嵌：服务本机客户端（不经过任何监听端口）
+        let 内嵌服务器 = 服务器.clone();
+        let 内嵌任务 = tokio::spawn(async move {
+            if let Err(e) = 内嵌服务器
+                .启动内嵌(semon::common::network::传输流::内嵌(服务端侧))
+                .await
+            {
+                error!("内嵌连接处理失败: {}", e);
+            }
+        });
+
+        // 同时保留 TCP 监听（局域网加入）；绑定级策略（J-5）仍只允许回环明文
         if let Err(e) = 服务器.启动().await {
             error!("服务器运行失败: {}", e);
         }
+
+        内嵌任务.abort();
     });
     
     // 等待服务器启动
     info!("等待服务器启动...");
     time::sleep(time::Duration::from_secs(2)).await;
     
-    // 启动客户端
-    info!("启动客户端...");
-    if let Err(e) = run_client().await {
-        error!("客户端运行失败: {}", e);
+    // 启动客户端（Bevy App::run() 会阻塞直到窗口关闭）
+    info!("启动客户端 (Bevy)...");
+    #[cfg(feature = "client")]
+    {
+        let 客户端配置 = 应用配置.客户端;
+        启动新ui(&客户端配置);
     }
     
     // 客户端已关闭，终止服务器

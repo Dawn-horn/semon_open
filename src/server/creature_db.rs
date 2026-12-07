@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, Row, params};
 use rand::Rng;
 
+use crate::common::creature::字符串转属相;
 use crate::common::types::{
-    错误类型, 结果, 属相, 成长阶段, 成长速度, 技巧类型, 精准度,
+    错误类型, 结果, 成长阶段, 成长速度, 技巧类型, 精准度,
     技巧解锁条目, 技巧, 作用, 生灵模板, 生灵实例, 损伤状态类型,
     效果模板定义, 效果参数定义,
 };
@@ -14,9 +15,27 @@ use crate::common::types::{
 
 /// 内存缓存：启动时从 data/生灵.db 加载
 pub struct 生灵数据缓存 {
-    pub 模板表: HashMap<(u32, String, String), 生灵模板>,
+    pub 模板表: HashMap<(u32, 成长阶段, String), 生灵模板>,
     pub 技巧表: HashMap<u32, 技巧>,
     pub 作用模板缓存: HashMap<String, 效果模板定义>,
+}
+
+fn 规范化旧作用键(raw: &str) -> String {
+    fn quote(segment: &str) -> String {
+        let key = segment.trim();
+        if key.starts_with('"') || key.starts_with('\'') { key.to_string() }
+        else { format!("\"{}\"", key.replace('"', "\\\"")) }
+    }
+    raw.lines().map(|line| {
+        let trimmed = line.trim();
+        if let Some(inner) = trimmed.strip_prefix("[[").and_then(|v| v.strip_suffix("]]")) {
+            format!("[[{}]]", inner.split('.').map(quote).collect::<Vec<_>>().join("."))
+        } else if let Some(inner) = trimmed.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            format!("[{}]", inner.split('.').map(quote).collect::<Vec<_>>().join("."))
+        } else if let Some((key, value)) = line.split_once('=') {
+            format!("{} = {}", quote(key), value.trim())
+        } else { line.to_string() }
+    }).collect::<Vec<_>>().join("\n")
 }
 
 impl 生灵数据缓存 {
@@ -27,7 +46,7 @@ impl 生灵数据缓存 {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         ).map_err(|e| 错误类型::数据库错误(format!("打开生灵数据库失败: {}", e)))?;
 
-        let mut 模板表: HashMap<(u32, String, String), 生灵模板> = HashMap::new();
+        let mut 模板表: HashMap<(u32, 成长阶段, String), 生灵模板> = HashMap::new();
         let mut 技巧表: HashMap<u32, 技巧> = HashMap::new();
 
         // 加载技巧表
@@ -55,6 +74,7 @@ impl 生灵数据缓存 {
                             "攻法物理" => 技巧类型::攻法物理,
                             "攻法能量" => 技巧类型::攻法能量,
                             "妙窍" => 技巧类型::妙窍,
+                            "必杀" => 技巧类型::必杀,
                             other => {
                                 log::warn!("未知技巧类型: {}", other);
                                 continue;
@@ -78,11 +98,13 @@ impl 生灵数据缓存 {
                         let 作用 = if 作用字符串.is_empty() {
                             作用 { 效果列表: vec![] }
                         } else {
-                            match toml::from_str::<作用>(&作用字符串) {
+                            // 现有技能库沿用中文裸键（旧导入器写法）；标准 TOML 要求这些键加引号。
+                            // 仅在原样解析失败时规范化键名，避免把合法新数据误改。
+                            match toml::from_str::<作用>(&作用字符串)
+                                .or_else(|_| toml::from_str::<作用>(&规范化旧作用键(&作用字符串))) {
                                 Ok(a) => a,
                                 Err(e) => {
-                                    log::warn!("解析技巧 {} 作用失败: {}", id, e);
-                                    作用 { 效果列表: vec![] }
+                                    return Err(错误类型::数据库错误(format!("解析技巧 {} 作用失败: {}", id, e)));
                                 }
                             }
                         };
@@ -155,7 +177,7 @@ impl 生灵数据缓存 {
                             // 解析 TOML 数组格式的技巧列表
                             match toml::from_str::<toml::Value>(&技巧列表字符串) {
                                 Ok(toml::Value::Table(表)) => {
-                                    if let Some(toml::Value::Array(数组)) = 表.values().next() {
+                                    if let Some(数组) = 表.get("条目").and_then(|v| v.as_array()) {
                                         数组.iter().filter_map(|v| {
                                             let 技巧id = v.get("技巧id").or_else(|| v.get("skill_id"))
                                                 .and_then(|v| v.as_integer()).map(|v| v as u32)?;
@@ -179,7 +201,7 @@ impl 生灵数据缓存 {
                             .take(4)
                             .map(|条目| 条目.技巧id)
                             .collect();
-                        模板表.insert((编号, 成长阶段字符串.clone(), 形态.clone()), 生灵模板 {
+                        模板表.insert((编号, 成长阶段, 形态.clone()), 生灵模板 {
                             编号, 形态, 名称, 属相, 成长阶段, 成长度,
                             成长速度,
                             群类_物理, 群类_能量, 群类_物甲, 群类_能抗, 群类_敏捷, 群类_生存,
@@ -207,25 +229,25 @@ impl 生灵数据缓存 {
 
     /// 查询基础形态模板（默认取"基础"形态，若无则取该编号第一个）
     pub fn 查询生灵模板(&self, 编号: u32) -> Option<&生灵模板> {
-        ["熟", "青", "幼"].iter()
-            .find_map(|阶段| self.模板表.get(&(编号, 阶段.to_string(), "基础".to_string())))
+        [成长阶段::熟, 成长阶段::青, 成长阶段::幼].iter()
+            .find_map(|阶段| self.模板表.get(&(编号, *阶段, "基础".to_string())))
             .or_else(|| self.模板表.iter().find(|((n, _, _), _)| *n == 编号).map(|(_, v)| v))
     }
 
     /// 聚合技巧列表：从当前成长阶段向下查找，累加所有阶段的技巧（去重，取第一次出现）
     /// 例如 青 阶段 → 会聚合 青 + 幼 两个模板里所有的技巧解锁条目
     pub fn 聚合技巧列表(&self, 编号: u32, 当前阶段: &成长阶段) -> Vec<技巧解锁条目> {
-        let 阶段顺序: Vec<&str> = match 当前阶段 {
-            成长阶段::巅 => vec!["巅", "熟", "青", "幼"],
-            成长阶段::熟 => vec!["熟", "青", "幼"],
-            成长阶段::青 => vec!["青", "幼"],
-            成长阶段::幼 => vec!["幼"],
-            成长阶段::蛋 => vec!["幼"], // 蛋阶段使用幼模板的技巧
+        let 阶段顺序: Vec<&成长阶段> = match 当前阶段 {
+            成长阶段::巅 => vec![&成长阶段::巅, &成长阶段::熟, &成长阶段::青, &成长阶段::幼],
+            成长阶段::熟 => vec![&成长阶段::熟, &成长阶段::青, &成长阶段::幼],
+            成长阶段::青 => vec![&成长阶段::青, &成长阶段::幼],
+            成长阶段::幼 => vec![&成长阶段::幼],
+            成长阶段::蛋 => vec![&成长阶段::幼], // 蛋阶段使用幼模板的技巧
         };
         let mut 结果: Vec<技巧解锁条目> = Vec::new();
         let mut 已见: HashSet<u32> = HashSet::new();
-        for 阶段 in &阶段顺序 {
-            if let Some(模板) = self.模板表.get(&(编号, 阶段.to_string(), "基础".to_string())) {
+        for &阶段 in &阶段顺序 {
+            if let Some(模板) = self.模板表.get(&(编号, *阶段, "基础".to_string())) {
                 for 条目 in &模板.技巧列表 {
                     if 已见.insert(条目.技巧id) {
                         结果.push(条目.clone());
@@ -237,8 +259,8 @@ impl 生灵数据缓存 {
     }
 
     /// 查询指定编号、成长阶段和形态的模板
-    pub fn 查询生灵模板完整(&self, 编号: u32, 成长阶段: &str, 形态: &str) -> Option<&生灵模板> {
-        self.模板表.get(&(编号, 成长阶段.to_string(), 形态.to_string()))
+    pub fn 查询生灵模板完整(&self, 编号: u32, 成长阶段: &成长阶段, 形态: &str) -> Option<&生灵模板> {
+        self.模板表.get(&(编号, *成长阶段, 形态.to_string()))
     }
 
     pub fn 查询技巧(&self, id: u32) -> Option<&技巧> {
@@ -252,7 +274,7 @@ impl 生灵数据缓存 {
         }
         // 只从基础形态+熟阶段中随机，避免重复同一只
         let 候选: Vec<u32> = self.模板表.keys()
-            .filter(|(_, 阶段, 形态)| 阶段 == "熟" && 形态 == "基础")
+            .filter(|(_, 阶段, 形态)| *阶段 == 成长阶段::熟 && 形态 == "基础")
             .map(|(编号, _, _)| *编号)
             .collect();
         let 候选 = if 候选.is_empty() {
@@ -296,6 +318,33 @@ pub fn 加载作用模板缓存(连接: &Connection) -> HashMap<String, 效果�
     }
 }
 
+/// 参数定义数据使用中文裸键（如 `[[参数]]`、`名称 = ...`），而 TOML 规范要求裸键仅含 ASCII。
+/// 解析前将非 ASCII 裸键统一加引号，兼容既有数据与测试，且与键序无关。
+fn 规范化参数定义toml(原始: &str) -> String {
+    let mut 结果 = String::with_capacity(原始.len() + 16);
+    for 行 in 原始.lines() {
+        let 修剪 = 行.trim_start();
+        if 修剪.starts_with("[[") && 修剪.ends_with("]]") {
+            // [[参数]] -> [["参数"]]
+            let 键 = &修剪[2..修剪.len() - 2];
+            结果.push_str(&format!("[[\"{}\"]]\n", 键));
+        } else if let Some(等号位) = 修剪.find('=') {
+            let 键 = 修剪[..等号位].trim();
+            let 值 = 修剪[等号位 + 1..].trim();
+            if 键.chars().any(|c| !c.is_ascii()) {
+                结果.push_str(&format!("\"{}\" = {}\n", 键, 值));
+            } else {
+                结果.push_str(行);
+                结果.push('\n');
+            }
+        } else {
+            结果.push_str(行);
+            结果.push('\n');
+        }
+    }
+    结果
+}
+
 /// 加载 v2 格式作用模板（每行一种效果，参数定义按 TOML [[参数]] 解析）
 fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模板定义> {
     let mut 语句 = match 连接.prepare(
@@ -333,9 +382,10 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
                 let 参数列表: Vec<效果参数定义> = if 参数定义字符串.is_empty() {
                     Vec::new()
                 } else {
-                    match toml::from_str::<toml::Value>(&参数定义字符串) {
+                    let 规范化字符串 = 规范化参数定义toml(&参数定义字符串);
+                    match toml::from_str::<toml::Value>(&规范化字符串) {
                         Ok(toml::Value::Table(表)) => {
-                            if let Some(toml::Value::Array(数组)) = 表.values().next() {
+                            if let Some(数组) = 表.get("参数").and_then(|v| v.as_array()) {
                                 数组.iter().filter_map(|v| {
                                     let 名称 = v.get("名称")
                                         .and_then(|n| n.as_str())
@@ -393,6 +443,9 @@ fn 加载作用模板缓存_v2(连接: &Connection) -> HashMap<String, 效果模
 /// 检查 data/生灵.db 是否存在且包含生灵模板数据，若不存在或为空则用内嵌默认数据初始化
 pub fn 确保生灵数据库存在(路径: &str) -> rusqlite::Result<()> {
     let 连接 = rusqlite::Connection::open(路径)?;
+    // ★ `t3`（`A-5`）：**写连接**统一经单一登记源（`db.rs::应用连接设置`）——
+    //   本函数会 `execute_batch` 建表/灌默认数据 ⇒ 属**写路径**，必须与外键开关同源。
+    crate::server::db::应用连接设置(&连接)?;
 
     // 检查生灵模板表和作用模板表是否都存在且有数据
     let 需要初始化 = |表名: &str| -> bool {
@@ -423,17 +476,6 @@ pub fn 确保生灵数据库存在(路径: &str) -> rusqlite::Result<()> {
 
 
 // ── 辅助函数 ──────────────────────────────────────────────────────
-
-fn 字符串转属相(s: &str) -> Option<属相> {
-    match s {
-        "水" => Some(属相::水), "木" => Some(属相::木), "火" => Some(属相::火),
-        "土" => Some(属相::土), "金" => Some(属相::金), "气" => Some(属相::气),
-        "雷" => Some(属相::雷), "冰" => Some(属相::冰), "蛊" => Some(属相::蛊),
-        "岩" => Some(属相::岩), "毒" => Some(属相::毒), "斗" => Some(属相::斗),
-        "普" => Some(属相::普),
-        _ => None,
-    }
-}
 
 pub fn 字符串转成长阶段(s: &str) -> Option<成长阶段> {
     match s {
@@ -677,6 +719,29 @@ impl 生灵实例数据库 {
 
         match 行迭代器.next() {
             Some(Ok(实例)) => Ok(Some(实例)),
+            Some(Err(e)) => Err(错误类型::数据库错误(e.to_string())),
+            None => Ok(None),
+        }
+    }
+
+    /// ★ `t304`（`N8` · `T-27`）：**按资源 id 取所有者**（`None` = 该 id **不存在**）。
+    ///
+    /// **为什么需要它**：`查询生灵详情` 是**用户作用域**查询
+    /// （`WHERE id = ?1 AND 用户id = ?2`）⇒ 返回 `None` 时**无法区分**「该 id 不存在」与
+    /// 「存在但属于他人」；本查询**不带用户作用域**⇒ 与资源归属收口点
+    /// （`crate::server::creature_core::{校验归属, 判定归属}`）配合即可**三态可区分**（`P-24` ③）。
+    /// ★ 本查询**只读所有者列**，**不改**既有 5 条用户作用域查询的任何语义。
+    pub fn 查询生灵所有者(连接: &Connection, 实例id: u64) -> 结果<Option<u64>> {
+        let mut 语句 = 连接
+            .prepare("SELECT 用户id FROM 生灵 WHERE id = ?1")
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+
+        let mut 行迭代器 = 语句
+            .query_map(params![实例id as i64], |行| 行.get::<_, i64>(0))
+            .map_err(|e| 错误类型::数据库错误(e.to_string()))?;
+
+        match 行迭代器.next() {
+            Some(Ok(所有者)) => Ok(Some(所有者 as u64)),
             Some(Err(e)) => Err(错误类型::数据库错误(e.to_string())),
             None => Ok(None),
         }
